@@ -1,0 +1,125 @@
+// Exercise the CI reporter with actual ESLint tasks in a disposable monorepo.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const repository = fileURLToPath(new URL('../', import.meta.url))
+const reporter = join(repository, 'scripts/generate-eslint-sarif.mjs')
+const reportPath = '.nx/eslint.sarif'
+
+/** Give the fixture the repository's installed tools without copying its source. */
+function workspaceFixture(t) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'eslint-sarif-'))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  symlinkSync(
+    join(repository, 'node_modules'),
+    join(root, 'node_modules'),
+    'dir',
+  )
+  put(root, 'nx.json', '{}')
+  put(root, 'pnpm-workspace.yaml', 'packages:\n  - tools/*\n  - lib/*\n')
+  put(
+    root,
+    'package.json',
+    JSON.stringify({ name: 'lint-fixture', private: true }),
+  )
+  put(
+    root,
+    'eslint.config.mjs',
+    'export default [{ rules: { "no-console": "warn", "no-debugger": "error" } }]\n',
+  )
+  return root
+}
+
+/** Write an input file while creating its containing directories. */
+function put(root, path, contents) {
+  const destination = join(root, path)
+  mkdirSync(dirname(destination), { recursive: true })
+  writeFileSync(destination, contents)
+}
+
+/** Model the same package-local lint entry point used by workspace CI. */
+function lintPackage(root, path, name, script = 'eslint src') {
+  put(
+    root,
+    `${path}/package.json`,
+    JSON.stringify({ name, scripts: { 'check:eslint': script } }),
+  )
+}
+
+/** Collect process diagnostics without losing the lint exit status. */
+function runReporter(root) {
+  const result = spawnSync(process.execPath, [reporter], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NX_DAEMON: 'false',
+      NX_ISOLATE_PLUGINS: 'false',
+      NX_NO_CLOUD: 'true',
+    },
+  })
+  assert.ifError(result.error)
+  return result
+}
+
+test('publishes one repository-relative SARIF report and preserves lint severity', (t) => {
+  const root = workspaceFixture(t)
+  lintPackage(root, 'tools/first', 'first')
+  lintPackage(root, 'lib/second', 'second')
+  put(root, 'tools/first/src/file with spaces.js', '\nconsole.log("warning")\n')
+  put(root, 'lib/second/src/index.js', 'export const value = 1\n')
+
+  const warningsOnly = runReporter(root)
+  assert.equal(
+    warningsOnly.status,
+    0,
+    warningsOnly.stdout + warningsOnly.stderr,
+  )
+  const path = join(root, reportPath)
+  const initial = JSON.parse(readFileSync(path, 'utf8'))
+  assert.equal(initial.runs[0].results.length, 1)
+
+  put(root, 'lib/second/src/index.js', 'debugger\n')
+  const hasError = runReporter(root)
+  assert.equal(hasError.status, 1, hasError.stdout + hasError.stderr)
+  const report = JSON.parse(readFileSync(path, 'utf8'))
+  assert.equal(report.version, '2.1.0')
+  assert.equal(report.runs.length, 1)
+  const { driver } = report.runs[0].tool
+  assert.equal(driver.name, 'ESLint')
+  const findings = report.runs[0].results.map((result) => {
+    const { artifactLocation, region } = result.locations[0].physicalLocation
+    return [result.ruleId, result.level, artifactLocation.uri, region.startLine]
+  })
+  assert.deepEqual(findings.sort(), [
+    ['no-console', 'warning', 'tools/first/src/file%20with%20spaces.js', 2],
+    ['no-debugger', 'error', 'lib/second/src/index.js', 1],
+  ])
+})
+
+test('an incomplete run removes the old report and fails without publishing a partial analysis', (t) => {
+  const root = workspaceFixture(t)
+  lintPackage(root, 'tools/first', 'first')
+  lintPackage(root, 'lib/second', 'second', 'node missing.mjs')
+  put(root, 'tools/first/src/index.js', 'console.log("warning")\n')
+  put(root, reportPath, 'previous report')
+
+  const result = runReporter(root)
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.equal(existsSync(join(root, reportPath)), false)
+  assert.match(result.stderr, /missing ESLint results/i)
+})
