@@ -12,6 +12,7 @@ import * as ts from 'typescript'
 import {
   // Core analysis function
   analyzeChanges,
+  createASTComparisonReport,
   // Parsing
   parseModuleWithTypes,
   // Diffing
@@ -264,6 +265,130 @@ describe('E2E: Full Flow Integration', () => {
       expect(result.releaseType).toBe('none')
       expect(result.changes).toEqual([])
     })
+
+    it.each(['export { Local as Public };', 'export import Public = Local;'])(
+      'reports namespace members under the alias in %s',
+      (alias) => {
+        const source = (member: string) => `
+        export declare namespace API {
+          namespace Local { export interface Shape { ${member} } }
+          ${alias}
+          export {};
+        }
+      `
+        const result = analyzeChanges(source('run(): void'), source(''), ts)
+        const report = createASTComparisonReport(result.results)
+
+        expect(report.byReleaseType.major.map(({ path }) => path)).toContain(
+          'API.Public.Shape.run',
+        )
+        expect(
+          report.byReleaseType.major.map(({ path }) => path),
+        ).not.toContain('API.Local.Shape.run')
+      },
+    )
+
+    it('reports a qualified namespace alias without exposing its local path', () => {
+      const source = (member: string) => `
+        export declare namespace API {
+          namespace Local { interface Shape { ${member} } }
+          export import Public = Local.Shape;
+          export {};
+        }
+      `
+      const result = analyzeChanges(source('run(): void'), source(''), ts)
+      const report = createASTComparisonReport(result.results)
+
+      expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
+        'API.Public.run',
+      ])
+    })
+
+    it('tracks namespace-private types reachable through exported signatures', () => {
+      const source = (member: string) => `
+        export declare namespace API {
+          interface Hidden { ${member} }
+          type Result = { value: Hidden }
+          function get(): Result;
+          export { get };
+        }
+      `
+      const result = analyzeChanges(source('run(): void'), source(''), ts)
+      const report = createASTComparisonReport(result.results)
+
+      expect(report.byReleaseType.major.map(({ path }) => path)).toContain(
+        'API.Hidden.run',
+      )
+    })
+
+    it('ignores unexported edits inside a nested namespace', () => {
+      const source = (value: number) => `
+        export namespace API {
+          export namespace Public {
+            const hidden = ${value};
+            export const visible = 0;
+          }
+        }
+      `
+      const result = analyzeChanges(source(1), source(2), ts, {
+        parseOptions: { filename: 'index.ts' },
+      })
+
+      expect(result.changes).toEqual([])
+      expect(result.releaseType).toBe('none')
+    })
+
+    it.each([
+      ['private', 'none'],
+      ['protected', 'major'],
+    ])(
+      'reports a nested class %s removal only on the member',
+      (visibility, severity) => {
+        const source = (member: string) => `
+        export declare namespace API {
+          class Client { private brand; ${member} run(): void }
+        }
+      `
+        const result = analyzeChanges(
+          source(`${visibility} hidden: string;`),
+          source(''),
+          ts,
+        )
+        const report = createASTComparisonReport(result.results)
+
+        expect(report.releaseType).toBe(severity)
+        expect(report.byReleaseType.major.map(({ path }) => path)).toEqual(
+          severity === 'major' ? ['API.Client.hidden'] : [],
+        )
+        expect(report.byReleaseType[severity]).toContainEqual(
+          expect.objectContaining({ path: 'API.Client.hidden' }),
+        )
+      },
+    )
+
+    it('reports the first required member added to a nested interface', () => {
+      const source = (member: string) =>
+        `export declare namespace API { interface Shape { ${member} } }`
+      const result = analyzeChanges(source(''), source('run(): void'), ts)
+      const report = createASTComparisonReport(result.results)
+
+      expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
+        'API.Shape.run',
+      ])
+    })
+
+    it.each(['(): void', 'new(): object', '[key: string]: string'])(
+      'requires a major release when an interface adds the signature %s',
+      (member) => {
+        const result = analyzeChanges(
+          'export interface API {}',
+          `export interface API { ${member} }`,
+          ts,
+        )
+
+        expect(result.releaseType).toBe('major')
+      },
+    )
 
     it.each(['private hidden', '#hidden'])(
       'assigns no impact to removing %s while still classifying protected removals as major',

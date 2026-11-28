@@ -5,9 +5,11 @@
  * reports as plain text output, suitable for terminal display.
  */
 
-import { determineOverallRelease } from '../rule-builder.js'
-import type { ClassifiedChange } from '../types.js'
-import type { ASTReporterOptions, ASTComparisonReport } from './types.js'
+import type {
+  ASTReporterOptions,
+  ASTComparisonReport,
+  DisplayChange,
+} from './types.js'
 import {
   formatReleaseType,
   formatLocationRange,
@@ -20,15 +22,14 @@ import {
  * Formats a single change as plain text.
  */
 function formatChangeAsText(
-  change: ClassifiedChange,
+  change: DisplayChange,
   options: ASTReporterOptions,
   indent: string = '',
 ): string {
   const lines: string[] = []
 
   // Header line with release type and path
-  // Handle nested changes that may not have releaseType set
-  const releaseType = change.releaseType ?? 'none'
+  const releaseType = change.releaseType
   const releaseLabel = `[${formatReleaseType(releaseType)}]`
   const coloredLabel = options.useColors
     ? `${getColorCode(releaseType)}${releaseLabel}${RESET}`
@@ -72,27 +73,8 @@ function formatChangeAsText(
     }
   }
 
-  // Nested changes
-  if (change.nestedChanges.length > 0 && !options.flattenNested) {
-    const maxDepth = options.maxDepth ?? Infinity
-    if (change.context.depth < maxDepth) {
-      for (const nested of change.nestedChanges) {
-        // Nested changes may not have releaseType - treat as 'none' if missing
-        const nestedWithRelease: ClassifiedChange = {
-          ...nested,
-          releaseType:
-            (nested as Partial<ClassifiedChange>).releaseType ?? 'none',
-        }
-        if (
-          options.includeUnchanged !== false ||
-          determineOverallRelease([nestedWithRelease]) !== 'none'
-        ) {
-          lines.push(
-            formatChangeAsText(nestedWithRelease, options, `${indent}    `),
-          )
-        }
-      }
-    }
+  for (const nested of change.nestedChanges) {
+    lines.push(formatChangeAsText(nested, options, `${indent}    `))
   }
 
   return lines.join('\n')
@@ -108,7 +90,7 @@ export function formatASTReportAsText(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
-  const groups = groupChangesForDisplay(report, options)
+  const groups = groupChangesForDisplay(report, options, true)
 
   // Header
   const releaseLabel = formatReleaseType(report.releaseType)

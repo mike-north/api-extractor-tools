@@ -12,6 +12,8 @@ import { semverDefaultPolicy } from '../../src/ast/builtin-policies'
 import type { ClassifiedChange } from '../../src/ast/types'
 import {
   createASTComparisonReport,
+  type ASTComparisonReport,
+  type ASTReporterOptions,
   formatSourceLocation,
   formatASTReportAsText,
   formatASTReportAsMarkdown,
@@ -286,6 +288,75 @@ export interface Product { sku: string; }`,
 
       expect(text).toContain('Summary:')
       expect(text).toContain('Total changes:')
+    })
+  })
+
+  describe.each([
+    [
+      'JSON',
+      (report, options) =>
+        JSON.stringify(formatASTReportAsJSON(report, options)),
+    ],
+    ['text', formatASTReportAsText],
+    ['Markdown', formatASTReportAsMarkdown],
+  ] satisfies Array<
+    [
+      string,
+      (report: ASTComparisonReport, options: ASTReporterOptions) => string,
+    ]
+  >)('%s reporter', (_, format) => {
+    const createReport = () =>
+      createASTComparisonReport(
+        createClassifiedChanges(
+          'export interface API { run(): void }',
+          'export interface API { stop?(): void }',
+        ),
+      )
+
+    it.each([false, true])(
+      'applies maxDepth with flattenNested=%s',
+      (flattenNested) => {
+        const report = createReport()
+        expect(format(report, { flattenNested, maxDepth: 0 })).not.toContain(
+          'API.run',
+        )
+        expect(format(report, { flattenNested, maxDepth: 1 })).toContain(
+          'API.run',
+        )
+      },
+    )
+
+    it.each([false, true])(
+      'lists group-only descendants once with includeUnchanged=%s',
+      (includeUnchanged) => {
+        const report = createReport()
+        report.changes = []
+        const output = format(report, { includeUnchanged })
+
+        expect(output.match(/API\.run/g)).toHaveLength(1)
+        expect(output.match(/API\.stop/g)).toHaveLength(1)
+        expect(format(report, { includeUnchanged, maxDepth: 0 })).not.toContain(
+          'API.run',
+        )
+      },
+    )
+
+    it('omits no-impact changes when includeUnchanged is false', () => {
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          'export declare class API { private hidden; run(): void }',
+          'export declare class API {}',
+        ),
+      )
+      report.changes = []
+
+      expect(
+        format(report, { includeUnchanged: true }).match(/API\.hidden/g),
+      ).toHaveLength(1)
+      expect(format(report, { includeUnchanged: false })).not.toContain(
+        'API.hidden',
+      )
+      expect(format(report, { includeUnchanged: false })).toContain('API.run')
     })
   })
 

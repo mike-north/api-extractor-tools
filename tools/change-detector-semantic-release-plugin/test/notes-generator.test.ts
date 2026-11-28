@@ -82,6 +82,45 @@ function createEmptyReport(): ASTComparisonReport {
 }
 
 describe('formatAPIChangesAsMarkdown', () => {
+  it('counts additions, breaking changes, and modifications by their listed sections', () => {
+    const report = createEmptyReport()
+    const modified = createChange(
+      'API.value',
+      'minor',
+      'modified',
+      'Property type widened',
+    )
+    modified.context.isNested = true
+    const added = createChange('newExport', 'patch', 'added', 'Export added')
+    const addedMember = createChange(
+      'API.extra',
+      'patch',
+      'added',
+      'Member added',
+    )
+    addedMember.context.isNested = true
+    const breaking = createChange(
+      'oldExport',
+      'major',
+      'removed',
+      'Export removed',
+    )
+    report.byReleaseType.minor.push(modified)
+    report.byReleaseType.patch.push(added, addedMember)
+    report.byReleaseType.major.push(breaking)
+    report.stats = { ...report.stats, minor: 1, patch: 2, major: 1, total: 4 }
+
+    const markdown = formatAPIChangesAsMarkdown(report)
+
+    expect(markdown).toMatch(/### Breaking Changes[\s\S]*oldExport/)
+    expect(markdown).toMatch(/### Added Exports[\s\S]*newExport/)
+    expect(markdown).toMatch(/### Added Members[\s\S]*API\.extra/)
+    expect(markdown).toMatch(/### Modified Members[\s\S]*API\.value/)
+    expect(markdown).toContain('**Added**: 2')
+    expect(markdown).toContain('**Breaking**: 1')
+    expect(markdown).toContain('**Other Changes**: 1')
+  })
+
   it('formats breaking changes', () => {
     const report: ASTComparisonReport = {
       releaseType: 'major',

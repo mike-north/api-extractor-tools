@@ -77,7 +77,7 @@ export function generateNotes(
 export function formatAPIChangesAsMarkdown(
   report: ASTComparisonReport,
 ): string {
-  const { byReleaseType, stats } = report
+  const { byReleaseType } = report
   const sections: string[] = []
 
   // Get all changes
@@ -144,9 +144,11 @@ export function formatAPIChangesAsMarkdown(
   // Summary stats
   sections.push('### Summary')
   sections.push('')
-  sections.push(`- **Added**: ${stats.minor}`)
-  sections.push(`- **Breaking**: ${stats.major + stats.forbidden}`)
-  sections.push(`- **Other Changes**: ${stats.patch}`)
+  sections.push(`- **Added**: ${addedExports.length + addedMembers.length}`)
+  sections.push(`- **Breaking**: ${breakingChanges.length}`)
+  sections.push(
+    `- **Other Changes**: ${modifiedChanges.length + modifiedMembers.length}`,
+  )
   sections.push('')
 
   return sections.join('\n')

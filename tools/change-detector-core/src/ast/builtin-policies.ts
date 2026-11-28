@@ -90,14 +90,14 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('major'),
   )
 
-  // Required property or method addition - breaking for implementers
+  // Required interface member addition - breaking for implementers
   .addRule(
-    rule('required-property-addition')
-      .target('property', 'method')
+    rule('required-member-addition')
+      .nested(true)
       .action('added')
       .hasTag('now-required')
       .rationale(
-        'Adding required properties or methods breaks existing implementers',
+        'Adding required interface members breaks existing implementers',
       )
       .returns('major'),
   )

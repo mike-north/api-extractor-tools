@@ -72,10 +72,7 @@ export function detectNestedChanges(
     const tags: ChangeTag[] = []
     if (child.modifiers.has('optional')) {
       tags.push('now-optional')
-    } else if (
-      newNode.kind === 'interface' &&
-      (target === 'property' || target === 'method')
-    ) {
+    } else if (newNode.kind === 'interface') {
       tags.push('now-required')
     }
     changes.push({
@@ -104,45 +101,42 @@ export function detectNestedChanges(
     const isEquivalent =
       descriptor.aspect === 'type' && descriptor.impact === 'equivalent'
 
-    if (!isEquivalent || oldChild.children.size > 0) {
-      const nestedChanges =
-        options.includeNestedChanges && oldChild.children.size > 0
-          ? detectNestedChanges(
-              oldChild,
-              newChild,
-              options,
-              depth + 1,
-              newAncestors,
-              context,
-            )
-          : []
+    const nestedChanges =
+      options.includeNestedChanges &&
+      (oldChild.children.size > 0 || newChild.children.size > 0)
+        ? detectNestedChanges(
+            oldChild,
+            newChild,
+            options,
+            depth + 1,
+            newAncestors,
+            context,
+          )
+        : []
 
-      if (!isEquivalent || nestedChanges.length > 0) {
-        // Add nested change tag if this change has nested changes
-        if (nestedChanges.length > 0) {
-          descriptor.tags.add('has-nested-changes')
-        }
-
-        changes.push({
-          descriptor,
-          path: oldChild.path,
-          nodeKind: oldChild.kind,
-          oldLocation: oldChild.location,
-          newLocation: newChild.location,
-          oldNode: oldChild,
-          newNode: newChild,
-          nestedChanges,
-          context: {
-            isNested: true,
-            depth: depth + 1,
-            ancestors: newAncestors,
-            oldType: oldChild.typeInfo.signature,
-            newType: newChild.typeInfo.signature,
-          },
-          explanation,
-        })
-      }
+    if (isEquivalent && nestedChanges.length === 0) continue
+    if (nestedChanges.length > 0) {
+      descriptor.tags.add('has-nested-changes')
     }
+
+    changes.push({
+      descriptor,
+      path: oldChild.path,
+      nodeKind: oldChild.kind,
+      oldLocation: oldChild.location,
+      newLocation: newChild.location,
+      oldNode: oldChild,
+      newNode: newChild,
+      nestedChanges,
+      context: {
+        isNested: true,
+        depth: depth + 1,
+        ancestors: newAncestors,
+        oldType: oldChild.typeInfo.signature,
+        newType: newChild.typeInfo.signature,
+      },
+      explanation,
+    })
   }
 
   return changes

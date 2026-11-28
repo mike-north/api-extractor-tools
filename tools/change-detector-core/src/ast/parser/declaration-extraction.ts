@@ -155,6 +155,25 @@ function processDeclaration(
   const kind = getNodeKind(node)
   const modifiers = extractModifiers(node, isExported, isDefaultExport)
   const typeInfo = extractBasicTypeInfo(source, node)
+  if (parentPath) {
+    // Compare container headers separately from their members.
+    switch (node.type) {
+      case AST_NODE_TYPES.ClassDeclaration:
+      case AST_NODE_TYPES.TSInterfaceDeclaration: {
+        const header = source
+          .slice(node.id?.range[1] ?? node.range[0], node.body.range[0])
+          .trim()
+        typeInfo.signature = header ? `${kind} ${header}` : kind
+        break
+      }
+      case AST_NODE_TYPES.TSModuleDeclaration:
+        typeInfo.signature = kind
+        break
+      case AST_NODE_TYPES.TSEnumDeclaration:
+        typeInfo.signature = node.const ? 'const enum' : 'enum'
+        break
+    }
+  }
   const metadata = extractMetadataOpt
     ? extractNodeMetadata(source, node)
     : undefined

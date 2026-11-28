@@ -6,9 +6,11 @@
  */
 
 import type { ReleaseType } from '../../types.js'
-import { determineOverallRelease } from '../rule-builder.js'
-import type { ClassifiedChange } from '../types.js'
-import type { ASTReporterOptions, ASTComparisonReport } from './types.js'
+import type {
+  ASTReporterOptions,
+  ASTComparisonReport,
+  DisplayChange,
+} from './types.js'
 import { formatReleaseType, groupChangesForDisplay } from './types.js'
 
 /**
@@ -33,7 +35,7 @@ function getMarkdownEmoji(releaseType: ReleaseType): string {
  * Formats a single change as markdown.
  */
 function formatChangeAsMarkdown(
-  change: ClassifiedChange,
+  change: DisplayChange,
   options: ASTReporterOptions,
   depth: number = 0,
 ): string {
@@ -41,8 +43,7 @@ function formatChangeAsMarkdown(
   const indent = '  '.repeat(depth)
 
   // Header with emoji based on release type
-  // Handle nested changes that may not have releaseType set
-  const releaseType = change.releaseType ?? 'none'
+  const releaseType = change.releaseType
   const emoji = getMarkdownEmoji(releaseType)
   const releaseLabel = formatReleaseType(releaseType)
 
@@ -79,27 +80,8 @@ function formatChangeAsMarkdown(
     }
   }
 
-  // Nested changes
-  if (change.nestedChanges.length > 0 && !options.flattenNested) {
-    const maxDepth = options.maxDepth ?? Infinity
-    if (depth < maxDepth) {
-      for (const nested of change.nestedChanges) {
-        // Nested changes may not have releaseType - treat as 'none' if missing
-        const nestedWithRelease: ClassifiedChange = {
-          ...nested,
-          releaseType:
-            (nested as Partial<ClassifiedChange>).releaseType ?? 'none',
-        }
-        if (
-          options.includeUnchanged !== false ||
-          determineOverallRelease([nestedWithRelease]) !== 'none'
-        ) {
-          lines.push(
-            formatChangeAsMarkdown(nestedWithRelease, options, depth + 1),
-          )
-        }
-      }
-    }
+  for (const nested of change.nestedChanges) {
+    lines.push(formatChangeAsMarkdown(nested, options, depth + 1))
   }
 
   return lines.join('\n')
@@ -115,7 +97,7 @@ export function formatASTReportAsMarkdown(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
-  const groups = groupChangesForDisplay(report, options)
+  const groups = groupChangesForDisplay(report, options, true)
 
   // Header
   lines.push('## API Change Report')

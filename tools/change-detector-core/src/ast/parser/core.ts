@@ -14,6 +14,7 @@ import type {
   ParseOptions,
 } from '../types.js'
 import { processStatement } from './declaration-extraction.js'
+import { createNamespaceProjector, resolveAlias } from './namespace-exports.js'
 
 // Keep array syntax resolvable in the virtual program without loading libraries from disk.
 const virtualLib = `
@@ -107,29 +108,6 @@ function rebaseExport(
   }
 
   return { ...node, name, path, parent, children }
-}
-
-/**
- * Drops namespace members that the namespace does not export, so changes to
- * them do not count toward the release recommendation.
- */
-function withExportedNamespaceMembers(
-  node: AnalyzableNode,
-  checker: ts.TypeChecker,
-  symbol: ts.Symbol | undefined,
-): AnalyzableNode {
-  if (node.kind !== 'namespace' || !symbol) return node
-
-  const memberSymbols = new Map(
-    checker.getExportsOfModule(symbol).map((child) => [child.getName(), child]),
-  )
-  const children = new Map<string, AnalyzableNode>()
-  for (const [key, child] of node.children) {
-    const childSymbol = memberSymbols.get(key)
-    if (!childSymbol) continue
-    children.set(key, withExportedNamespaceMembers(child, checker, childSymbol))
-  }
-  return { ...node, children }
 }
 
 /** Expands and orders plain object properties while retaining recursive references. */
@@ -273,16 +251,19 @@ export function parseModuleWithTypes(
   if (sourceFile) {
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
+      const projectNamespace = createNamespaceProjector(
+        basicAnalysis.nodes,
+        sourceFile,
+        checker,
+        tsModule,
+      )
       const moduleExports = checker.getExportsOfModule(moduleSymbol)
       const publicNames = new Set(
         moduleExports.map((symbol) => symbol.getName()),
       )
       for (const exportSymbol of moduleExports) {
         const name = exportSymbol.getName()
-        const resolvedSymbol =
-          exportSymbol.flags & tsModule.SymbolFlags.Alias
-            ? checker.getAliasedSymbol(exportSymbol)
-            : exportSymbol
+        const resolvedSymbol = resolveAlias(exportSymbol, checker, tsModule)
         symbols.set(name, resolvedSymbol)
 
         const decl = resolvedSymbol.getDeclarations()?.[0]
@@ -314,11 +295,11 @@ export function parseModuleWithTypes(
           continue
         }
 
-        const node = withExportedNamespaceMembers(
-          localNode.name === name ? localNode : rebaseExport(localNode, name),
-          checker,
-          resolvedSymbol,
-        )
+        const projected = projectNamespace(localNode, resolvedSymbol)
+        const node =
+          projected !== localNode || localNode.name !== name
+            ? rebaseExport(projected, name)
+            : localNode
         const isTypeAlias = node.kind === 'type-alias'
         const type = isTypeAlias
           ? checker.getDeclaredTypeOfSymbol(resolvedSymbol)
