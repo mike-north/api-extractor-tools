@@ -5,11 +5,11 @@
  * reports as GitHub-flavored Markdown, suitable for PRs and documentation.
  */
 
-import type { ReleaseType } from '../../types'
-import { determineOverallRelease } from '../rule-builder'
-import type { ClassifiedChange } from '../types'
-import type { ASTReporterOptions, ASTComparisonReport } from './types'
-import { formatReleaseType, groupChangesForDisplay } from './types'
+import type { ReleaseType } from '../../types.js'
+import { determineOverallRelease } from '../rule-builder.js'
+import type { ClassifiedChange } from '../types.js'
+import type { ASTReporterOptions, ASTComparisonReport } from './types.js'
+import { formatReleaseType, groupChangesForDisplay } from './types.js'
 
 /**
  * Gets an emoji for a release type.

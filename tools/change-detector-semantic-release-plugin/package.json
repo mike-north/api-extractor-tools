@@ -22,11 +22,24 @@
     "api-extractor",
     "change-detector"
   ],
+  "nx": {
+    "targets": {
+      "build": {
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "declarationNormalizer"
+        ]
+      }
+    }
+  },
   "author": "",
   "license": "MIT",
   "packageManager": "pnpm@10.24.0",
   "dependencies": {
-    "@api-extractor-tools/change-detector": "workspace:*"
+    "@api-extractor-tools/change-detector": "workspace:*",
+    "@api-extractor-tools/changeset-change-detector": "workspace:*"
   },
   "peerDependencies": {
     "semantic-release": ">=20.0.0"

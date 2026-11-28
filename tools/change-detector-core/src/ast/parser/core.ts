@@ -12,8 +12,20 @@ import type {
   ModuleAnalysis,
   ModuleAnalysisWithTypes,
   ParseOptions,
-} from '../types'
-import { processStatement } from './declaration-extraction'
+} from '../types.js'
+import { processStatement } from './declaration-extraction.js'
+
+// Keep array syntax resolvable in the virtual program without loading libraries from disk.
+const virtualLib = `
+interface Array<T> {
+  length: number;
+  [index: number]: T;
+}
+interface ReadonlyArray<T> {
+  readonly length: number;
+  readonly [index: number]: T;
+}
+`
 
 /**
  * Parses a TypeScript declaration string into a ModuleAnalysis.
@@ -82,6 +94,107 @@ export function parseModule(
   return { filename, source, nodes, exports, errors }
 }
 
+/** Copies a declaration under its public path, including its nested members. */
+function rebaseExport(
+  node: AnalyzableNode,
+  name: string,
+  parent?: string,
+): AnalyzableNode {
+  const path = parent === undefined ? name : `${parent}.${name}`
+  const children = new Map<string, AnalyzableNode>()
+  for (const [key, child] of node.children) {
+    children.set(key, rebaseExport(child, child.name, path))
+  }
+
+  return { ...node, name, path, parent, children }
+}
+
+/**
+ * Drops namespace members that the namespace does not export, so changes to
+ * them do not count toward the release recommendation.
+ */
+function withExportedNamespaceMembers(
+  node: AnalyzableNode,
+  checker: ts.TypeChecker,
+  symbol: ts.Symbol | undefined,
+): AnalyzableNode {
+  if (node.kind !== 'namespace' || !symbol) return node
+
+  const memberSymbols = new Map(
+    checker.getExportsOfModule(symbol).map((child) => [child.getName(), child]),
+  )
+  const children = new Map<string, AnalyzableNode>()
+  for (const [key, child] of node.children) {
+    const childSymbol = memberSymbols.get(key)
+    if (!childSymbol) continue
+    children.set(key, withExportedNamespaceMembers(child, checker, childSymbol))
+  }
+  return { ...node, children }
+}
+
+/** Expands and orders plain object properties while retaining recursive references. */
+function formatAliasType(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+  reference: string,
+  ancestors = new Map<ts.Type, string>(),
+): string {
+  const existingReference = ancestors.get(type)
+  if (existingReference) return existingReference
+
+  const renderType = () =>
+    checker.typeToString(
+      type,
+      undefined,
+      tsModule.TypeFormatFlags.NoTruncation |
+        tsModule.TypeFormatFlags.InTypeAlias,
+    )
+  const symbol = type.getSymbol()
+  if (
+    !symbol?.getDeclarations()?.some(tsModule.isTypeLiteralNode) ||
+    // Recursive generics can instantiate the same declaration with new type arguments.
+    [...ancestors.keys()].some((ancestor) => ancestor.getSymbol() === symbol) ||
+    type.getCallSignatures().length ||
+    type.getConstructSignatures().length ||
+    checker.getIndexInfosOfType(type).length
+  ) {
+    return renderType()
+  }
+
+  const properties = type.getProperties().map((symbol) => {
+    const declaration = symbol.valueDeclaration
+    return declaration && tsModule.isPropertySignature(declaration)
+      ? { symbol, declaration }
+      : undefined
+  })
+  if (
+    !properties.length ||
+    !properties.every((property) => property !== undefined)
+  ) {
+    return renderType()
+  }
+
+  ancestors.set(type, reference)
+  const members = properties.map(({ symbol, declaration }) => {
+    const name = declaration.name.getText()
+    const readonly =
+      tsModule.getCombinedModifierFlags(declaration) &
+      tsModule.ModifierFlags.Readonly
+    const optional = declaration.questionToken ? '?' : ''
+    const propertyType = formatAliasType(
+      checker.getTypeOfSymbolAtLocation(symbol, declaration),
+      checker,
+      tsModule,
+      `${reference}[${JSON.stringify(symbol.getName())}]`,
+      ancestors,
+    )
+    return `${readonly ? 'readonly ' : ''}${name}${optional}: ${propertyType};`
+  })
+  ancestors.delete(type)
+  return `{ ${members.sort().join(' ')} }`
+}
+
 /**
  * Parses a TypeScript declaration string with type resolution.
  *
@@ -105,36 +218,42 @@ export function parseModuleWithTypes(
   // First, get the basic AST analysis
   const basicAnalysis = parseModule(source, options)
 
-  const entry = tsModule.createSourceFile(
-    filename,
-    source,
-    tsModule.ScriptTarget.Latest,
-  )
-  const isEntry = (fileName: string) => fileName === entry.fileName
+  // Create a TypeScript program for type resolution
+  const toVirtualPath = (path: string) =>
+    tsModule.resolveTripleslashReference(path, '/input.d.ts')
+  const sourcePath = toVirtualPath(filename)
+  const libPath = tsModule.getDefaultLibFileName({})
+  const files = new Map([
+    [toVirtualPath(libPath), virtualLib],
+    [sourcePath, source],
+  ])
 
   const compilerHost: ts.CompilerHost = {
     getSourceFile: (fileName, languageVersion) => {
-      if (isEntry(fileName)) return entry
+      const content = files.get(toVirtualPath(fileName))
+      if (content !== undefined) {
+        return tsModule.createSourceFile(fileName, content, languageVersion)
+      }
       // Return empty source for lib files
       if (fileName.includes('lib.') && fileName.endsWith('.d.ts')) {
         return tsModule.createSourceFile(fileName, '', languageVersion)
       }
       return undefined
     },
-    getDefaultLibFileName: () => tsModule.getDefaultLibFileName({}),
+    getDefaultLibFileName: () => libPath,
     writeFile: () => {},
     getCurrentDirectory: () => '/',
     getCanonicalFileName: (fileName) => fileName,
     useCaseSensitiveFileNames: () => true,
     getNewLine: () => '\n',
-    fileExists: isEntry,
-    readFile: (fileName) => (isEntry(fileName) ? source : undefined),
+    fileExists: (fileName) => files.has(toVirtualPath(fileName)),
+    readFile: (fileName) => files.get(toVirtualPath(fileName)),
     directoryExists: () => true,
     getDirectories: () => [],
   }
 
   const program = tsModule.createProgram(
-    [entry.fileName],
+    [filename],
     {
       target: tsModule.ScriptTarget.Latest,
       module: tsModule.ModuleKind.ESNext,
@@ -147,15 +266,18 @@ export function parseModuleWithTypes(
   )
 
   const checker = program.getTypeChecker()
-  const sourceFile = program.getSourceFile(entry.fileName)
+  const sourceFile = program.getSourceFile(filename)
   const symbols = new Map<string, ts.Symbol>()
 
   // Map AST nodes to TypeScript symbols
   if (sourceFile) {
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
-      const exports = new Map<string, AnalyzableNode>()
-      for (const exportSymbol of checker.getExportsOfModule(moduleSymbol)) {
+      const moduleExports = checker.getExportsOfModule(moduleSymbol)
+      const publicNames = new Set(
+        moduleExports.map((symbol) => symbol.getName()),
+      )
+      for (const exportSymbol of moduleExports) {
         const name = exportSymbol.getName()
         const resolvedSymbol =
           exportSymbol.flags & tsModule.SymbolFlags.Alias
@@ -164,36 +286,89 @@ export function parseModuleWithTypes(
         symbols.set(name, resolvedSymbol)
 
         const decl = resolvedSymbol.getDeclarations()?.[0]
-        if (decl?.getSourceFile() !== sourceFile) continue
+        if (!decl || decl.getSourceFile() !== sourceFile) continue
 
-        const node =
-          name === 'default' && resolvedSymbol.getName() === 'default'
-            ? [...basicAnalysis.exports.values()].find((candidate) =>
-                candidate.modifiers.has('default-export'),
-              )
-            : basicAnalysis.nodes.get(resolvedSymbol.getName())
-        if (!node) continue
+        const specifier = exportSymbol
+          .getDeclarations()
+          ?.find(tsModule.isExportSpecifier)
+        const fromDefaultAssignment = exportSymbol
+          .getDeclarations()
+          ?.some(tsModule.isExportAssignment)
+        const localName = tsModule.getNameOfDeclaration(decl)
+        // The checker can also include implicit ambient exports in .d.ts files.
+        const localIdentifier =
+          localName && tsModule.isIdentifier(localName)
+            ? localName.text
+            : undefined
+        const localNode = localIdentifier
+          ? basicAnalysis.nodes.get(localIdentifier)
+          : basicAnalysis.exports.get(name)
+        if (!localNode) continue
+        const isDefault =
+          name === 'default' &&
+          (fromDefaultAssignment ||
+            (tsModule.getCombinedModifierFlags(decl) &
+              tsModule.ModifierFlags.Default) !==
+              0)
+        if (!specifier && !isDefault && !basicAnalysis.exports.has(name)) {
+          continue
+        }
 
-        const type = checker.getTypeOfSymbolAtLocation(resolvedSymbol, decl)
-        node.typeInfo.signature = checker.typeToString(
-          type,
-          undefined,
-          tsModule.TypeFormatFlags.NoTruncation,
-        )
-        const exportedNode = withPublicPath(
-          node,
-          name,
-          undefined,
+        const node = withExportedNamespaceMembers(
+          localNode.name === name ? localNode : rebaseExport(localNode, name),
           checker,
           resolvedSymbol,
         )
-        const modifiers = new Set(exportedNode.modifiers)
-        modifiers.add('exported')
-        if (name === 'default') modifiers.add('default-export')
-        else modifiers.delete('default-export')
-        exports.set(name, { ...exportedNode, modifiers })
+        const isTypeAlias = node.kind === 'type-alias'
+        const type = isTypeAlias
+          ? checker.getDeclaredTypeOfSymbol(resolvedSymbol)
+          : checker.getTypeOfSymbolAtLocation(resolvedSymbol, decl)
+        const renderedType = isTypeAlias
+          ? formatAliasType(type, checker, tsModule, name)
+          : checker.typeToString(
+              type,
+              undefined,
+              tsModule.TypeFormatFlags.NoTruncation,
+            )
+        const signature =
+          (node.kind === 'class' ||
+            node.kind === 'namespace' ||
+            node.kind === 'enum') &&
+          renderedType === `typeof ${localIdentifier}`
+            ? `typeof ${name}`
+            : renderedType
+        const unionMembers =
+          isTypeAlias && type.isUnion()
+            ? type.types.map((member) =>
+                formatAliasType(
+                  member,
+                  checker,
+                  tsModule,
+                  name,
+                  new Map([[type, name]]),
+                ),
+              )
+            : undefined
+        node.typeInfo = { ...node.typeInfo, signature, unionMembers }
+
+        if (isDefault && !publicNames.has(localNode.name)) {
+          basicAnalysis.exports.delete(localNode.name)
+        }
+        if (specifier || isDefault) {
+          node.modifiers = new Set([...node.modifiers, 'exported'])
+          if (name === 'default') node.modifiers.add('default-export')
+          else node.modifiers.delete('default-export')
+          node.modifiers.delete('type-only-export')
+          if (
+            specifier &&
+            (specifier.isTypeOnly || specifier.parent.parent.isTypeOnly) &&
+            resolvedSymbol.flags & tsModule.SymbolFlags.Value
+          ) {
+            node.modifiers.add('type-only-export')
+          }
+        }
+        basicAnalysis.exports.set(name, node)
       }
-      basicAnalysis.exports = exports
     }
   }
 
@@ -203,34 +378,4 @@ export function parseModuleWithTypes(
     checker,
     symbols,
   }
-}
-
-function withPublicPath(
-  node: AnalyzableNode,
-  name: string,
-  parent: string | undefined,
-  checker: ts.TypeChecker,
-  symbol?: ts.Symbol,
-): AnalyzableNode {
-  const path = parent ? `${parent}.${name}` : name
-  if (node.kind !== 'namespace' && path === node.path) return node
-
-  const namespaceExports =
-    node.kind === 'namespace' && symbol
-      ? new Map(
-          checker
-            .getExportsOfModule(symbol)
-            .map((child) => [child.getName(), child]),
-        )
-      : undefined
-  const children = new Map<string, AnalyzableNode>()
-  for (const [childName, child] of node.children) {
-    const childSymbol = namespaceExports?.get(childName)
-    if (namespaceExports && !childSymbol) continue
-    children.set(
-      childName,
-      withPublicPath(child, childName, path, checker, childSymbol),
-    )
-  }
-  return { ...node, name, path, parent, children }
 }

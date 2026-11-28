@@ -5,16 +5,16 @@
  * reports as plain text output, suitable for terminal display.
  */
 
-import { determineOverallRelease } from '../rule-builder'
-import type { ClassifiedChange } from '../types'
-import type { ASTReporterOptions, ASTComparisonReport } from './types'
+import { determineOverallRelease } from '../rule-builder.js'
+import type { ClassifiedChange } from '../types.js'
+import type { ASTReporterOptions, ASTComparisonReport } from './types.js'
 import {
   formatReleaseType,
   formatLocationRange,
   getColorCode,
   groupChangesForDisplay,
   RESET,
-} from './types'
+} from './types.js'
 
 /**
  * Formats a single change as plain text.

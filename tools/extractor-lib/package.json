@@ -18,6 +18,25 @@
     "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
     "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
   },
+  "nx": {
+    "targets": {
+      "check:eslint": {
+        "dependsOn": [
+          "build"
+        ]
+      },
+      "check:typecheck-tests": {
+        "dependsOn": [
+          "build"
+        ]
+      }
+    }
+  },
+  "tsd": {
+    "compilerOptions": {
+      "module": "NodeNext"
+    }
+  },
   "keywords": [
     "typescript",
     "api-extractor",
@@ -42,9 +61,14 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/index.d.mts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "files": [

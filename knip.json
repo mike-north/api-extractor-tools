@@ -3,7 +3,6 @@
   "ignore": [".worktrees/**"],
   "workspaces": {
     ".": {
-      "ignoreBinaries": ["changeset-change-detector"],
       "ignoreDependencies": [
         "@microsoft/api-extractor",
         "@vitest/coverage-v8",
@@ -58,6 +57,7 @@
       "entry": [
         "src/index.ts",
         "src/cli.ts",
+        "src/baseline.ts",
         "test/**/*.test-d.ts",
         "test/**/*.test.ts"
       ],

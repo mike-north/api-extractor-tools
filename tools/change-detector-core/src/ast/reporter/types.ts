@@ -5,9 +5,12 @@
  * used by all reporter implementations.
  */
 
-import type { ReleaseType } from '../../types'
-import { determineOverallRelease, walkClassifiedChanges } from '../rule-builder'
-import type { SourceRange, ClassifiedChange } from '../types'
+import type { ReleaseType } from '../../types.js'
+import {
+  determineOverallRelease,
+  walkClassifiedChanges,
+} from '../rule-builder.js'
+import type { SourceRange, ClassifiedChange } from '../types.js'
 
 // =============================================================================
 // Types
