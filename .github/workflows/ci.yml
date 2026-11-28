@@ -106,7 +106,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: eslint-sarif
+          name: eslint-sarif-${{ github.run_attempt }}
           path: .nx/eslint.sarif
           include-hidden-files: true
           if-no-files-found: ignore
@@ -156,8 +156,9 @@ jobs:
       - name: Download ESLint SARIF
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: eslint-sarif
+          artifact-ids: ${{ needs.build-checks.outputs.eslint-artifact-id }}
           path: .nx/eslint-sarif-upload
+          merge-multiple: true
 
       - name: Upload ESLint results
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4

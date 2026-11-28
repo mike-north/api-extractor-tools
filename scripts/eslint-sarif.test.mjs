@@ -20,6 +20,19 @@ const repository = fileURLToPath(new URL('../', import.meta.url))
 const reporter = join(repository, 'scripts/generate-eslint-sarif.mjs')
 const reportPath = '.nx/eslint.sarif'
 
+test('CI downloads the producer’s exact artifact and gives each retry its own name', () => {
+  const workflow = readFileSync(
+    join(repository, '.github/workflows/ci.yml'),
+    'utf8',
+  )
+  assert.ok(workflow.includes('name: eslint-sarif-${{ github.run_attempt }}'))
+  assert.ok(
+    workflow.includes(
+      'artifact-ids: ${{ needs.build-checks.outputs.eslint-artifact-id }}',
+    ),
+  )
+})
+
 /** Give the fixture the repository's installed tools without copying its source. */
 function workspaceFixture(t) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'eslint-sarif-'))
