@@ -97,6 +97,17 @@ export function classifyChange(
 } {
   const target = nodeKindToTarget(oldNode.kind)
 
+  if (
+    oldNode.parent &&
+    oldNode.modifiers.has('exported') &&
+    !newNode.modifiers.has('exported')
+  ) {
+    return {
+      descriptor: createSimpleDescriptor(target, 'removed'),
+      explanation: `Export '${oldNode.path}' removed`,
+    }
+  }
+
   const kinds = [oldNode.kind, newNode.kind]
   if (
     kinds.includes('type-alias') &&

@@ -200,6 +200,23 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsText', () => {
+    it('groups a tree by the severity of its visible rows in text and Markdown', () => {
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          'export declare namespace API { const stable: string; interface Shape { run(): void } }',
+          'export declare namespace API { const stable: string; interface Shape {} const extra: string }',
+        ),
+      )
+
+      expect(report.releaseType).toBe('major')
+      for (const format of [formatASTReportAsText, formatASTReportAsMarkdown]) {
+        const output = format(report, { maxDepth: 1, includeUnchanged: false })
+        expect(output).toMatch(/Minor Changes \(1\)[\s\S]*API\.extra/)
+        expect(output).not.toContain('Breaking Changes (1)')
+        expect(output).not.toContain('API.Shape')
+      }
+    })
+
     it('shows the change behind a deep release recommendation by default', () => {
       const report = createASTComparisonReport(
         createClassifiedChanges(
@@ -312,6 +329,29 @@ export interface Product { sku: string; }`,
           'export interface API { stop?(): void }',
         ),
       )
+
+    it.each([false, true])(
+      'keeps distinct public alias paths with flattenNested=%s',
+      (flattenNested) => {
+        const source = (member: string) => `
+          export declare namespace API {
+            namespace Real { class Shape { ${member} } }
+            import Member = Real.Shape;
+            export { Real as Inner, Member as "Inner.Shape" };
+          }
+        `
+        const report = createASTComparisonReport(
+          createClassifiedChanges(source('run(): void'), source('')),
+        )
+        // A report may be supplied by release groups alone.
+        report.changes = []
+
+        expect(report.stats.major).toBe(2)
+        const output = format(report, { flattenNested }).replaceAll('\\"', '"')
+        expect(output.match(/API\.Inner\.Shape\.run/g)).toHaveLength(1)
+        expect(output.match(/API\["Inner\.Shape"\]\.run/g)).toHaveLength(1)
+      },
+    )
 
     it.each([false, true])(
       'applies maxDepth with flattenNested=%s',

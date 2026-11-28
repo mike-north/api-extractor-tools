@@ -14,7 +14,11 @@ import type {
   ParseOptions,
 } from '../types.js'
 import { processStatement } from './declaration-extraction.js'
-import { createNamespaceProjector, resolveAlias } from './namespace-exports.js'
+import {
+  createNamespaceProjector,
+  publicPath,
+  resolveAlias,
+} from './namespace-exports.js'
 
 // Keep array syntax resolvable in the virtual program without loading libraries from disk.
 const virtualLib = `
@@ -100,11 +104,18 @@ function rebaseExport(
   node: AnalyzableNode,
   name: string,
   parent?: string,
+  parentIsNamespace = false,
 ): AnalyzableNode {
-  const path = parent === undefined ? name : `${parent}.${name}`
+  const path =
+    parent === undefined || parentIsNamespace
+      ? publicPath(name, parent)
+      : `${parent}.${name}`
   const children = new Map<string, AnalyzableNode>()
   for (const [key, child] of node.children) {
-    children.set(key, rebaseExport(child, child.name, path))
+    children.set(
+      key,
+      rebaseExport(child, child.name, path, node.kind === 'namespace'),
+    )
   }
 
   return { ...node, name, path, parent, children }
@@ -295,7 +306,7 @@ export function parseModuleWithTypes(
           continue
         }
 
-        const projected = projectNamespace(localNode, resolvedSymbol)
+        const projected = projectNamespace(localNode, resolvedSymbol, name)
         const node =
           projected !== localNode || localNode.name !== name
             ? rebaseExport(projected, name)

@@ -5,11 +5,11 @@
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type { TSESTree } from '@typescript-eslint/typescript-estree'
-import type { AnalyzableNode, TypeInfo } from '../types.js'
+import type { AnalyzableNode } from '../types.js'
 import { toSourceRange, getNodeText } from './source-location.js'
 import { getNodeKind } from './node-kind.js'
 import { extractModifiers } from './modifiers.js'
-import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
+import { extractBasicTypeInfo, extractMemberTypeInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
 
 /**
@@ -75,50 +75,9 @@ function processMember(
     ? extractNodeMetadata(source, member)
     : undefined
 
-  let typeInfo: TypeInfo
-
-  if (
-    member.type === AST_NODE_TYPES.TSPropertySignature ||
-    member.type === AST_NODE_TYPES.PropertyDefinition
-  ) {
-    const typeStr = member.typeAnnotation
-      ? getNodeText(source, member.typeAnnotation.typeAnnotation)
-      : 'any'
-    typeInfo = {
-      signature: typeStr,
-      raw: getNodeText(source, member),
-    }
-    if (member.optional) {
-      modifiers.add('optional')
-    }
-    if (member.readonly) {
-      modifiers.add('readonly')
-    }
-  } else if (
-    member.type === AST_NODE_TYPES.TSMethodSignature ||
-    member.type === AST_NODE_TYPES.MethodDefinition ||
-    member.type === AST_NODE_TYPES.TSAbstractMethodDefinition
-  ) {
-    // For MethodDefinition and TSAbstractMethodDefinition, the signature info
-    // is on the nested 'value' function expression
-    let sigSource = member as
-      | TSESTree.TSMethodSignature
-      | TSESTree.MethodDefinition
-    if ('value' in member && member.value) {
-      sigSource = member.value as unknown as TSESTree.TSMethodSignature
-    }
-    const sig = extractSignatureInfo(source, sigSource)
-    typeInfo = {
-      signature: sig.normalized,
-      raw: getNodeText(source, member),
-      callSignatures: [sig],
-    }
-    // Check for abstract modifier on TSAbstractMethodDefinition
-    if (member.type === AST_NODE_TYPES.TSAbstractMethodDefinition) {
-      modifiers.add('abstract')
-    }
-  } else {
-    typeInfo = extractBasicTypeInfo(source, member)
+  const typeInfo = extractMemberTypeInfo(source, member)
+  if (member.type === AST_NODE_TYPES.TSAbstractMethodDefinition) {
+    modifiers.add('abstract')
   }
 
   return {
@@ -223,9 +182,7 @@ function processDeclaration(
           memberName,
           extractMetadataOpt,
         )
-        if (childNode) {
-          analyzableNode.children.set(memberName, childNode)
-        }
+        analyzableNode.children.set(memberName, childNode)
       }
     }
   } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
@@ -239,9 +196,28 @@ function processDeclaration(
           memberName,
           extractMetadataOpt,
         )
-        if (childNode) {
-          analyzableNode.children.set(memberName, childNode)
+        // Nested classes compare their members independently of the class body.
+        let key = memberName
+        if (parentPath) {
+          if (childNode.modifiers.has('static')) key = `static ${key}`
+          if (childNode.kind === 'getter' || childNode.kind === 'setter') {
+            key = `${childNode.kind} ${key}`
+          }
+          const existing = analyzableNode.children.get(key)
+          const previous = existing?.typeInfo.callSignatures
+          const current = childNode.typeInfo.callSignatures
+          if (previous && current) {
+            const callSignatures = [...previous, ...current]
+            childNode.typeInfo = {
+              ...childNode.typeInfo,
+              callSignatures,
+              signature: callSignatures
+                .map((signature) => signature.normalized)
+                .join('; '),
+            }
+          }
         }
+        analyzableNode.children.set(key, childNode)
       }
     }
   } else if (node.type === AST_NODE_TYPES.TSEnumDeclaration) {

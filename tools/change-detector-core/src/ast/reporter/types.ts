@@ -124,6 +124,7 @@ export interface DisplayChange extends ClassifiedChange {
 function changeKey(change: ApiChange): string {
   const { target, action, aspect } = change.descriptor
   return JSON.stringify([
+    change.context.ancestors,
     change.path,
     change.nodeKind,
     target,
@@ -171,16 +172,6 @@ export function groupChangesForDisplay(
 
     const releaseType =
       (change as Partial<ClassifiedChange>).releaseType ?? 'none'
-    const classified = { ...change, releaseType }
-    if (
-      options.includeUnchanged === false &&
-      (options.flattenNested
-        ? releaseType
-        : determineOverallRelease([classified])) === 'none'
-    ) {
-      return undefined
-    }
-
     displayed.add(key)
     const nestedChanges: DisplayChange[] = []
     if (!options.flattenNested) {
@@ -189,7 +180,14 @@ export function groupChangesForDisplay(
         if (selected) nestedChanges.push(selected)
       }
     }
-    return { ...classified, nestedChanges }
+    if (
+      options.includeUnchanged === false &&
+      releaseType === 'none' &&
+      nestedChanges.length === 0
+    ) {
+      return undefined
+    }
+    return { ...change, releaseType, nestedChanges }
   }
 
   for (const change of changes) {
@@ -197,7 +195,7 @@ export function groupChangesForDisplay(
     if (!selected) continue
     const releaseType =
       groupTreesByHighestSeverity && !options.flattenNested
-        ? determineOverallRelease([change])
+        ? determineOverallRelease([selected])
         : selected.releaseType
     groups[releaseType].push(selected)
   }

@@ -13,6 +13,8 @@ import type {
 } from '../types.js'
 import { toSourceRange, getNodeText } from './source-location.js'
 
+type ReadTypeText = (node: TSESTree.Node) => string
+
 /**
  * Extracts parameter information from a function parameter.
  */
@@ -20,6 +22,7 @@ function extractParameterInfo(
   source: string,
   param: TSESTree.Parameter,
   index: number,
+  readTypeText: ReadTypeText,
 ): ParameterInfo {
   let name = `arg${index}`
   let typeStr = 'any'
@@ -31,7 +34,7 @@ function extractParameterInfo(
   if (param.type === AST_NODE_TYPES.Identifier) {
     name = param.name
     if (param.typeAnnotation?.typeAnnotation) {
-      typeStr = getNodeText(source, param.typeAnnotation.typeAnnotation)
+      typeStr = readTypeText(param.typeAnnotation.typeAnnotation)
     }
     optional = param.optional ?? false
   } else if (param.type === AST_NODE_TYPES.RestElement) {
@@ -40,13 +43,13 @@ function extractParameterInfo(
       name = param.argument.name
     }
     if (param.typeAnnotation?.typeAnnotation) {
-      typeStr = getNodeText(source, param.typeAnnotation.typeAnnotation)
+      typeStr = readTypeText(param.typeAnnotation.typeAnnotation)
     }
   } else if (param.type === AST_NODE_TYPES.AssignmentPattern) {
     if (param.left.type === AST_NODE_TYPES.Identifier) {
       name = param.left.name
       if (param.left.typeAnnotation?.typeAnnotation) {
-        typeStr = getNodeText(source, param.left.typeAnnotation.typeAnnotation)
+        typeStr = readTypeText(param.left.typeAnnotation.typeAnnotation)
       }
     }
     optional = true
@@ -56,10 +59,7 @@ function extractParameterInfo(
     if (param.parameter.type === AST_NODE_TYPES.Identifier) {
       name = param.parameter.name
       if (param.parameter.typeAnnotation?.typeAnnotation) {
-        typeStr = getNodeText(
-          source,
-          param.parameter.typeAnnotation.typeAnnotation,
-        )
+        typeStr = readTypeText(param.parameter.typeAnnotation.typeAnnotation)
       }
       optional = param.parameter.optional ?? false
     }
@@ -80,19 +80,19 @@ function extractParameterInfo(
  * Extracts type parameter information.
  */
 function extractTypeParameterInfo(
-  source: string,
   param: TSESTree.TSTypeParameter,
   index: number,
+  readTypeText: ReadTypeText,
 ): TypeParameterInfo {
   const name = param.name.name
   let constraint: string | undefined
   let defaultType: string | undefined
 
   if (param.constraint) {
-    constraint = getNodeText(source, param.constraint)
+    constraint = readTypeText(param.constraint)
   }
   if (param.default) {
-    defaultType = getNodeText(source, param.default)
+    defaultType = readTypeText(param.default)
   }
 
   return {
@@ -107,7 +107,7 @@ function extractTypeParameterInfo(
 /**
  * Extracts signature information from a function-like node.
  */
-export function extractSignatureInfo(
+function extractSignatureInfo(
   source: string,
   node:
     | TSESTree.FunctionDeclaration
@@ -117,7 +117,9 @@ export function extractSignatureInfo(
     | TSESTree.TSConstructSignatureDeclaration
     | TSESTree.MethodDefinition
     | TSESTree.ArrowFunctionExpression
-    | TSESTree.FunctionExpression,
+    | TSESTree.FunctionExpression
+    | TSESTree.TSEmptyBodyFunctionExpression,
+  readTypeText: ReadTypeText = (type) => getNodeText(source, type),
 ): SignatureInfo {
   const typeParameters: TypeParameterInfo[] = []
   const parameters: ParameterInfo[] = []
@@ -126,7 +128,11 @@ export function extractSignatureInfo(
   if ('typeParameters' in node && node.typeParameters?.params) {
     for (let i = 0; i < node.typeParameters.params.length; i++) {
       typeParameters.push(
-        extractTypeParameterInfo(source, node.typeParameters.params[i]!, i),
+        extractTypeParameterInfo(
+          node.typeParameters.params[i]!,
+          i,
+          readTypeText,
+        ),
       )
     }
   }
@@ -134,13 +140,13 @@ export function extractSignatureInfo(
   // Extract parameters
   const params = 'params' in node ? node.params : []
   for (let i = 0; i < params.length; i++) {
-    parameters.push(extractParameterInfo(source, params[i]!, i))
+    parameters.push(extractParameterInfo(source, params[i]!, i, readTypeText))
   }
 
   // Extract return type
   let returnType = 'void'
   if ('returnType' in node && node.returnType?.typeAnnotation) {
-    returnType = getNodeText(source, node.returnType.typeAnnotation)
+    returnType = readTypeText(node.returnType.typeAnnotation)
   }
 
   // Build normalized signature
@@ -175,19 +181,53 @@ export function extractSignatureInfo(
   }
 }
 
+export function extractMemberTypeInfo(
+  source: string,
+  member: TSESTree.Node,
+  readTypeText: ReadTypeText = (type) => getNodeText(source, type),
+): TypeInfo {
+  if (
+    member.type === AST_NODE_TYPES.TSPropertySignature ||
+    member.type === AST_NODE_TYPES.PropertyDefinition
+  ) {
+    return {
+      signature: member.typeAnnotation
+        ? readTypeText(member.typeAnnotation.typeAnnotation)
+        : 'any',
+      raw: getNodeText(source, member),
+    }
+  }
+  if (
+    member.type === AST_NODE_TYPES.TSMethodSignature ||
+    member.type === AST_NODE_TYPES.MethodDefinition ||
+    member.type === AST_NODE_TYPES.TSAbstractMethodDefinition
+  ) {
+    const declaration =
+      member.type === AST_NODE_TYPES.TSMethodSignature ? member : member.value
+    const signature = extractSignatureInfo(source, declaration, readTypeText)
+    return {
+      signature: signature.normalized,
+      raw: getNodeText(source, member),
+      callSignatures: [signature],
+    }
+  }
+  return extractBasicTypeInfo(source, member, readTypeText)
+}
+
 /**
  * Extracts basic type information from an AST node (without TypeChecker).
  */
 export function extractBasicTypeInfo(
   source: string,
   node: TSESTree.Node,
+  readTypeText: ReadTypeText = (type) => getNodeText(source, type),
 ): TypeInfo {
   const raw = getNodeText(source, node)
 
   switch (node.type) {
     case AST_NODE_TYPES.FunctionDeclaration:
     case AST_NODE_TYPES.TSDeclareFunction: {
-      const sig = extractSignatureInfo(source, node)
+      const sig = extractSignatureInfo(source, node, readTypeText)
       return {
         signature: sig.normalized,
         raw,
@@ -213,24 +253,28 @@ export function extractBasicTypeInfo(
           properties.push({
             name,
             type: member.typeAnnotation
-              ? getNodeText(source, member.typeAnnotation.typeAnnotation)
+              ? readTypeText(member.typeAnnotation.typeAnnotation)
               : 'any',
             optional: member.optional ?? false,
             readonly: member.readonly ?? false,
             location: toSourceRange(member),
           })
         } else if (member.type === AST_NODE_TYPES.TSMethodSignature) {
-          const sig = extractSignatureInfo(source, member)
+          const sig = extractSignatureInfo(source, member, readTypeText)
           // Methods are like call signatures with a name
           callSignatures.push(sig)
         } else if (member.type === AST_NODE_TYPES.TSCallSignatureDeclaration) {
-          callSignatures.push(extractSignatureInfo(source, member))
+          callSignatures.push(
+            extractSignatureInfo(source, member, readTypeText),
+          )
         } else if (
           member.type === AST_NODE_TYPES.TSConstructSignatureDeclaration
         ) {
-          constructSignatures.push(extractSignatureInfo(source, member))
+          constructSignatures.push(
+            extractSignatureInfo(source, member, readTypeText),
+          )
         } else if (member.type === AST_NODE_TYPES.TSIndexSignature) {
-          const indexType = getNodeText(source, member.typeAnnotation!)
+          const indexType = readTypeText(member.typeAnnotation!)
           // Check if it's string or number index
           const paramType = member.parameters[0]
           if (
@@ -238,8 +282,7 @@ export function extractBasicTypeInfo(
             'typeAnnotation' in paramType &&
             paramType.typeAnnotation
           ) {
-            const keyType = getNodeText(
-              source,
+            const keyType = readTypeText(
               paramType.typeAnnotation.typeAnnotation,
             )
             if (keyType === 'string') {
@@ -264,7 +307,11 @@ export function extractBasicTypeInfo(
       if (node.typeParameters?.params) {
         for (let i = 0; i < node.typeParameters.params.length; i++) {
           interfaceTypeParams.push(
-            extractTypeParameterInfo(source, node.typeParameters.params[i]!, i),
+            extractTypeParameterInfo(
+              node.typeParameters.params[i]!,
+              i,
+              readTypeText,
+            ),
           )
         }
       }
@@ -284,13 +331,17 @@ export function extractBasicTypeInfo(
     }
 
     case AST_NODE_TYPES.TSTypeAliasDeclaration: {
-      const typeStr = getNodeText(source, node.typeAnnotation)
+      const typeStr = readTypeText(node.typeAnnotation)
       // Extract type alias type parameters
       const typeAliasTypeParams: TypeParameterInfo[] = []
       if (node.typeParameters?.params) {
         for (let i = 0; i < node.typeParameters.params.length; i++) {
           typeAliasTypeParams.push(
-            extractTypeParameterInfo(source, node.typeParameters.params[i]!, i),
+            extractTypeParameterInfo(
+              node.typeParameters.params[i]!,
+              i,
+              readTypeText,
+            ),
           )
         }
       }
@@ -325,10 +376,7 @@ export function extractBasicTypeInfo(
         node.id.type === AST_NODE_TYPES.Identifier &&
         node.id.typeAnnotation
       ) {
-        const typeStr = getNodeText(
-          source,
-          node.id.typeAnnotation.typeAnnotation,
-        )
+        const typeStr = readTypeText(node.id.typeAnnotation.typeAnnotation)
         return {
           signature: typeStr,
           raw,
