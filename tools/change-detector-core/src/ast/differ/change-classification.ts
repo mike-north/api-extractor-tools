@@ -2,7 +2,7 @@
  * Change classification and type impact determination.
  */
 
-import { parse } from '@typescript-eslint/typescript-estree'
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type {
   AnalyzableNode,
   ChangeDescriptor,
@@ -13,9 +13,11 @@ import type {
   DiffContext,
   NodeKind,
 } from '../types.js'
-import type { ParameterOrderAnalysis } from '../../parameter-analysis.js'
 import { detectParameterReordering } from './parameter-reordering.js'
-import { classifyTypeParameterChange } from './type-parameter-changes.js'
+import { classifyTypeParameterChanges } from './type-parameter-changes.js'
+import type { ChangeDetail } from './change-details.js'
+import { sameTokens } from './syntax.js'
+import { declarationIdentity, hasNamespaceValue } from '../parser/bindings.js'
 
 const containerKinds = new Set<NodeKind>([
   'interface',
@@ -25,31 +27,15 @@ const containerKinds = new Set<NodeKind>([
 ])
 
 function sameHeritage(before: string[], after: string[]): boolean {
-  function tokens(clause: string) {
-    const source = `class Derived extends ${clause}\n{}`
-    // Compare source tokens so whitespace inside literal types stays significant.
-    return parse(source, { tokens: true }).tokens?.map(
-      ({ range: [start, end] }) => source.slice(start, end),
-    )
-  }
   return (
     before.length === after.length &&
-    before.every((clause, i) => {
-      const next = after[i]!
-      if (clause === next) return true
-      try {
-        const left = tokens(clause)
-        const right = tokens(next)
-        return (
-          left !== undefined &&
-          right !== undefined &&
-          left.length === right.length &&
-          left.every((token, j) => token === right[j])
-        )
-      } catch {
-        return false
-      }
-    })
+    before.every((clause, i) =>
+      sameTokens(
+        clause,
+        after[i]!,
+        (text) => `class Derived extends ${text}\n{}`,
+      ),
+    )
   )
 }
 
@@ -115,29 +101,25 @@ function createModifiedDescriptor(
 }
 
 /**
- * Classifies the type of change between two nodes.
- * Returns a multi-dimensional ChangeDescriptor and human-readable explanation.
+ * Describes each changed aspect of a declaration for policy classification.
  *
  * @param oldNode - The old node
  * @param newNode - The new node
  * @param context - Optional diff context with TypeChecker for semantic analysis
  */
-export function classifyChange(
+export function* describeChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   context?: DiffContext & { bothDeclarationFiles?: boolean },
-): {
-  descriptor: ChangeDescriptor
-  explanation: string
-  parameterAnalysis?: ParameterOrderAnalysis
-} {
+): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
 
   if (oldNode.modifiers.has('exported') && !newNode.modifiers.has('exported')) {
-    return {
+    yield {
       descriptor: createSimpleDescriptor(target, 'removed'),
       explanation: `Export '${oldNode.path}' removed`,
     }
+    return
   }
 
   const kinds = [oldNode.kind, newNode.kind]
@@ -147,16 +129,17 @@ export function classifyChange(
       (kinds.includes('type-alias') &&
         (kinds.includes('variable') || kinds.includes('function'))))
   ) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
       explanation: `Changed '${oldNode.path}' from a ${oldNode.kind} to a ${newNode.kind}`,
     }
+    return
   }
 
   const wasTypeOnly = oldNode.modifiers.has('type-only-export')
   const isTypeOnly = newNode.modifiers.has('type-only-export')
   if (isTypeOnly && !wasTypeOnly) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'type', 'narrowing'),
       explanation: `Removed the value export of '${oldNode.path}'`,
     }
@@ -168,7 +151,7 @@ export function classifyChange(
       if (modifier === 'declare' && context?.bothDeclarationFiles) continue
       const hasModifier = newNode.modifiers.has(modifier)
       if (oldNode.modifiers.has(modifier) !== hasModifier) {
-        return {
+        yield {
           descriptor: createModifiedDescriptor(target, 'type', 'undetermined'),
           explanation: hasModifier
             ? `Added '${modifier}' modifier to '${oldNode.path}'`
@@ -188,32 +171,73 @@ export function classifyChange(
   ) {
     const reorderAnalysis = detectParameterReordering(oldNode, newNode)
     if (reorderAnalysis) {
-      return {
+      yield {
         descriptor: createSimpleDescriptor('parameter', 'reordered'),
         explanation: `Parameters reordered in '${oldNode.name}': ${reorderAnalysis.summary}`,
-        parameterAnalysis: reorderAnalysis,
       }
     }
   }
 
-  // Check for type parameter changes (generics)
-  const typeParamChange = classifyTypeParameterChange(oldNode, newNode)
-  if (typeParamChange) {
-    return typeParamChange
-  }
+  yield* classifyTypeParameterChanges(oldNode, newNode)
 
   // Check for enum member value changes
   if (
     oldNode.kind === 'enum-member' &&
     oldNode.typeInfo.signature !== newNode.typeInfo.signature
   ) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(
         'enum-member',
         'enum-value',
         'unrelated',
       ),
       explanation: `Changed value of enum member '${oldNode.name}' from '${oldNode.typeInfo.signature}' to '${newNode.typeInfo.signature}'`,
+    }
+    return
+  }
+
+  const oldIdentity = declarationIdentity(oldNode)
+  const newIdentity = declarationIdentity(newNode)
+  if (
+    oldIdentity &&
+    newIdentity &&
+    (oldIdentity.nominal || newIdentity.nominal) &&
+    oldIdentity.path !== newIdentity.path
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
+      explanation: `Changed the declaration referenced by '${oldNode.path}' from '${oldIdentity.path}' to '${newIdentity.path}'`,
+    }
+  }
+
+  const hadNamespaceValue = hasNamespaceValue(oldNode)
+  const hasNewNamespaceValue = hasNamespaceValue(newNode)
+  if (
+    oldNode.kind === 'namespace' &&
+    newNode.kind === 'namespace' &&
+    hadNamespaceValue !== undefined &&
+    hasNewNamespaceValue !== undefined &&
+    hadNamespaceValue !== hasNewNamespaceValue
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
+      explanation: hasNewNamespaceValue
+        ? `Namespace '${oldNode.path}' became available as a value`
+        : `Namespace '${oldNode.path}' is no longer available as a value`,
+    }
+  }
+
+  const oldAccessor = isAccessor(oldNode)
+  const newAccessor = isAccessor(newNode)
+  if (
+    (oldNode.kind === 'property' && newAccessor) ||
+    (newNode.kind === 'property' && oldAccessor)
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor('accessor', 'type', 'unrelated'),
+      explanation: newAccessor
+        ? `Changed '${oldNode.path}' from a field to an accessor`
+        : `Changed '${oldNode.path}' from an accessor to a field`,
     }
   }
 
@@ -229,27 +253,38 @@ export function classifyChange(
           newNode.typeInfo.unionMembers ?? [newSignature],
         )
       : undefined
+  const generic = oldNode.typeInfo.callSignatures?.some(
+    (signature) => signature.typeParameters.length > 0,
+  )
+  const signatureChanged =
+    oldSignature !== newSignature &&
+    !(
+      generic &&
+      sameTokens(
+        oldSignature,
+        newSignature,
+        (text) => `interface Compared { method${text}\n}`,
+      )
+    )
   if (
     !compareMembers &&
-    (oldSignature !== newSignature ||
-      (aliasImpact && aliasImpact !== 'equivalent'))
+    (signatureChanged || (aliasImpact && aliasImpact !== 'equivalent'))
   ) {
     const impact = aliasImpact ?? determineTypeImpact(oldNode, newNode, context)
-
-    const explanation =
-      impact === 'equivalent'
-        ? `Type of '${oldNode.path}' changed syntax but is semantically equivalent`
-        : impact === 'widening'
-          ? `Widened type of '${oldNode.path}' from '${oldNode.typeInfo.signature}' to '${newNode.typeInfo.signature}'`
+    if (impact !== 'equivalent') {
+      const explanation =
+        impact === 'widening'
+          ? `Widened type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
           : impact === 'narrowing'
-            ? `Narrowed type of '${oldNode.path}' from '${oldNode.typeInfo.signature}' to '${newNode.typeInfo.signature}'`
+            ? `Narrowed type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
             : oldSignature === newSignature
               ? `Changed a constituent of type '${oldNode.path}'`
-              : `Changed type of '${oldNode.path}' from '${oldNode.typeInfo.signature}' to '${newNode.typeInfo.signature}'`
+              : `Changed type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
 
-    return {
-      descriptor: createModifiedDescriptor(target, 'type', impact),
-      explanation,
+      yield {
+        descriptor: createModifiedDescriptor(target, 'type', impact),
+        explanation,
+      }
     }
   }
 
@@ -263,13 +298,13 @@ export function classifyChange(
 
   // Check for readonly changes
   if (addedModifiers.includes('readonly')) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'readonly', 'narrowing'),
       explanation: `Made '${oldNode.path}' readonly`,
     }
   }
   if (removedModifiers.includes('readonly')) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'readonly', 'widening'),
       explanation: `Made '${oldNode.path}' writable (removed readonly)`,
     }
@@ -277,7 +312,7 @@ export function classifyChange(
 
   // Check for optionality changes
   if (addedModifiers.includes('optional')) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'optionality', 'widening', [
         'was-required',
         'now-optional',
@@ -286,7 +321,7 @@ export function classifyChange(
     }
   }
   if (removedModifiers.includes('optional')) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'optionality', 'narrowing', [
         'was-optional',
         'now-required',
@@ -299,7 +334,7 @@ export function classifyChange(
   const wasAbstract = oldNode.modifiers.has('abstract')
   const isAbstract = newNode.modifiers.has('abstract')
   if (wasAbstract !== isAbstract) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(
         target,
         'abstractness',
@@ -315,7 +350,7 @@ export function classifyChange(
   const wasStatic = oldNode.modifiers.has('static')
   const isStatic = newNode.modifiers.has('static')
   if (wasStatic !== isStatic) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'staticness', 'unrelated'),
       explanation: isStatic
         ? `Made '${oldNode.path}' static`
@@ -327,7 +362,7 @@ export function classifyChange(
   const visibilityModifiers = ['public', 'protected', 'private'] as const
   for (const mod of visibilityModifiers) {
     if (addedModifiers.includes(mod)) {
-      return {
+      yield {
         descriptor: createModifiedDescriptor(
           target,
           'visibility',
@@ -358,7 +393,7 @@ export function classifyChange(
           ? `Removed extends clause from '${oldNode.path}' (no longer extends ${oldExtends.join(', ')})`
           : `Changed extends clause of '${oldNode.path}' from '${oldExtends.join(', ')}' to '${newExtends.join(', ')}'`
 
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'extends-clause', impact),
       explanation,
     }
@@ -384,14 +419,14 @@ export function classifyChange(
           ? `Removed implements clause from '${oldNode.path}' (no longer implements ${oldImplements.join(', ')})`
           : `Changed implements clause of '${oldNode.path}' from '${oldImplements.join(', ')}' to '${newImplements.join(', ')}'`
 
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'implements-clause', impact),
       explanation,
     }
   }
 
   if (wasTypeOnly && !isTypeOnly) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'type', 'widening'),
       explanation: `Added a value export for '${oldNode.path}'`,
     }
@@ -402,24 +437,38 @@ export function classifyChange(
   const isDeprecated = newNode.metadata?.deprecated ?? false
 
   if (!wasDeprecated && isDeprecated) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'deprecation', 'widening'),
       explanation: `Marked '${oldNode.path}' as @deprecated${newNode.metadata?.deprecationMessage ? `: ${newNode.metadata.deprecationMessage}` : ''}`,
     }
   }
 
   if (wasDeprecated && !isDeprecated) {
-    return {
+    yield {
       descriptor: createModifiedDescriptor(target, 'deprecation', 'narrowing'),
       explanation: `Removed @deprecated from '${oldNode.path}'`,
     }
   }
+}
 
-  // No significant change detected at this level
+export function describeUnchanged(kind: NodeKind): ChangeDetail {
   return {
-    descriptor: createModifiedDescriptor(target, 'type', 'equivalent'),
+    descriptor: createModifiedDescriptor(
+      nodeKindToTarget(kind),
+      'type',
+      'equivalent',
+    ),
     explanation: 'No significant change detected',
   }
+}
+
+function isAccessor(node: AnalyzableNode): boolean {
+  const ast = node.astNode
+  return (
+    (ast?.type === AST_NODE_TYPES.MethodDefinition ||
+      ast?.type === AST_NODE_TYPES.TSAbstractMethodDefinition) &&
+    (ast.kind === 'get' || ast.kind === 'set')
+  )
 }
 
 /**

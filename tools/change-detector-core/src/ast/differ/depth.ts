@@ -11,7 +11,8 @@ export function setChangesBelowLimit(
   change: DepthLimitedChange,
   children: ApiChange[],
 ): void {
-  change[omittedChanges] = children
+  if (children.length > 0) change[omittedChanges] = children
+  else delete change[omittedChanges]
 }
 
 export function limitNestingDepth(

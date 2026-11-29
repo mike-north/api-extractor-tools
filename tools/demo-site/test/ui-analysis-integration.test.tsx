@@ -354,10 +354,10 @@ describe('UI/Analysis Integration', () => {
       const { container } = render(<App />)
       const [oldEditor, newEditor] = screen.getAllByTestId('monaco-editor')
       fireEvent.change(oldEditor!, {
-        target: { value: 'export interface API { value: string }' },
+        target: { value: 'export declare class API { value: string }' },
       })
       fireEvent.change(newEditor!, {
-        target: { value: 'export interface API { value: string | number; optional?: boolean }' },
+        target: { value: 'export declare class API { value: string | number; optional?: boolean }' },
       })
 
       expect(await screen.findByText('API.value')).toBeInTheDocument()

@@ -8,6 +8,17 @@ import type {
   ChangeImpact,
   TypeParameterInfo,
 } from '../types.js'
+import type { ChangeDetail } from './change-details.js'
+import { sameTokens } from './syntax.js'
+
+function sameType(before?: string, after?: string): boolean {
+  return (
+    before === after ||
+    (before !== undefined &&
+      after !== undefined &&
+      sameTokens(before, after, (type) => `type Compared = ${type}\n`))
+  )
+}
 
 interface TypeParameterChange {
   kind: 'added' | 'removed' | 'constraint-changed' | 'default-changed'
@@ -18,7 +29,6 @@ interface TypeParameterChange {
 
 /**
  * Detects changes in type parameters between two nodes.
- * Returns null if no type parameter changes detected.
  */
 function detectTypeParameterChanges(
   oldNode: AnalyzableNode,
@@ -63,7 +73,7 @@ function detectTypeParameterChanges(
     if (!newTp) continue
 
     // Constraint change
-    if (oldTp.constraint !== newTp.constraint) {
+    if (!sameType(oldTp.constraint, newTp.constraint)) {
       changes.push({
         kind: 'constraint-changed',
         name: oldTp.name,
@@ -73,7 +83,7 @@ function detectTypeParameterChanges(
     }
 
     // Default change
-    if (oldTp.default !== newTp.default) {
+    if (!sameType(oldTp.default, newTp.default)) {
       changes.push({
         kind: 'default-changed',
         name: oldTp.name,
@@ -119,40 +129,40 @@ function createModifiedDescriptor(
   }
 }
 
-/**
- * Gets the first significant type parameter change, if any.
- * Returns the change descriptor and explanation if found.
- */
-export function classifyTypeParameterChange(
+export function* classifyTypeParameterChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
-): { descriptor: ChangeDescriptor; explanation: string } | null {
-  const changes = detectTypeParameterChanges(oldNode, newNode)
-  if (changes.length === 0) return null
+): Generator<ChangeDetail> {
+  for (const change of detectTypeParameterChanges(oldNode, newNode)) {
+    yield describeTypeParameterChange(change, oldNode.path)
+  }
+}
 
-  const firstChange = changes[0]!
-
-  switch (firstChange.kind) {
+function describeTypeParameterChange(
+  change: TypeParameterChange,
+  path: string,
+): ChangeDetail {
+  switch (change.kind) {
     case 'added':
       return {
         descriptor: createSimpleDescriptor('type-parameter', 'added', [
           'affects-type-parameter',
         ]),
-        explanation: `Added type parameter '${firstChange.name}' to '${oldNode.path}'`,
+        explanation: `Added type parameter '${change.name}' to '${path}'`,
       }
     case 'removed':
       return {
         descriptor: createSimpleDescriptor('type-parameter', 'removed', [
           'affects-type-parameter',
         ]),
-        explanation: `Removed type parameter '${firstChange.name}' from '${oldNode.path}'`,
+        explanation: `Removed type parameter '${change.name}' from '${path}'`,
       }
     case 'constraint-changed': {
       // Loosening constraint (removing or broadening) is widening (less restrictive)
       // Tightening constraint (adding or narrowing) is narrowing (more restrictive)
-      const impact: ChangeImpact = !firstChange.newValue
+      const impact: ChangeImpact = !change.newValue
         ? 'widening' // Removed constraint
-        : !firstChange.oldValue
+        : !change.oldValue
           ? 'narrowing' // Added constraint
           : 'undetermined' // Changed constraint
 
@@ -164,19 +174,19 @@ export function classifyTypeParameterChange(
           ['affects-type-parameter'],
         ),
         explanation:
-          firstChange.oldValue && firstChange.newValue
-            ? `Changed constraint on type parameter '${firstChange.name}' in '${oldNode.path}' from '${firstChange.oldValue}' to '${firstChange.newValue}'`
-            : firstChange.newValue
-              ? `Added constraint '${firstChange.newValue}' to type parameter '${firstChange.name}' in '${oldNode.path}'`
-              : `Removed constraint from type parameter '${firstChange.name}' in '${oldNode.path}' (was '${firstChange.oldValue}')`,
+          change.oldValue && change.newValue
+            ? `Changed constraint on type parameter '${change.name}' in '${path}' from '${change.oldValue}' to '${change.newValue}'`
+            : change.newValue
+              ? `Added constraint '${change.newValue}' to type parameter '${change.name}' in '${path}'`
+              : `Removed constraint from type parameter '${change.name}' in '${path}' (was '${change.oldValue}')`,
       }
     }
     case 'default-changed': {
       // Adding a default is widening (type parameter becomes optional)
       // Removing a default is narrowing (type parameter becomes required)
-      const impact: ChangeImpact = !firstChange.oldValue
+      const impact: ChangeImpact = !change.oldValue
         ? 'widening' // Added default
-        : !firstChange.newValue
+        : !change.newValue
           ? 'narrowing' // Removed default
           : 'undetermined' // Changed default
 
@@ -188,11 +198,11 @@ export function classifyTypeParameterChange(
           ['affects-type-parameter'],
         ),
         explanation:
-          firstChange.oldValue && firstChange.newValue
-            ? `Changed default type of type parameter '${firstChange.name}' in '${oldNode.path}' from '${firstChange.oldValue}' to '${firstChange.newValue}'`
-            : firstChange.newValue
-              ? `Added default type '${firstChange.newValue}' to type parameter '${firstChange.name}' in '${oldNode.path}'`
-              : `Removed default type from type parameter '${firstChange.name}' in '${oldNode.path}' (was '${firstChange.oldValue}')`,
+          change.oldValue && change.newValue
+            ? `Changed default type of type parameter '${change.name}' in '${path}' from '${change.oldValue}' to '${change.newValue}'`
+            : change.newValue
+              ? `Added default type '${change.newValue}' to type parameter '${change.name}' in '${path}'`
+              : `Removed default type from type parameter '${change.name}' in '${path}' (was '${change.oldValue}')`,
       }
     }
   }

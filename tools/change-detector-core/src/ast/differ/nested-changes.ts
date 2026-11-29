@@ -13,8 +13,10 @@ import { matchNodes } from './matching.js'
 import {
   nodeKindToTarget,
   createSimpleDescriptor,
-  classifyChange,
+  describeChanges,
+  describeUnchanged,
 } from './change-classification.js'
+import { withChangeDetails } from './change-details.js'
 
 /**
  * Detects changes in nested members (properties, methods, etc.).
@@ -89,14 +91,13 @@ export function detectNestedChanges(
 
   // Process modified members
   for (const { old: oldChild, new: newChild } of matched) {
-    const { descriptor, explanation } = classifyChange(
+    const [primary, ...otherDetails] = describeChanges(
       oldChild,
       newChild,
       context,
     )
-    const isEquivalent =
-      descriptor.aspect === 'type' && descriptor.impact === 'equivalent'
-
+    const { descriptor, explanation } =
+      primary ?? describeUnchanged(oldChild.kind)
     const nestedChanges =
       options.includeNestedChanges &&
       (oldChild.children.size > 0 || newChild.children.size > 0)
@@ -110,29 +111,34 @@ export function detectNestedChanges(
           )
         : []
 
-    if (isEquivalent && nestedChanges.length === 0) continue
+    if (!primary && nestedChanges.length === 0) continue
     if (nestedChanges.length > 0) {
       descriptor.tags.add('has-nested-changes')
     }
 
-    changes.push({
-      descriptor,
-      path: oldChild.path,
-      nodeKind: oldChild.kind,
-      oldLocation: oldChild.location,
-      newLocation: newChild.location,
-      oldNode: oldChild,
-      newNode: newChild,
-      nestedChanges,
-      context: {
-        isNested: true,
-        depth: depth + 1,
-        ancestors: newAncestors,
-        oldType: oldChild.typeInfo.signature,
-        newType: newChild.typeInfo.signature,
-      },
-      explanation,
-    })
+    changes.push(
+      withChangeDetails(
+        {
+          descriptor,
+          path: oldChild.path,
+          nodeKind: oldChild.kind,
+          oldLocation: oldChild.location,
+          newLocation: newChild.location,
+          oldNode: oldChild,
+          newNode: newChild,
+          nestedChanges,
+          context: {
+            isNested: true,
+            depth: depth + 1,
+            ancestors: newAncestors,
+            oldType: oldChild.typeInfo.signature,
+            newType: newChild.typeInfo.signature,
+          },
+          explanation,
+        },
+        otherDetails,
+      ),
+    )
   }
 
   return changes

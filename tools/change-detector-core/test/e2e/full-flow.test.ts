@@ -290,7 +290,7 @@ describe('E2E: Full Flow Integration', () => {
       },
     )
 
-    it('reports a qualified namespace alias and its local declaration', () => {
+    it('reports a qualified namespace alias once, under its public path', () => {
       const source = (member: string) => `
         export declare namespace API {
           namespace Local { interface Shape { ${member} } }
@@ -302,7 +302,6 @@ describe('E2E: Full Flow Integration', () => {
       const report = createASTComparisonReport(result.results)
 
       expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
-        'API.Local.Shape.run',
         'API.Public.run',
       ])
     })

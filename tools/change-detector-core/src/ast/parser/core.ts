@@ -14,7 +14,13 @@ import type {
   ParseOptions,
 } from '../types.js'
 import { processStatement } from './declaration-extraction.js'
-import { bindDeclarations, exportPath, resolveExport } from './bindings.js'
+import {
+  bindDeclarationIdentity,
+  bindDeclarations,
+  exportPath,
+  isShadowedLocal,
+  resolveExport,
+} from './bindings.js'
 
 // Keep array syntax resolvable in the virtual program without loading libraries from disk.
 const virtualLib = `
@@ -103,9 +109,10 @@ function rebaseExport(
   parentIsNamespace = false,
   ancestors = new Set<AnalyzableNode['astNode']>(),
 ): AnalyzableNode {
+  const suffix = isShadowedLocal(node) ? ' (local)' : ''
   const path =
     parent === undefined || parentIsNamespace
-      ? exportPath(name, parent)
+      ? exportPath(name, parent) + suffix
       : `${parent}.${name}`
   const children = new Map<string, AnalyzableNode>()
   if (node.astNode && ancestors.has(node.astNode))
@@ -356,6 +363,13 @@ export function parseModuleWithTypes(
         if (isDefault && !publicNames.has(localNode.name)) {
           basicAnalysis.exports.delete(localNode.name)
         }
+        bindDeclarationIdentity(
+          node,
+          localNode.path,
+          resolvedSymbol,
+          checker,
+          tsModule,
+        )
         if (alias || isDefault) {
           node.modifiers = new Set([...node.modifiers, 'exported'])
           if (name === 'default') node.modifiers.add('default-export')

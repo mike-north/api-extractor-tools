@@ -73,7 +73,7 @@ describe('Integration: Complete Plugin Lifecycle', () => {
   it('includes all changes below the nesting limit in release notes', async () => {
     const source = (members: string) => `export declare namespace API {
       ${Array.from({ length: 10 }, (_, i) => `namespace N${i} {`).join(' ')}
-      interface Shape { ${members} }
+      class Shape { ${members} }
       ${'}'.repeat(10)}
     }`
     project.pkg.types = 'index.d.ts'
@@ -129,14 +129,14 @@ describe('Integration: Complete Plugin Lifecycle', () => {
           name: '@test/pkg',
           types: 'index.d.ts',
         }),
-        'index.d.ts': 'export interface API { run(): void }',
+        'index.d.ts': 'export declare class API { run(): void }',
       }
       await project.write()
       initGitRepo(project.baseDir)
       createGitTag(project.baseDir, 'v2.0.0-beta.2')
       fs.writeFileSync(
         path.join(project.baseDir, 'index.d.ts'),
-        'export interface API { stop?(): void }',
+        'export declare class API { stop?(): void }',
       )
 
       const config = { mode: 'override' } as const

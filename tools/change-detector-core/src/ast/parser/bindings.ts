@@ -1,6 +1,73 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
 
+const namespaceValue = Symbol('namespace value')
+const identity = Symbol('declaration identity')
+const shadowedLocal = Symbol('shadowed local declaration')
+
+interface DeclarationIdentity {
+  path: string
+  nominal: boolean
+}
+
+type BoundNode = AnalyzableNode & {
+  [namespaceValue]?: boolean
+  [identity]?: DeclarationIdentity
+  [shadowedLocal]?: true
+}
+
+export function hasNamespaceValue(node: BoundNode): boolean | undefined {
+  return node[namespaceValue]
+}
+
+export function declarationIdentity(
+  node: BoundNode,
+): DeclarationIdentity | undefined {
+  return node[identity]
+}
+
+export function isShadowedLocal(node: BoundNode): boolean {
+  return node[shadowedLocal] === true
+}
+
+export function bindDeclarationIdentity(
+  node: BoundNode,
+  path: string,
+  target: ts.Symbol,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+): void {
+  const declaration = target.valueDeclaration
+  if (
+    !declaration ||
+    (!tsModule.isClassDeclaration(declaration) &&
+      !tsModule.isVariableDeclaration(declaration))
+  )
+    return
+  const nominal =
+    (tsModule.isVariableDeclaration(declaration) &&
+      (checker.getTypeOfSymbolAtLocation(target, declaration).flags &
+        tsModule.TypeFlags.UniqueESSymbol) !==
+        0) ||
+    (tsModule.isClassDeclaration(declaration) &&
+      checker
+        .getDeclaredTypeOfSymbol(target)
+        .getProperties()
+        .some((property) =>
+          property.getDeclarations()?.some((member) => {
+            const name = tsModule.getNameOfDeclaration(member)
+            return (
+              (name !== undefined && tsModule.isPrivateIdentifier(name)) ||
+              (tsModule.getCombinedModifierFlags(member) &
+                (tsModule.ModifierFlags.Private |
+                  tsModule.ModifierFlags.Protected)) !==
+                0
+            )
+          }),
+        ))
+  node[identity] = { path, nominal }
+}
+
 export function exportPath(name: string, parent?: string): string {
   if (/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) {
     return parent ? `${parent}.${name}` : name
@@ -45,7 +112,7 @@ export function bindDeclarations(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ): void {
-  const byName = new Map<number, AnalyzableNode>()
+  const byName = new Map<number, BoundNode>()
   function index(node: AnalyzableNode): void {
     const ast = node.astNode
     const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
@@ -102,7 +169,11 @@ export function bindDeclarations(
         }
       } else if (tsModule.isModuleDeclaration(declaration)) {
         const symbol = checker.getSymbolAtLocation(declaration.name)
-        if (symbol) namespaces.push({ node, symbol })
+        if (symbol) {
+          const type = checker.getTypeOfSymbolAtLocation(symbol, declaration)
+          node[namespaceValue] = (type.flags & tsModule.TypeFlags.Any) === 0
+          namespaces.push({ node, symbol })
+        }
       }
     }
     tsModule.forEachChild(declaration, visit)
@@ -131,11 +202,14 @@ export function bindDeclarations(
         // A public alias may have the same name as a different local declaration.
         let key = `\0${name}`
         while (names.has(key) || node.children.has(key)) key = `\0${key}`
-        node.children.set(key, previous)
+        const shadowed: BoundNode = { ...previous, [shadowedLocal]: true }
+        node.children.set(key, shadowed)
       }
       if (local.parent === node.path && !names.has(local.name))
         node.children.delete(local.name)
-      node.children.set(name, { ...local, name, modifiers })
+      const exported = { ...local, name, modifiers }
+      bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
+      node.children.set(name, exported)
     }
   }
 }

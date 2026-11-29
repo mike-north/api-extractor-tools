@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import * as ts from 'typescript'
-import { analyzeChanges, createASTComparisonReport } from '../../src'
+import {
+  analyzeChanges,
+  classifyChanges,
+  createASTComparisonReport,
+  determineOverallRelease,
+  flattenChanges,
+  formatASTReportAsJSON,
+  formatASTReportAsMarkdown,
+  formatASTReportAsText,
+  semverDefaultPolicy,
+} from '../../src'
 
 function compare(before: string, after: string, filename = 'index.d.ts') {
   const analysis = analyzeChanges(before, after, ts, {
@@ -12,6 +22,136 @@ function compare(before: string, after: string, filename = 'index.d.ts') {
 const namespace = (body: string) => `export declare namespace API { ${body} }`
 
 describe('namespace release recommendations', () => {
+  it('applies the active policy to every changed aspect of a declaration', () => {
+    const result = analyzeChanges(
+      'export declare abstract class Client<T = string> { get(): T }',
+      'export declare class Client<T = number> { get(): T }',
+      ts,
+      {
+        policy: {
+          name: 'Require stable class declarations',
+          defaultReleaseType: 'none',
+          rules: [
+            {
+              name: 'generic default',
+              releaseType: 'minor',
+              matches: ({ descriptor }) => descriptor.aspect === 'default-type',
+            },
+            {
+              name: 'abstractness',
+              releaseType: 'forbidden',
+              matches: ({ descriptor }) => descriptor.aspect === 'abstractness',
+            },
+          ],
+        },
+      },
+    )
+    const report = createASTComparisonReport(result.results)
+    expect(report.releaseType).toBe('forbidden')
+    expect(report.stats.total).toBe(1)
+    expect(report.byReleaseType.forbidden[0]?.descriptor.aspect).toBe(
+      'abstractness',
+    )
+  })
+
+  it.each(['extends', '='])(
+    'ignores comments and whitespace inside a generic %s type',
+    (operator) => {
+      const source = (type: string) =>
+        `export declare class Client<T ${operator} ${type}> { get(): T }`
+      expect(
+        compare(source('{id:string}'), source('{ id: string }')).changes,
+      ).toEqual([])
+      expect(
+        compare(
+          source('{ id: string }'),
+          source('{ id: /* user ID */ string }'),
+        ).changes,
+      ).toEqual([])
+    },
+  )
+
+  it('ignores generic constraint and default formatting in a namespace function', () => {
+    const source = (constraint: string, defaultType: string) =>
+      namespace(`function get<T extends ${constraint} = ${defaultType}>(): T;`)
+    expect(
+      compare(
+        source('{id:string}', '{id:string}'),
+        source('{ id: /* ID */ string }', '{ id: string }'),
+      ).changes,
+    ).toEqual([])
+  })
+
+  it('reports a private namespace member once through its public alias', () => {
+    const source = (member: string) => `
+      declare namespace Real { class Shape { ${member} } }
+      ${namespace('export import Public = Real;')}
+    `
+    const report = compare(source('run(): void'), source(''))
+    expect(report.stats.major).toBe(1)
+    expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
+      'API.Public.Shape.run',
+    ])
+    expect(formatASTReportAsJSON(report).changes.major).toMatchObject([
+      { path: 'API.Public.Shape.run' },
+    ])
+  })
+
+  it('distinguishes shadowed local declarations from public aliases in every format', () => {
+    const source = (local: string, exported: string) =>
+      namespace(`
+      interface Public { run(): ${local} }
+      interface Other { run(): ${exported} }
+      function get(): Public;
+      export { get, Other as Public };
+    `)
+    const before = source('string', 'boolean')
+    const localPaths = compare(
+      before,
+      source('number', 'boolean'),
+    ).byReleaseType.major.map(({ path }) => path)
+    expect(localPaths).toHaveLength(1)
+    expect(localPaths[0]).not.toBe('API.Public.run')
+
+    const report = compare(before, source('number', 'null'))
+    const paths = [...localPaths, 'API.Public.run'].sort()
+    expect(report.byReleaseType.major.map(({ path }) => path).sort()).toEqual(
+      paths,
+    )
+    expect(
+      formatASTReportAsJSON(report)
+        .changes.major.map(({ path }) => path)
+        .sort(),
+    ).toEqual(paths)
+    for (const format of [formatASTReportAsText, formatASTReportAsMarkdown]) {
+      const output = format(report)
+      for (const path of paths) expect(output).toContain(path)
+    }
+  })
+
+  it.each([0, 2])(
+    'flattens removals and classifies them once at nesting depth %i',
+    (maxNestingDepth) => {
+      const source = (member: string) => namespace(`class Shape { ${member} }`)
+      const result = analyzeChanges(source('run(): void'), source(''), ts, {
+        diffOptions: { maxNestingDepth },
+      })
+      const flattened = flattenChanges(result.changes)
+      const removals = flattened.filter(
+        ({ descriptor }) => descriptor.action === 'removed',
+      )
+      expect(removals.map(({ path }) => path)).toEqual(['API.Shape.run'])
+      expect(
+        determineOverallRelease(classifyChanges(removals, semverDefaultPolicy)),
+      ).toBe(result.releaseType)
+      expect(
+        createASTComparisonReport(
+          classifyChanges(flattened, semverDefaultPolicy),
+        ).stats.major,
+      ).toBe(1)
+    },
+  )
+
   it.each(['class', 'interface'])(
     'ignores formatting of a %s base type',
     (kind) => {
@@ -41,16 +181,24 @@ describe('namespace release recommendations', () => {
     expect(report.byReleaseType.major.map(({ path }) => path)).toEqual(['API'])
   })
 
-  it('reports member-only edits without counting descriptive container signatures', () => {
-    const report = compare(
-      namespace('interface Shape { value: string }'),
-      namespace('interface Shape { value: string; other?: number }'),
-    )
-    expect(report.releaseType).toBe('minor')
-    expect(report.byReleaseType.minor.map(({ path }) => path)).toEqual([
-      'API.Shape.other',
-    ])
-  })
+  it.each([
+    ['Shape.flag', (body: string) => `export ${body}`],
+    ['API.Shape.flag', namespace],
+  ])(
+    'retains the default release recommendation for optional interface members at %s',
+    (path, wrap) => {
+      const source = (member: string) =>
+        wrap(`interface Shape { id: string; ${member} }`)
+      const report = compare(source(''), source('flag?: boolean'))
+
+      expect(report.releaseType).toBe('none')
+      expect(
+        report.byReleaseType.none
+          .filter(({ descriptor }) => descriptor.action === 'added')
+          .map((change) => change.path),
+      ).toEqual([path])
+    },
+  )
 
   it('detects removal of an exported name still used by a public signature', () => {
     const body = 'interface Local { run(): void } function get(): Local;'
@@ -143,12 +291,13 @@ describe('namespace release recommendations', () => {
     ).toEqual(['API.Local.visible'])
   })
 
-  it('reports the first runtime member in a type namespace as an addition', () => {
+  it('reports the first runtime member and the new namespace value', () => {
     const report = compare(
       namespace('interface Shape {}'),
       namespace('interface Shape {} const value: string'),
     )
-    expect(report.releaseType).toBe('minor')
+    expect(report.releaseType).toBe('major')
+    expect(report.byReleaseType.major.map(({ path }) => path)).toEqual(['API'])
     expect(report.byReleaseType.minor.map(({ path }) => path)).toEqual([
       'API.value',
     ])

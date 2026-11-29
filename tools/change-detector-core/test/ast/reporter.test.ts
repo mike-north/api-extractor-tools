@@ -108,7 +108,7 @@ describe('AST Reporter', () => {
     it('accounts for every change below the diff nesting limit', () => {
       const source = (members: string) => `export declare namespace API {
         ${Array.from({ length: 10 }, (_, i) => `namespace N${i} {`).join(' ')}
-        interface Shape { ${members} }
+        class Shape { ${members} }
         ${'}'.repeat(10)}
       }`
       const report = createASTComparisonReport(
@@ -251,8 +251,8 @@ export interface Product { sku: string; }`,
     it('groups mixed-severity descendants by their own severity', () => {
       const report = createASTComparisonReport(
         createClassifiedChanges(
-          'export declare namespace API { interface Shape { run(): void; stop(): void; value: string } }',
-          'export declare namespace API { interface Shape { start?(): void; value: string | number } }',
+          'export declare namespace API { class Shape { run(): void; stop(): void; value: string } }',
+          'export declare namespace API { class Shape { start?(): void; value: string | number } }',
         ),
       )
       const options = { includeUnchanged: false }
@@ -409,8 +409,8 @@ export interface Product { sku: string; }`,
     const createReport = () =>
       createASTComparisonReport(
         createClassifiedChanges(
-          'export interface API { run(): void }',
-          'export interface API { stop?(): void }',
+          'export declare class API { run(): void }',
+          'export declare class API { stop?(): void }',
         ),
       )
 

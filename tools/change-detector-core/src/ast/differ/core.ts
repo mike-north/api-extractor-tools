@@ -12,10 +12,17 @@ import { matchNodes } from './matching.js'
 import { detectRenames } from './rename-detection.js'
 import {
   createSimpleDescriptor,
-  classifyChange,
+  describeChanges,
+  describeUnchanged,
 } from './change-classification.js'
+import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
-import { limitNestingDepth } from './depth.js'
+import { preferPublicPaths } from './duplicate-paths.js'
+import {
+  changesBelowLimit,
+  limitNestingDepth,
+  setChangesBelowLimit,
+} from './depth.js'
 
 function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
   const roots = new Map(analysis.exports)
@@ -160,47 +167,52 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
-    const { descriptor, explanation } = classifyChange(
+    const [primary, ...otherDetails] = describeChanges(
       oldNode,
       newNode,
       context,
     )
+    const { descriptor, explanation } =
+      primary ?? describeUnchanged(oldNode.kind)
     const nestedChanges = opts.includeNestedChanges
       ? detectNestedChanges(oldNode, newNode, opts, 0, [], context)
       : []
 
-    const isEquivalent =
-      descriptor.aspect === 'type' && descriptor.impact === 'equivalent'
-
     // Only report if there's an actual change
-    if (!isEquivalent || nestedChanges.length > 0) {
+    if (primary || nestedChanges.length > 0) {
       if (nestedChanges.length > 0) {
         descriptor.tags.add('has-nested-changes')
       }
 
-      changes.push({
-        descriptor,
-        path: oldNode.path,
-        nodeKind: oldNode.kind,
-        oldLocation: oldNode.location,
-        newLocation: newNode.location,
-        oldNode,
-        newNode,
-        nestedChanges,
-        context: {
-          isNested: false,
-          depth: 0,
-          ancestors: [],
-          oldType: oldNode.typeInfo.signature,
-          newType: newNode.typeInfo.signature,
-        },
-        explanation,
-      })
+      changes.push(
+        withChangeDetails(
+          {
+            descriptor,
+            path: oldNode.path,
+            nodeKind: oldNode.kind,
+            oldLocation: oldNode.location,
+            newLocation: newNode.location,
+            oldNode,
+            newNode,
+            nestedChanges,
+            context: {
+              isNested: false,
+              depth: 0,
+              ancestors: [],
+              oldType: oldNode.typeInfo.signature,
+              newType: newNode.typeInfo.signature,
+            },
+            explanation,
+          },
+          otherDetails,
+        ),
+      )
     }
   }
 
-  limitNestingDepth(changes, opts.maxNestingDepth)
-  return changes
+  const uniqueChanges = preferPublicPaths(changes)
+  limitNestingDepth(uniqueChanges, opts.maxNestingDepth)
+  return uniqueChanges
 }
 
 /**
@@ -218,8 +230,9 @@ export function flattenChanges(changes: ApiChange[]): ApiChange[] {
   const result: ApiChange[] = []
 
   function flatten(change: ApiChange, isNested = false): void {
-    if (isNested || change.nestedChanges.length > 0) {
-      result.push({
+    const descendants = [...change.nestedChanges, ...changesBelowLimit(change)]
+    if (isNested || descendants.length > 0) {
+      const entry: ApiChange = {
         ...change,
         nestedChanges: [],
         descriptor: isNested
@@ -228,11 +241,13 @@ export function flattenChanges(changes: ApiChange[]): ApiChange[] {
               tags: new Set([...change.descriptor.tags, 'is-nested-change']),
             }
           : change.descriptor,
-      })
+      }
+      setChangesBelowLimit(entry, [])
+      result.push(entry)
     } else {
       result.push(change)
     }
-    for (const nested of change.nestedChanges) {
+    for (const nested of descendants) {
       flatten(nested, true)
     }
   }

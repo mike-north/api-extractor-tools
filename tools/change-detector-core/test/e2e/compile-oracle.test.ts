@@ -25,6 +25,91 @@ const take = (consumer: string) => `import { API } from './api'; ${consumer}`
 
 const fixtures: Fixture[] = [
   [
+    'abstract class with a changed generic default',
+    pair(
+      (declaration) => `export declare ${declaration} { get(): T }`,
+      'class Client<T = string>',
+      'abstract class Client<T = number>',
+    ),
+    'import { Client } from "./api"; const value = new Client<string>().get()',
+  ],
+  [
+    'first runtime namespace member changes exhaustive module keys',
+    pair(
+      (member) =>
+        `export declare const stable: string; ${n(`interface Shape {} ${member}`)}`,
+      '',
+      'const extra: string;',
+    ),
+    'const labels: Record<keyof typeof import("./api"), string> = { stable: "Stable" }',
+  ],
+  [
+    'field replaces a getter with an accessor override',
+    pair(
+      (member) => n(`class C { ${member} }`),
+      'get value(): string',
+      'value: string',
+    ),
+    take(
+      'class Derived extends API.C { override get value(): string { return "" } }',
+    ),
+  ],
+  [
+    'getter replaces a field with a property override',
+    pair(
+      (member) => n(`class C { ${member} }`),
+      'value: string',
+      'get value(): string',
+    ),
+    take('class Derived extends API.C { override value = "" }'),
+  ],
+  [
+    'public alias switches between unique symbols',
+    pair(
+      (target) =>
+        n(
+          `const a: unique symbol; const b: unique symbol; export { a, b, ${target} as key };`,
+        ),
+      'a',
+      'b',
+    ),
+    take('const value: typeof API.a = API.key'),
+  ],
+  [
+    'public alias switches between classes with private brands',
+    pair(
+      (target) =>
+        n(
+          `class A { private brand; } class B { private brand; } function make(): A; export { A, B, make, ${target} as Client };`,
+        ),
+      'A',
+      'B',
+    ),
+    take('const client: API.Client = API.make()'),
+  ],
+  [
+    'public alias switches away from a class with a private brand',
+    pair(
+      (target) =>
+        n(
+          `class A { private brand; } class B {} export { A, B, ${target} as Client };`,
+        ),
+      'A',
+      'B',
+    ),
+    take('const client: API.A = new API.Client()'),
+  ],
+  [
+    'generic constraint changes its required property type',
+    pair(
+      (type) =>
+        `export declare class Client<T extends { id: ${type} }> { get(): T }`,
+      'string',
+      'number',
+    ),
+    'import { Client } from "./api"; new Client<{ id: string }>()',
+  ],
+  [
     'protected member removal',
     pair((m) => n(`class Client { ${m} }`), 'protected run(): void'),
     take('class C extends API.Client { go() { this.run() } }'),

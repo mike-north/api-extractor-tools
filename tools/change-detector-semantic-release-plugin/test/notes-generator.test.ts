@@ -3,6 +3,10 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { compareDeclarations } from '@api-extractor-tools/change-detector'
 import type {
   ASTComparisonReport,
   ClassifiedChange,
@@ -82,6 +86,28 @@ function createEmptyReport(): ASTComparisonReport {
 }
 
 describe('formatAPIChangesAsMarkdown', () => {
+  it('counts a member removal once under its public namespace alias', () => {
+    const source = (member: string) => `
+      declare namespace Real { class Shape { ${member} } }
+      export declare namespace API { export import Public = Real; }
+    `
+    const dir = mkdtempSync(join(tmpdir(), 'api-change-notes-'))
+    try {
+      const oldFile = join(dir, 'old.d.ts')
+      const newFile = join(dir, 'new.d.ts')
+      writeFileSync(oldFile, source('run(): void'))
+      writeFileSync(newFile, source(''))
+      const { report } = compareDeclarations({ oldFile, newFile })
+      const notes = formatAPIChangesAsMarkdown(report)
+
+      expect(notes).toContain('**Breaking**: 1')
+      expect(notes).toContain('API.Public.Shape.run')
+      expect(notes).not.toContain('Real.Shape.run')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('counts additions, breaking changes, and modifications by their listed sections', () => {
     const report = createEmptyReport()
     const modified = createChange(
