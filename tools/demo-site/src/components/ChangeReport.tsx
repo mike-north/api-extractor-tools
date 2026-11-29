@@ -60,6 +60,8 @@ export function ChangeReport({ report, oldContent = '', newContent = '' }: Chang
   const oldHasExports = hasExports(oldContent)
   const newHasExports = hasExports(newContent)
   const showNoExportsWarning = oldContent && newContent && !oldHasExports && !newHasExports
+  const addedCount = [...report.byReleaseType.minor, ...report.byReleaseType.patch]
+    .filter((change) => change.descriptor.action === 'added').length
 
   return (
     <div>
@@ -132,7 +134,7 @@ export function ChangeReport({ report, oldContent = '', newContent = '' }: Chang
         <h3>Summary</h3>
         <div className="stats-grid">
           <div className="stat-card">
-            <div className="value">{report.stats.minor}</div>
+            <div className="value">{addedCount}</div>
             <div className="label">Added</div>
           </div>
           <div className="stat-card">

@@ -254,7 +254,7 @@ describe('E2E: Full Flow Integration', () => {
       expect(result.releaseType).toBe('none')
     })
 
-    it('ignores changes to unexported members of a namespace', () => {
+    it('reports changes to unexported members of a namespace', () => {
       const result = analyzeChanges(
         'export namespace API { interface Hidden { run(): void } export interface Public {} }',
         'export namespace API { interface Hidden {} export interface Public {} }',
@@ -262,8 +262,10 @@ describe('E2E: Full Flow Integration', () => {
         { parseOptions: { filename: 'index.ts' } },
       )
 
-      expect(result.releaseType).toBe('none')
-      expect(result.changes).toEqual([])
+      const report = createASTComparisonReport(result.results)
+      expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
+        'API.Hidden.run',
+      ])
     })
 
     it.each(['export { Local as Public };', 'export import Public = Local;'])(
@@ -288,7 +290,7 @@ describe('E2E: Full Flow Integration', () => {
       },
     )
 
-    it('reports a qualified namespace alias without exposing its local path', () => {
+    it('reports a qualified namespace alias and its local declaration', () => {
       const source = (member: string) => `
         export declare namespace API {
           namespace Local { interface Shape { ${member} } }
@@ -300,6 +302,7 @@ describe('E2E: Full Flow Integration', () => {
       const report = createASTComparisonReport(result.results)
 
       expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
+        'API.Local.Shape.run',
         'API.Public.run',
       ])
     })
@@ -321,7 +324,7 @@ describe('E2E: Full Flow Integration', () => {
       )
     })
 
-    it('ignores unexported edits inside a nested namespace', () => {
+    it('reports unexported edits inside a nested namespace', () => {
       const source = (value: number) => `
         export namespace API {
           export namespace Public {
@@ -334,8 +337,10 @@ describe('E2E: Full Flow Integration', () => {
         parseOptions: { filename: 'index.ts' },
       })
 
-      expect(result.changes).toEqual([])
-      expect(result.releaseType).toBe('none')
+      const report = createASTComparisonReport(result.results)
+      expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
+        'API.Public.hidden',
+      ])
     })
 
     it.each([

@@ -157,7 +157,6 @@ function getReportRoots(report: ASTComparisonReport): ClassifiedChange[] {
 export function groupChangesForDisplay(
   report: ASTComparisonReport,
   options: ASTReporterOptions,
-  groupTreesByHighestSeverity = false,
 ): Record<ReleaseType, DisplayChange[]> {
   const roots = getReportRoots(report)
   const changes = options.flattenNested ? walkClassifiedChanges(roots) : roots
@@ -193,10 +192,9 @@ export function groupChangesForDisplay(
   for (const change of changes) {
     const selected = selectChange(change)
     if (!selected) continue
-    const releaseType =
-      groupTreesByHighestSeverity && !options.flattenNested
-        ? determineOverallRelease([selected])
-        : selected.releaseType
+    const releaseType = !options.flattenNested
+      ? determineOverallRelease([selected])
+      : selected.releaseType
     groups[releaseType].push(selected)
   }
   return groups

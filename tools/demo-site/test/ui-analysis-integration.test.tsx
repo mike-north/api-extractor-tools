@@ -350,6 +350,24 @@ describe('UI/Analysis Integration', () => {
       expect(breakingStat?.querySelector('.value')).toHaveTextContent('1')
     })
 
+    it('counts additions without counting modifications in the summary', async () => {
+      const { container } = render(<App />)
+      const [oldEditor, newEditor] = screen.getAllByTestId('monaco-editor')
+      fireEvent.change(oldEditor!, {
+        target: { value: 'export interface API { value: string }' },
+      })
+      fireEvent.change(newEditor!, {
+        target: { value: 'export interface API { value: string | number; optional?: boolean }' },
+      })
+
+      expect(await screen.findByText('API.value')).toBeInTheDocument()
+      expect(screen.getByText('API.optional')).toBeInTheDocument()
+      const addedStat = Array.from(container.querySelectorAll('.stat-card')).find(
+        (card) => card.querySelector('.label')?.textContent === 'Added',
+      )
+      expect(addedStat?.querySelector('.value')).toHaveTextContent('1')
+    })
+
     it('App renders analysis results that match engine output', async () => {
       // The App uses default example content on load
       const { container } = render(<App />)

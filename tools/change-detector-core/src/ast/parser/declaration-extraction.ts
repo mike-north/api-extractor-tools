@@ -5,11 +5,11 @@
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type { TSESTree } from '@typescript-eslint/typescript-estree'
-import type { AnalyzableNode } from '../types.js'
+import type { AnalyzableNode, TypeInfo } from '../types.js'
 import { toSourceRange, getNodeText } from './source-location.js'
 import { getNodeKind } from './node-kind.js'
 import { extractModifiers } from './modifiers.js'
-import { extractBasicTypeInfo, extractMemberTypeInfo } from './extractors.js'
+import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
 
 /**
@@ -75,9 +75,56 @@ function processMember(
     ? extractNodeMetadata(source, member)
     : undefined
 
-  const typeInfo = extractMemberTypeInfo(source, member)
-  if (member.type === AST_NODE_TYPES.TSAbstractMethodDefinition) {
-    modifiers.add('abstract')
+  let typeInfo: TypeInfo
+
+  if (
+    member.type === AST_NODE_TYPES.TSPropertySignature ||
+    member.type === AST_NODE_TYPES.PropertyDefinition
+  ) {
+    const typeStr = member.typeAnnotation
+      ? getNodeText(source, member.typeAnnotation.typeAnnotation)
+      : 'any'
+    typeInfo = {
+      signature: typeStr,
+      raw: getNodeText(source, member),
+    }
+    if (member.optional) {
+      modifiers.add('optional')
+    }
+    if (member.readonly) {
+      modifiers.add('readonly')
+    }
+  } else if (
+    member.type === AST_NODE_TYPES.TSMethodSignature ||
+    member.type === AST_NODE_TYPES.MethodDefinition ||
+    member.type === AST_NODE_TYPES.TSAbstractMethodDefinition
+  ) {
+    // For MethodDefinition and TSAbstractMethodDefinition, the signature info
+    // is on the nested 'value' function expression
+    let sigSource = member as
+      | TSESTree.TSMethodSignature
+      | TSESTree.MethodDefinition
+    if ('value' in member && member.value) {
+      sigSource = member.value as unknown as TSESTree.TSMethodSignature
+    }
+    const sig = extractSignatureInfo(source, sigSource)
+    const signature =
+      member.kind === 'get'
+        ? sig.returnType
+        : member.kind === 'set'
+          ? `set ${sig.normalized}`
+          : sig.normalized
+    typeInfo = {
+      signature,
+      raw: getNodeText(source, member),
+      callSignatures: [sig],
+    }
+    // Check for abstract modifier on TSAbstractMethodDefinition
+    if (member.type === AST_NODE_TYPES.TSAbstractMethodDefinition) {
+      modifiers.add('abstract')
+    }
+  } else {
+    typeInfo = extractBasicTypeInfo(source, member)
   }
 
   return {
@@ -114,25 +161,6 @@ function processDeclaration(
   const kind = getNodeKind(node)
   const modifiers = extractModifiers(node, isExported, isDefaultExport)
   const typeInfo = extractBasicTypeInfo(source, node)
-  if (parentPath) {
-    // Compare container headers separately from their members.
-    switch (node.type) {
-      case AST_NODE_TYPES.ClassDeclaration:
-      case AST_NODE_TYPES.TSInterfaceDeclaration: {
-        const header = source
-          .slice(node.id?.range[1] ?? node.range[0], node.body.range[0])
-          .trim()
-        typeInfo.signature = header ? `${kind} ${header}` : kind
-        break
-      }
-      case AST_NODE_TYPES.TSModuleDeclaration:
-        typeInfo.signature = kind
-        break
-      case AST_NODE_TYPES.TSEnumDeclaration:
-        typeInfo.signature = node.const ? 'const enum' : 'enum'
-        break
-    }
-  }
   const metadata = extractMetadataOpt
     ? extractNodeMetadata(source, node)
     : undefined
@@ -155,17 +183,22 @@ function processDeclaration(
     // Interfaces can only extend
     if (node.extends && node.extends.length > 0) {
       analyzableNode.extends = node.extends.map((ext) =>
-        getNodeText(source, ext.expression),
+        getNodeText(source, ext),
       )
     }
   } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
     // Classes can extend and implement
     if (node.superClass) {
-      analyzableNode.extends = [getNodeText(source, node.superClass)]
+      const typeArguments = node.superTypeArguments
+        ? getNodeText(source, node.superTypeArguments)
+        : ''
+      analyzableNode.extends = [
+        getNodeText(source, node.superClass) + typeArguments,
+      ]
     }
     if (node.implements && node.implements.length > 0) {
       analyzableNode.implements = node.implements.map((impl) =>
-        getNodeText(source, impl.expression),
+        getNodeText(source, impl),
       )
     }
   }
@@ -200,9 +233,6 @@ function processDeclaration(
         let key = memberName
         if (parentPath) {
           if (childNode.modifiers.has('static')) key = `static ${key}`
-          if (childNode.kind === 'getter' || childNode.kind === 'setter') {
-            key = `${childNode.kind} ${key}`
-          }
           const existing = analyzableNode.children.get(key)
           const previous = existing?.typeInfo.callSignatures
           const current = childNode.typeInfo.callSignatures
@@ -218,6 +248,37 @@ function processDeclaration(
           }
         }
         analyzableNode.children.set(key, childNode)
+      }
+      if (
+        member.type === AST_NODE_TYPES.MethodDefinition &&
+        member.kind === 'constructor'
+      ) {
+        for (const param of member.value.params) {
+          if (param.type !== AST_NODE_TYPES.TSParameterProperty) continue
+          const id =
+            param.parameter.type === AST_NODE_TYPES.AssignmentPattern
+              ? param.parameter.left
+              : param.parameter
+          if (id.type !== AST_NODE_TYPES.Identifier) continue
+          const modifiers = extractModifiers(param, false, false)
+          if (id.optional) modifiers.add('optional')
+          analyzableNode.children.set(id.name, {
+            path: `${path}.${id.name}`,
+            name: id.name,
+            kind: 'property',
+            parent: path,
+            location: toSourceRange(param),
+            typeInfo: {
+              raw: getNodeText(source, param),
+              signature: id.typeAnnotation
+                ? getNodeText(source, id.typeAnnotation.typeAnnotation)
+                : 'any',
+            },
+            modifiers,
+            children: new Map(),
+            astNode: id,
+          })
+        }
       }
     }
   } else if (node.type === AST_NODE_TYPES.TSEnumDeclaration) {
@@ -347,7 +408,7 @@ export function processStatement(
         outputMap.set(node.name, node)
       }
     }
-  } else {
+  } else if (statement.type !== AST_NODE_TYPES.TSImportEqualsDeclaration) {
     const node = processDeclaration(
       source,
       statement,
@@ -356,7 +417,21 @@ export function processStatement(
       false,
       extractMetadataOpt,
     )
-    if (node) {
+    if (!node) return
+    const previous = outputMap.get(node.name)
+    const hasNamespaceMerge =
+      previous &&
+      previous.kind !== node.kind &&
+      (previous.kind === 'namespace' || node.kind === 'namespace')
+    if (hasNamespaceMerge) {
+      const primary = previous.kind === 'namespace' ? node : previous
+      const namespace = previous.kind === 'namespace' ? previous : node
+      for (const [name, member] of namespace.children)
+        primary.children.set(name, member)
+      for (const modifier of namespace.modifiers)
+        primary.modifiers.add(modifier)
+      outputMap.set(node.name, primary)
+    } else {
       outputMap.set(node.name, node)
     }
   }

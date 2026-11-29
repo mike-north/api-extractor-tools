@@ -13,7 +13,6 @@ import type {
   NodeKind,
 } from '../types.js'
 import type { ParameterOrderAnalysis } from '../../parameter-analysis.js'
-import { normalizeSignature } from './rename-detection.js'
 import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChange } from './type-parameter-changes.js'
 
@@ -97,11 +96,7 @@ export function classifyChange(
 } {
   const target = nodeKindToTarget(oldNode.kind)
 
-  if (
-    oldNode.parent &&
-    oldNode.modifiers.has('exported') &&
-    !newNode.modifiers.has('exported')
-  ) {
+  if (oldNode.modifiers.has('exported') && !newNode.modifiers.has('exported')) {
     return {
       descriptor: createSimpleDescriptor(target, 'removed'),
       explanation: `Export '${oldNode.path}' removed`,
@@ -386,8 +381,8 @@ function determineTypeImpact(
   newNode: AnalyzableNode,
   context?: DiffContext,
 ): ChangeImpact {
-  const oldNorm = normalizeSignature(oldNode.typeInfo.signature)
-  const newNorm = normalizeSignature(newNode.typeInfo.signature)
+  const oldNorm = oldNode.typeInfo.signature.trim()
+  const newNorm = newNode.typeInfo.signature.trim()
 
   if (oldNorm === newNorm) {
     return 'equivalent'
@@ -406,14 +401,10 @@ function determineTypeImpact(
   const newTsType = newChecker.getTypeOfSymbolAtLocation(newSymbol, newDecl)
   return compareTypeMembers(
     oldTsType.isUnion()
-      ? oldTsType.types.map((type) =>
-          normalizeSignature(oldChecker.typeToString(type)),
-        )
+      ? oldTsType.types.map((type) => oldChecker.typeToString(type))
       : [oldNorm],
     newTsType.isUnion()
-      ? newTsType.types.map((type) =>
-          normalizeSignature(newChecker.typeToString(type)),
-        )
+      ? newTsType.types.map((type) => newChecker.typeToString(type))
       : [newNorm],
   )
 }

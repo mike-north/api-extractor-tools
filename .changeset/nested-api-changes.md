@@ -5,8 +5,8 @@
 '@api-extractor-tools/changeset-change-detector': patch
 ---
 
-Include nested API changes in release recommendations and reports. Namespace exports use their public aliases, and types exposed through exported signatures are tracked even if they are unexported. Changes confined to members are classified on those members. Under the default policy, removing a private member has no release impact, removing a protected member is major, and adding a required interface member is major, including the first member and call, construct, or index signatures.
+Include changes to every namespace member in release recommendations and reports, including unexported declarations. Compare members, inferred signatures, and enum values directly. At the nesting limit, report changes on the deepest displayed ancestor with the highest applicable severity.
 
-Track lost namespace exports even when their declarations remain reachable. Follow explicit and inferred signature types across namespace boundaries, and use stable public aliases when comparing references. Track changes to nested enum member values and to nested class members that share a name.
+Under the default policy, removing a private member has no release impact, removing a protected member is major, and adding a required interface member is major. This includes the first member and required call, construct, and index signatures.
 
-JSON, text, and Markdown reports honor the same depth limit and display each public change once, including aliases with quoted names. Text and Markdown group trees by the severity of their visible rows. Semantic-release notes show changes to members and exports in separate sections and derive their summary counts from the entries shown.
+JSON, text, and Markdown group changes by visible severity and preserve distinct public paths, including aliases with quoted names. Semantic-release notes count the entries in their sections, and the demo distinguishes additions from modifications.

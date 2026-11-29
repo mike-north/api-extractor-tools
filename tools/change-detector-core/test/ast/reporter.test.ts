@@ -200,7 +200,7 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsText', () => {
-    it('groups a tree by the severity of its visible rows in text and Markdown', () => {
+    it('groups a tree by the severity of its visible rows in each format', () => {
       const report = createASTComparisonReport(
         createClassifiedChanges(
           'export declare namespace API { const stable: string; interface Shape { run(): void } }',
@@ -209,12 +209,19 @@ export interface Product { sku: string; }`,
       )
 
       expect(report.releaseType).toBe('major')
+      const options = { maxDepth: 1, includeUnchanged: false }
       for (const format of [formatASTReportAsText, formatASTReportAsMarkdown]) {
-        const output = format(report, { maxDepth: 1, includeUnchanged: false })
+        const output = format(report, options)
         expect(output).toMatch(/Minor Changes \(1\)[\s\S]*API\.extra/)
         expect(output).not.toContain('Breaking Changes (1)')
         expect(output).not.toContain('API.Shape')
       }
+      const json = formatASTReportAsJSON(report, options)
+      expect(json.releaseType).toBe('major')
+      expect(json.changes.major).toEqual([])
+      expect(json.changes.minor).toMatchObject([
+        { path: 'API', nestedChanges: [{ path: 'API.extra' }] },
+      ])
     })
 
     it('shows the change behind a deep release recommendation by default', () => {
@@ -543,8 +550,8 @@ export interface Product { sku: string; }`,
 
       const report = createASTComparisonReport(classified)
       const json = formatASTReportAsJSON(report)
-      expect(json.changes.major).toEqual([])
-      expect(json.changes.none).toMatchObject([
+      expect(json.changes.none).toEqual([])
+      expect(json.changes.major).toMatchObject([
         {
           path: 'API',
           releaseType: 'none',

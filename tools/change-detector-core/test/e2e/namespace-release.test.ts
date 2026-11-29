@@ -19,9 +19,9 @@ describe('namespace release recommendations', () => {
       namespace(`${body} export { get };`),
     )
 
-    expect(report.byReleaseType.major.map(({ path }) => path)).toContain(
+    expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
       'API.Local',
-    )
+    ])
   })
 
   it.each([
@@ -79,7 +79,7 @@ describe('namespace release recommendations', () => {
     ).toBe(true)
   })
 
-  it('follows only value exports for typeof on a private namespace', () => {
+  it('reports type declarations inside a namespace referred to by typeof', () => {
     const source = (member: string, valueType: string) =>
       namespace(`
       namespace Local {
@@ -91,32 +91,27 @@ describe('namespace release recommendations', () => {
     `)
     const before = source('run(): void', 'string')
 
-    expect(compare(before, source('', 'string')).releaseType).toBe('none')
-    expect(compare(before, source('run(): void', 'number')).releaseType).toBe(
-      'major',
+    expect(
+      compare(before, source('', 'string')).byReleaseType.major.map(
+        ({ path }) => path,
+      ),
+    ).toEqual(['API.Local.Hidden.run'])
+    expect(
+      compare(before, source('run(): void', 'number')).byReleaseType.major.map(
+        ({ path }) => path,
+      ),
+    ).toEqual(['API.Local.visible'])
+  })
+
+  it('reports the first runtime member in a type namespace as an addition', () => {
+    const report = compare(
+      namespace('interface Shape {}'),
+      namespace('interface Shape {} const value: string'),
     )
-  })
-
-  it('compares annotations by the stable public alias of the referenced type', () => {
-    const source = (name: string) =>
-      namespace(`
-      interface ${name} { run(): void }
-      function get(): ${name};
-      export { get, ${name} as Public };
-    `)
-
-    expect(compare(source('Before'), source('After')).changes).toEqual([])
-  })
-
-  it('compares class member annotations by the stable public alias', () => {
-    const source = (name: string) =>
-      namespace(`
-        interface ${name} { run(): void }
-        class Client { value: ${name}; get(): ${name}; }
-        export { Client, ${name} as Public };
-      `)
-
-    expect(compare(source('Before'), source('After')).changes).toEqual([])
+    expect(report.releaseType).toBe('minor')
+    expect(report.byReleaseType.minor.map(({ path }) => path)).toEqual([
+      'API.value',
+    ])
   })
 
   it('reports changed values when an implicit const enum is reordered', () => {

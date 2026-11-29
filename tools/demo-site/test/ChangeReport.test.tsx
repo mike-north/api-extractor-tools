@@ -22,7 +22,7 @@ function createChange(
 ): ClassifiedChange {
   const descriptor: ChangeDescriptor = {
     target: 'function',
-    action: releaseType === 'major' ? 'removed' : 'added',
+    action: oldSig && newSig ? 'modified' : oldSig ? 'removed' : 'added',
   }
   return {
     path,

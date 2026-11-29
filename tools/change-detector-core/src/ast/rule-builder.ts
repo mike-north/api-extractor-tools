@@ -15,6 +15,7 @@
  */
 
 import type { ReleaseType } from '../types.js'
+import { changesBelowLimit } from './differ/depth.js'
 import type {
   ApiChange,
   ChangeTarget,
@@ -455,6 +456,23 @@ export interface ClassificationResult extends ClassifiedChange {
  * @alpha
  */
 export function classifyChange(
+  change: ApiChange,
+  policy: Policy,
+): ClassificationResult {
+  const result = classifyOwnChange(change, policy)
+  const omitted = changesBelowLimit(change)
+  if (!omitted.length) return result
+
+  const releaseType = determineOverallRelease([
+    result,
+    ...classifyChanges(omitted, policy),
+  ])
+  return releaseType === result.releaseType
+    ? result
+    : { ...result, releaseType, matchedRule: undefined }
+}
+
+function classifyOwnChange(
   change: ApiChange,
   policy: Policy,
 ): ClassificationResult {

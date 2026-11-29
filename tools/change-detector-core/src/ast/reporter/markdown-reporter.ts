@@ -97,7 +97,7 @@ export function formatASTReportAsMarkdown(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
-  const groups = groupChangesForDisplay(report, options, true)
+  const groups = groupChangesForDisplay(report, options)
 
   // Header
   lines.push('## API Change Report')

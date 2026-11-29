@@ -16,6 +16,23 @@ import {
   classifyChange,
 } from './change-classification.js'
 import { detectNestedChanges } from './nested-changes.js'
+import { limitNestingDepth } from './depth.js'
+
+function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
+  const roots = new Map(analysis.exports)
+  const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
+  for (const [name, node] of analysis.nodes) {
+    if (
+      !node.parent &&
+      node.kind === 'namespace' &&
+      !exported.has(node.astNode) &&
+      !roots.has(name)
+    ) {
+      roots.set(name, node)
+    }
+  }
+  return roots
+}
 
 /**
  * Default diff options.
@@ -58,10 +75,10 @@ export function diffModules(
     newSymbols: newAnalysis.symbols,
   }
 
-  // Match exports (top-level comparison)
+  // Compare namespace declarations even if they have no public export.
   const { matched, removed, added } = matchNodes(
-    oldAnalysis.exports,
-    newAnalysis.exports,
+    comparisonRoots(oldAnalysis),
+    comparisonRoots(newAnalysis),
   )
 
   // Detect renames among removed/added
@@ -180,6 +197,7 @@ export function diffModules(
     }
   }
 
+  limitNestingDepth(changes, opts.maxNestingDepth)
   return changes
 }
 

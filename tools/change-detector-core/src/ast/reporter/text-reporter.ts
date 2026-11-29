@@ -90,7 +90,7 @@ export function formatASTReportAsText(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
-  const groups = groupChangesForDisplay(report, options, true)
+  const groups = groupChangesForDisplay(report, options)
 
   // Header
   const releaseLabel = formatReleaseType(report.releaseType)

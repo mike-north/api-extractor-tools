@@ -34,10 +34,6 @@ export function detectNestedChanges(
   ancestors: string[],
   context?: DiffContext,
 ): ApiChange[] {
-  if (depth >= options.maxNestingDepth) {
-    return []
-  }
-
   const changes: ApiChange[] = []
   const newAncestors = [...ancestors, oldNode.path]
 
