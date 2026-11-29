@@ -22,6 +22,85 @@ function compare(before: string, after: string, filename = 'index.d.ts') {
 const namespace = (body: string) => `export declare namespace API { ${body} }`
 
 describe('namespace release recommendations', () => {
+  it.each([
+    [
+      'branded class',
+      (name: string) =>
+        `declare class ${name} { private brand; run(): void; } export { ${name} as Widget };`,
+    ],
+    [
+      'branded class referenced in public signatures',
+      (name: string) =>
+        `declare class ${name} { private brand; clone(): ${name}; }
+         export { ${name} as Widget };
+         export declare function create(): ${name};`,
+    ],
+    [
+      'type-only class',
+      (name: string) =>
+        `declare class ${name} { private brand; run(): void; } export type { ${name} as Widget };`,
+    ],
+    [
+      'unique symbol',
+      (name: string) =>
+        `declare const ${name}: unique symbol; export { ${name} as key };`,
+    ],
+    [
+      'class with two public names',
+      (name: string) =>
+        `declare class ${name} { private brand; run(): void; } export { ${name} as Widget, ${name} as Peer };`,
+    ],
+  ])(
+    'ignores the private binding name for a top-level %s export',
+    (_name, source) => {
+      const report = compare(source('Internal'), source('Renamed'))
+      expect(report.releaseType).toBe('none')
+      expect(report.changes).toEqual([])
+    },
+  )
+
+  it.each([
+    ['run(): void', 'public run(): void'],
+    ['public value: string', 'value: string'],
+    ['static open(): void', 'public static open(): void'],
+    ['get value(): string', 'public get value(): string'],
+    ['constructor()', 'public constructor()'],
+  ])('treats %s and %s as the same class member', (before, after) => {
+    const source = (member: string) => `export declare class C { ${member}; }`
+    expect(compare(source(before), source(after)).changes).toEqual([])
+  })
+
+  it('reports explicitly restricted visibility becoming implicit public', () => {
+    const report = compare(
+      'export declare class C { protected run(): void }',
+      'export declare class C { run(): void }',
+    )
+    expect(report.byReleaseType.major).toMatchObject([
+      { path: 'C.run', descriptor: { aspect: 'visibility' } },
+    ])
+  })
+
+  it.each([
+    ['"Good"', 'Good'],
+    ["'Good'", 'Good'],
+    ["'01'", '"01"'],
+    ["'0x1'", '"0x1"'],
+    ["'1.0'", '"1.0"'],
+  ])('treats %s and %s as the same enum member', (before, after) => {
+    const source = (member: string) => `export declare enum E { ${member} = 1 }`
+    expect(compare(source(before), source(after)).changes).toEqual([])
+  })
+
+  it('compares enum member spellings with nested changes disabled', () => {
+    const source = (member: string) => `export declare enum E { ${member} = 1 }`
+    const compareEnums = (member: string) =>
+      analyzeChanges(source('"Good"'), source(member), ts, {
+        diffOptions: { includeNestedChanges: false },
+      })
+    expect(compareEnums('Good').changes).toEqual([])
+    expect(compareEnums('Other').releaseType).toBe('major')
+  })
+
   it('applies the active policy to every changed aspect of a declaration', () => {
     const result = analyzeChanges(
       'export declare abstract class Client<T = string> { get(): T }',

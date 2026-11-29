@@ -11,6 +11,7 @@ import { getNodeKind } from './node-kind.js'
 import { extractModifiers } from './modifiers.js'
 import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
+import { exportPath } from './bindings.js'
 
 /**
  * Gets the name from a declaration node.
@@ -288,9 +289,9 @@ function processDeclaration(
       const memberName =
         member.id.type === AST_NODE_TYPES.Identifier
           ? member.id.name
-          : getNodeText(source, member.id)
+          : String(member.id.value)
       const childNode: AnalyzableNode = {
-        path: `${path}.${memberName}`,
+        path: exportPath(memberName, path),
         name: memberName,
         kind: 'enum-member',
         location: toSourceRange(member),

@@ -154,6 +154,28 @@ export function formatAPIChangesAsMarkdown(
   return sections.join('\n')
 }
 
+/** Code spans preserve punctuation and character references as literal text. */
+function codeSpan(value: string): string {
+  const backticks = value.match(/`+/g) ?? []
+  const fence = '`'.repeat(
+    1 + Math.max(0, ...backticks.map((run) => run.length)),
+  )
+  const pad =
+    value.startsWith('`') ||
+    value.endsWith('`') ||
+    (value.startsWith(' ') && value.endsWith(' ') && value.trim())
+      ? ' '
+      : ''
+  return fence + pad + value + pad + fence
+}
+
+function escapeMarkdownText(value: string): string {
+  return value.replace(
+    /[&<>`*_~[\]\\]/g,
+    (character) => `&#${character.charCodeAt(0)};`,
+  )
+}
+
 /**
  * Formats a list of changes as markdown bullet points.
  */
@@ -162,7 +184,9 @@ function formatChangesAsList(changes: ClassifiedChange[]): string[] {
 
   for (const change of changes) {
     const badge = getNodeKindBadge(change.nodeKind)
-    lines.push(`- ${badge} \`${change.path}\`: ${change.explanation}`)
+    lines.push(
+      `- ${badge} ${codeSpan(change.path)}: ${escapeMarkdownText(change.explanation)}`,
+    )
 
     // Add before/after if available and useful
     const before = change.oldNode?.typeInfo.signature
@@ -172,8 +196,8 @@ function formatChangesAsList(changes: ClassifiedChange[]): string[] {
       const beforeStr = truncateSignature(before)
       const afterStr = truncateSignature(after)
       if (beforeStr !== afterStr) {
-        lines.push(`  - Before: \`${beforeStr}\``)
-        lines.push(`  - After: \`${afterStr}\``)
+        lines.push(`  - Before: ${codeSpan(beforeStr)}`)
+        lines.push(`  - After: ${codeSpan(afterStr)}`)
       }
     }
   }
@@ -192,9 +216,9 @@ function formatAddedExports(changes: ClassifiedChange[]): string[] {
     const signature = change.newNode?.typeInfo.signature
     if (signature) {
       const truncated = truncateSignature(signature)
-      lines.push(`- ${badge} \`${truncated}\``)
+      lines.push(`- ${badge} ${codeSpan(change.path)}: ${codeSpan(truncated)}`)
     } else {
-      lines.push(`- ${badge} \`${change.path}\``)
+      lines.push(`- ${badge} ${codeSpan(change.path)}`)
     }
   }
 

@@ -25,6 +25,48 @@ const take = (consumer: string) => `import { API } from './api'; ${consumer}`
 
 const fixtures: Fixture[] = [
   [
+    'a private binding rename changes the target of a shadowed type reference',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget }; export declare function get<Internal>(value: Internal): Internal;',
+      'declare class Renamed { private brand; } export { Renamed as Widget }; export declare function get<Internal>(value: Internal): Renamed;',
+    ],
+    'import { get } from "./api"; const value: string = get("value")',
+  ],
+  [
+    'top-level public aliases no longer refer to the same branded class',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget, Internal as Peer };',
+      'declare class Renamed { private brand; } declare class Other { private brand; } export { Renamed as Widget, Other as Peer };',
+    ],
+    'import { Widget, Peer } from "./api"; const value: Widget = new Peer()',
+  ],
+  [
+    'top-level class rename removes a public name',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget, Internal };',
+      'declare class Renamed { private brand; } export { Renamed as Widget, Renamed };',
+    ],
+    'import { Internal } from "./api"; new Internal()',
+  ],
+  [
+    'a class member becomes protected',
+    pair(
+      (modifier) => `export declare class C { ${modifier}run(): void }`,
+      '',
+      'protected ',
+    ),
+    'import { C } from "./api"; new C().run()',
+  ],
+  [
+    'numeric-looking enum member names are distinct string keys',
+    pair(
+      (member) => `export declare enum E { ${member} = 1 }`,
+      "'01'",
+      '"1.0"',
+    ),
+    'import { E } from "./api"; const value: 1 = E["01"]',
+  ],
+  [
     'abstract class with a changed generic default',
     pair(
       (declaration) => `export declare ${declaration} { get(): T }`,

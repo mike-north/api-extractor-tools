@@ -8,6 +8,10 @@ import type {
   ChangeDescriptor,
   DiffOptions,
 } from '../types.js'
+import {
+  onlyPrivateBindingRenames,
+  privateBindingRenames,
+} from './private-binding-renames.js'
 import { matchNodes } from './matching.js'
 import { detectRenames } from './rename-detection.js'
 import {
@@ -71,6 +75,13 @@ export function diffModules(
 ): ApiChange[] {
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
+  const bindingRenames = privateBindingRenames(oldAnalysis, newAnalysis)
+  if (
+    bindingRenames.size > 0 &&
+    onlyPrivateBindingRenames(oldAnalysis, newAnalysis, bindingRenames)
+  ) {
+    return changes
+  }
 
   // Create diff context with each module's TypeChecker for semantic analysis
   const context = {
@@ -79,6 +90,7 @@ export function diffModules(
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    privateBindingRenames: bindingRenames,
     bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
       /\.d\.(?:[cm]?ts)$/i.test(filename),
     ),
