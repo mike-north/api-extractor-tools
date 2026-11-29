@@ -90,7 +90,7 @@ export function formatASTReportAsText(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
-  const groups = groupChangesForDisplay(report, options)
+  const { groups, counts } = groupChangesForDisplay(report, options)
 
   // Header
   const releaseLabel = formatReleaseType(report.releaseType)
@@ -102,7 +102,7 @@ export function formatASTReportAsText(
 
   // Forbidden changes
   if (groups.forbidden.length > 0) {
-    lines.push(`Forbidden Changes (${groups.forbidden.length}):`)
+    lines.push(`Forbidden Changes (${counts.forbidden}):`)
     for (const change of groups.forbidden) {
       lines.push(formatChangeAsText(change, options, '  '))
     }
@@ -111,7 +111,7 @@ export function formatASTReportAsText(
 
   // Major (breaking) changes
   if (groups.major.length > 0) {
-    lines.push(`Breaking Changes (${groups.major.length}):`)
+    lines.push(`Breaking Changes (${counts.major}):`)
     for (const change of groups.major) {
       lines.push(formatChangeAsText(change, options, '  '))
     }
@@ -120,7 +120,7 @@ export function formatASTReportAsText(
 
   // Minor changes
   if (groups.minor.length > 0) {
-    lines.push(`Minor Changes (${groups.minor.length}):`)
+    lines.push(`Minor Changes (${counts.minor}):`)
     for (const change of groups.minor) {
       lines.push(formatChangeAsText(change, options, '  '))
     }
@@ -129,7 +129,7 @@ export function formatASTReportAsText(
 
   // Patch changes
   if (groups.patch.length > 0) {
-    lines.push(`Patch Changes (${groups.patch.length}):`)
+    lines.push(`Patch Changes (${counts.patch}):`)
     for (const change of groups.patch) {
       lines.push(formatChangeAsText(change, options, '  '))
     }
@@ -138,7 +138,7 @@ export function formatASTReportAsText(
 
   // No-impact changes (optional)
   if (options.includeUnchanged && groups.none.length > 0) {
-    lines.push(`No Impact (${groups.none.length}):`)
+    lines.push(`No Impact (${counts.none}):`)
     for (const change of groups.none) {
       lines.push(formatChangeAsText(change, options, '  '))
     }

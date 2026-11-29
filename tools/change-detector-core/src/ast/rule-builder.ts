@@ -15,7 +15,7 @@
  */
 
 import type { ReleaseType } from '../types.js'
-import { changesBelowLimit } from './differ/depth.js'
+import { changesBelowLimit, setChangesBelowLimit } from './differ/depth.js'
 import type {
   ApiChange,
   ChangeTarget,
@@ -460,16 +460,12 @@ export function classifyChange(
   policy: Policy,
 ): ClassificationResult {
   const result = classifyOwnChange(change, policy)
+  result.nestedChanges = classifyChanges(change.nestedChanges, policy)
   const omitted = changesBelowLimit(change)
-  if (!omitted.length) return result
-
-  const releaseType = determineOverallRelease([
-    result,
-    ...classifyChanges(omitted, policy),
-  ])
-  return releaseType === result.releaseType
-    ? result
-    : { ...result, releaseType, matchedRule: undefined }
+  if (omitted.length > 0) {
+    setChangesBelowLimit(result, classifyChanges(omitted, policy))
+  }
+  return result
 }
 
 function classifyOwnChange(
@@ -510,10 +506,7 @@ export function classifyChanges(
   changes: ApiChange[],
   policy: Policy,
 ): ClassificationResult[] {
-  return changes.map((change) => ({
-    ...classifyChange(change, policy),
-    nestedChanges: classifyChanges(change.nestedChanges, policy),
-  }))
+  return changes.map((change) => classifyChange(change, policy))
 }
 
 type ReleaseResult = Pick<ClassifiedChange, 'releaseType'> &
@@ -527,6 +520,7 @@ function* walkClassifiedDescendants(
       yield change as ClassifiedChange
     }
     yield* walkClassifiedDescendants(change.nestedChanges)
+    yield* walkClassifiedDescendants(changesBelowLimit(change))
   }
 }
 
@@ -539,6 +533,7 @@ export function* walkClassifiedChanges<T extends ReleaseResult>(
     if (change.nestedChanges?.length) {
       yield* walkClassifiedDescendants(change.nestedChanges)
     }
+    yield* walkClassifiedDescendants(changesBelowLimit(change))
   }
 }
 

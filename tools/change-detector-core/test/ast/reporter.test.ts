@@ -86,6 +86,54 @@ describe('AST Reporter', () => {
   })
 
   describe('createASTComparisonReport', () => {
+    it('counts descendants when a diff root is classified individually', () => {
+      const changes = compareSources(
+        'export declare namespace API { interface Shape { run(): void } }',
+        'export declare namespace API { interface Shape {} }',
+      )
+      const single = createASTComparisonReport([
+        classifyChange(changes[0]!, semverDefaultPolicy),
+      ])
+      const batch = createASTComparisonReport(
+        classifyChanges(changes, semverDefaultPolicy),
+      )
+
+      expect(single.releaseType).toBe('major')
+      expect(single.stats).toEqual(batch.stats)
+      expect(single.byReleaseType.major.map(({ path }) => path)).toEqual([
+        'API.Shape.run',
+      ])
+    })
+
+    it('accounts for every change below the diff nesting limit', () => {
+      const source = (members: string) => `export declare namespace API {
+        ${Array.from({ length: 10 }, (_, i) => `namespace N${i} {`).join(' ')}
+        interface Shape { ${members} }
+        ${'}'.repeat(10)}
+      }`
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          source('run(): void; stop(): void'),
+          source('start?(): void'),
+        ),
+      )
+
+      expect(report.stats).toMatchObject({ major: 2, minor: 1 })
+      expect(
+        report.byReleaseType.major.map(({ path }) => path.split('.').at(-1)),
+      ).toEqual(['run', 'stop'])
+      expect(
+        report.byReleaseType.minor.map(({ path }) => path.split('.').at(-1)),
+      ).toEqual(['start'])
+      const json = formatASTReportAsJSON(report, { includeUnchanged: false })
+      expect(json.changes.major).toMatchObject([
+        {
+          path: 'API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9',
+          explanation: 'Changes below the nesting limit (2 major, 1 minor)',
+        },
+      ])
+    })
+
     it('creates report with correct overall release type', () => {
       const classified = createClassifiedChanges(
         `export interface User { id: number; }`,
@@ -200,6 +248,35 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsText', () => {
+    it('groups mixed-severity descendants by their own severity', () => {
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          'export declare namespace API { interface Shape { run(): void; stop(): void; value: string } }',
+          'export declare namespace API { interface Shape { start?(): void; value: string | number } }',
+        ),
+      )
+      const options = { includeUnchanged: false }
+      for (const format of [formatASTReportAsText, formatASTReportAsMarkdown]) {
+        const output = format(report, options)
+        const [breaking, minor] = output.split('Minor Changes (2)')
+        expect(breaking).toContain('Breaking Changes (2)')
+        expect(breaking).toContain('API.Shape.run')
+        expect(breaking).toContain('API.Shape.stop')
+        expect(breaking).not.toContain('API.Shape.start')
+        expect(minor).toContain('API.Shape.start')
+        expect(minor).toContain('API.Shape.value')
+      }
+      const json = formatASTReportAsJSON(report, options)
+      expect(json.changes.major.map(({ path }) => path)).toEqual([
+        'API.Shape.run',
+        'API.Shape.stop',
+      ])
+      expect(json.changes.minor.map(({ path }) => path)).toEqual([
+        'API.Shape.start',
+        'API.Shape.value',
+      ])
+    })
+
     it('groups a tree by the severity of its visible rows in each format', () => {
       const report = createASTComparisonReport(
         createClassifiedChanges(
@@ -220,7 +297,7 @@ export interface Product { sku: string; }`,
       expect(json.releaseType).toBe('major')
       expect(json.changes.major).toEqual([])
       expect(json.changes.minor).toMatchObject([
-        { path: 'API', nestedChanges: [{ path: 'API.extra' }] },
+        { path: 'API.extra', releaseType: 'minor' },
       ])
     })
 
@@ -542,7 +619,7 @@ export interface Product { sku: string; }`,
       expect(hasSignatures).toBe(true)
     })
 
-    it('formats each nested change once in both hierarchical and flat JSON', () => {
+    it('groups each row by its own severity in both hierarchical and flat JSON', () => {
       const classified = createClassifiedChanges(
         `export interface API { run(): void }`,
         `export interface API {}`,
@@ -550,19 +627,38 @@ export interface Product { sku: string; }`,
 
       const report = createASTComparisonReport(classified)
       const json = formatASTReportAsJSON(report)
-      expect(json.changes.none).toEqual([])
+      expect(json.changes.none).toMatchObject([
+        { path: 'API', releaseType: 'none' },
+      ])
+      expect(json.changes.none[0]?.nestedChanges).toBeUndefined()
       expect(json.changes.major).toMatchObject([
-        {
-          path: 'API',
-          releaseType: 'none',
-          nestedChanges: [{ path: 'API.run', releaseType: 'major' }],
-        },
+        { path: 'API.run', releaseType: 'major' },
       ])
 
       const flatJson = formatASTReportAsJSON(report, { flattenNested: true })
       expect(flatJson.changes.major).toMatchObject([{ path: 'API.run' }])
       expect(flatJson.changes.none).toMatchObject([{ path: 'API' }])
       expect(flatJson.changes.none[0]?.nestedChanges).toBeUndefined()
+    })
+
+    it('nests and counts rows that share the same severity', () => {
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          'export declare namespace API { interface Shape<T> { run(): void } }',
+          'export declare namespace API { interface Shape<T extends string> {} }',
+        ),
+      )
+      const options = { includeUnchanged: false }
+      const json = formatASTReportAsJSON(report, options)
+      expect(json.changes.major).toMatchObject([
+        { path: 'API.Shape', nestedChanges: [{ path: 'API.Shape.run' }] },
+      ])
+      expect(formatASTReportAsText(report, options)).toContain(
+        'Breaking Changes (2)',
+      )
+      expect(formatASTReportAsMarkdown(report, options)).toContain(
+        'Breaking Changes (2)',
+      )
     })
 
     it('omits locations when disabled', () => {

@@ -154,7 +154,7 @@ export function formatASTReportAsJSON(
   report: ASTComparisonReport,
   options: ASTReporterOptions = {},
 ): ASTReportJSON {
-  const groups = groupChangesForDisplay(report, options)
+  const { groups } = groupChangesForDisplay(report, options)
 
   return {
     releaseType: report.releaseType,

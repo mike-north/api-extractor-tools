@@ -7,7 +7,6 @@ import type {
   ApiChange,
   ChangeDescriptor,
   DiffOptions,
-  DiffContext,
 } from '../types.js'
 import { matchNodes } from './matching.js'
 import { detectRenames } from './rename-detection.js'
@@ -67,12 +66,15 @@ export function diffModules(
   const changes: ApiChange[] = []
 
   // Create diff context with each module's TypeChecker for semantic analysis
-  const context: DiffContext = {
+  const context = {
     oldChecker: oldAnalysis.checker,
     newChecker: newAnalysis.checker,
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
+      /\.d\.(?:[cm]?ts)$/i.test(filename),
+    ),
   }
 
   // Compare namespace declarations even if they have no public export.

@@ -70,6 +70,33 @@ describe('Integration: Complete Plugin Lifecycle', () => {
     project.dispose()
   })
 
+  it('includes all changes below the nesting limit in release notes', async () => {
+    const source = (members: string) => `export declare namespace API {
+      ${Array.from({ length: 10 }, (_, i) => `namespace N${i} {`).join(' ')}
+      interface Shape { ${members} }
+      ${'}'.repeat(10)}
+    }`
+    project.pkg.types = 'index.d.ts'
+    project.files = { 'index.d.ts': source('run(): void; stop(): void') }
+    await project.write()
+    initGitRepo(project.baseDir)
+    createGitTag(project.baseDir, 'v1.0.0')
+    fs.writeFileSync(
+      path.join(project.baseDir, 'index.d.ts'),
+      source('start?(): void'),
+    )
+
+    const context = createMockContext(project.baseDir)
+    const config = { baseRef: 'v1.0.0', mode: 'override' } as const
+    expect(analyzeCommits(config, context)).toBe('major')
+    const notes = generateNotes(config, context)
+    expect(notes).toContain('**Breaking**: 2')
+    expect(notes).toContain('**Added**: 1')
+    for (const member of ['run', 'stop', 'start']) {
+      expect(notes).toContain(`.Shape.${member}\``)
+    }
+  })
+
   it('keeps explicit baselines separate across hook calls in one process', async () => {
     project.pkg.types = 'index.d.ts'
     project.files = {

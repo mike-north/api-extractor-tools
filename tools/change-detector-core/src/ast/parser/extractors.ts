@@ -254,6 +254,11 @@ export function extractBasicTypeInfo(
       // Sort properties for consistent comparison
       properties.sort((a, b) => a.name.localeCompare(b.name))
 
+      const propSigs = properties.map(
+        (p) =>
+          `${p.readonly ? 'readonly ' : ''}${p.name}${p.optional ? '?' : ''}: ${p.type}`,
+      )
+
       // Extract interface type parameters
       const interfaceTypeParams: TypeParameterInfo[] = []
       if (node.typeParameters?.params) {
@@ -265,7 +270,7 @@ export function extractBasicTypeInfo(
       }
 
       return {
-        signature: 'interface',
+        signature: `{ ${propSigs.join('; ')} }`,
         raw,
         properties,
         callSignatures: callSignatures.length > 0 ? callSignatures : undefined,
@@ -299,18 +304,28 @@ export function extractBasicTypeInfo(
 
     case AST_NODE_TYPES.ClassDeclaration:
       return {
-        signature: 'class',
+        signature: raw,
         raw,
         typeParameters: node.typeParameters?.params.map((param, index) =>
           extractTypeParameterInfo(source, param, index),
         ),
       }
 
-    case AST_NODE_TYPES.TSEnumDeclaration:
-      return { signature: node.const ? 'const enum' : 'enum', raw }
-
-    case AST_NODE_TYPES.TSModuleDeclaration:
-      return { signature: 'namespace', raw }
+    case AST_NODE_TYPES.TSEnumDeclaration: {
+      const enumMembers = node.body?.members ?? node.members ?? []
+      const members = enumMembers.map((member) => {
+        const name =
+          member.id.type === AST_NODE_TYPES.Identifier
+            ? member.id.name
+            : getNodeText(source, member.id)
+        const value = member.initializer
+          ? getNodeText(source, member.initializer)
+          : name
+        return `${name} = ${value}`
+      })
+      const constPrefix = node.const ? 'const ' : ''
+      return { signature: `${constPrefix}enum { ${members.join(', ')} }`, raw }
+    }
 
     case AST_NODE_TYPES.VariableDeclarator: {
       if (

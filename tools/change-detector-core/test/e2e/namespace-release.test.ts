@@ -12,6 +12,46 @@ function compare(before: string, after: string, filename = 'index.d.ts') {
 const namespace = (body: string) => `export declare namespace API { ${body} }`
 
 describe('namespace release recommendations', () => {
+  it.each(['class', 'interface'])(
+    'ignores formatting of a %s base type',
+    (kind) => {
+      const source = (argument: string) =>
+        `export declare class Base<T> { value: T }
+       export declare ${kind} Client extends Base<${argument}> {}`
+      expect(compare(source('string'), source(' string ')).changes).toEqual([])
+    },
+  )
+
+  it('compares implemented types without treating formatting as a change', () => {
+    const source = (argument: string) =>
+      `export interface Base<T> {}
+       export declare class Client implements Base<${argument}> {}`
+    expect(
+      compare(source('string'), source(' /* value */ string ')).changes,
+    ).toEqual([])
+    expect(compare(source('string'), source('number')).changes).toMatchObject([
+      { path: 'Client', descriptor: { aspect: 'implements-clause' } },
+    ])
+  })
+
+  it('reports a declare modifier edit with the same explicit exports', () => {
+    const source = (modifier: string) =>
+      `export ${modifier}namespace API { export interface Shape {} }`
+    const report = compare(source('declare '), source(''), 'index.ts')
+    expect(report.byReleaseType.major.map(({ path }) => path)).toEqual(['API'])
+  })
+
+  it('reports member-only edits without counting descriptive container signatures', () => {
+    const report = compare(
+      namespace('interface Shape { value: string }'),
+      namespace('interface Shape { value: string; other?: number }'),
+    )
+    expect(report.releaseType).toBe('minor')
+    expect(report.byReleaseType.minor.map(({ path }) => path)).toEqual([
+      'API.Shape.other',
+    ])
+  })
+
   it('detects removal of an exported name still used by a public signature', () => {
     const body = 'interface Local { run(): void } function get(): Local;'
     const report = compare(

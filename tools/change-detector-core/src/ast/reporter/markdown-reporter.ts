@@ -97,7 +97,7 @@ export function formatASTReportAsMarkdown(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
-  const groups = groupChangesForDisplay(report, options)
+  const { groups, counts } = groupChangesForDisplay(report, options)
 
   // Header
   lines.push('## API Change Report')
@@ -111,7 +111,7 @@ export function formatASTReportAsMarkdown(
 
   // Forbidden changes
   if (groups.forbidden.length > 0) {
-    lines.push(`### :no_entry: Forbidden Changes (${groups.forbidden.length})`)
+    lines.push(`### :no_entry: Forbidden Changes (${counts.forbidden})`)
     lines.push('')
     lines.push(
       '> **These changes are not allowed and must be addressed before release.**',
@@ -125,7 +125,7 @@ export function formatASTReportAsMarkdown(
 
   // Breaking changes
   if (groups.major.length > 0) {
-    lines.push(`### :boom: Breaking Changes (${groups.major.length})`)
+    lines.push(`### :boom: Breaking Changes (${counts.major})`)
     lines.push('')
     for (const change of groups.major) {
       lines.push(formatChangeAsMarkdown(change, options))
@@ -135,7 +135,7 @@ export function formatASTReportAsMarkdown(
 
   // Minor changes
   if (groups.minor.length > 0) {
-    lines.push(`### :sparkles: Minor Changes (${groups.minor.length})`)
+    lines.push(`### :sparkles: Minor Changes (${counts.minor})`)
     lines.push('')
     for (const change of groups.minor) {
       lines.push(formatChangeAsMarkdown(change, options))
@@ -145,7 +145,7 @@ export function formatASTReportAsMarkdown(
 
   // Patch changes
   if (groups.patch.length > 0) {
-    lines.push(`### :wrench: Patch Changes (${groups.patch.length})`)
+    lines.push(`### :wrench: Patch Changes (${counts.patch})`)
     lines.push('')
     for (const change of groups.patch) {
       lines.push(formatChangeAsMarkdown(change, options))
@@ -155,7 +155,7 @@ export function formatASTReportAsMarkdown(
 
   // No-impact changes
   if (options.includeUnchanged && groups.none.length > 0) {
-    lines.push(`### :white_circle: No Impact (${groups.none.length})`)
+    lines.push(`### :white_circle: No Impact (${counts.none})`)
     lines.push('')
     for (const change of groups.none) {
       lines.push(formatChangeAsMarkdown(change, options))

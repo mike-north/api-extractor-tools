@@ -2,6 +2,7 @@
  * Change classification and type impact determination.
  */
 
+import { parse } from '@typescript-eslint/typescript-estree'
 import type {
   AnalyzableNode,
   ChangeDescriptor,
@@ -15,6 +16,42 @@ import type {
 import type { ParameterOrderAnalysis } from '../../parameter-analysis.js'
 import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChange } from './type-parameter-changes.js'
+
+const containerKinds = new Set<NodeKind>([
+  'interface',
+  'class',
+  'enum',
+  'namespace',
+])
+
+function sameHeritage(before: string[], after: string[]): boolean {
+  function tokens(clause: string) {
+    const source = `class Derived extends ${clause}\n{}`
+    // Compare source tokens so whitespace inside literal types stays significant.
+    return parse(source, { tokens: true }).tokens?.map(
+      ({ range: [start, end] }) => source.slice(start, end),
+    )
+  }
+  return (
+    before.length === after.length &&
+    before.every((clause, i) => {
+      const next = after[i]!
+      if (clause === next) return true
+      try {
+        const left = tokens(clause)
+        const right = tokens(next)
+        return (
+          left !== undefined &&
+          right !== undefined &&
+          left.length === right.length &&
+          left.every((token, j) => token === right[j])
+        )
+      } catch {
+        return false
+      }
+    })
+  )
+}
 
 /**
  * Maps NodeKind to ChangeTarget for top-level exports.
@@ -88,7 +125,7 @@ function createModifiedDescriptor(
 export function classifyChange(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
-  context?: DiffContext,
+  context?: DiffContext & { bothDeclarationFiles?: boolean },
 ): {
   descriptor: ChangeDescriptor
   explanation: string
@@ -105,8 +142,10 @@ export function classifyChange(
 
   const kinds = [oldNode.kind, newNode.kind]
   if (
-    kinds.includes('type-alias') &&
-    (kinds.includes('variable') || kinds.includes('function'))
+    oldNode.kind !== newNode.kind &&
+    (kinds.some((kind) => containerKinds.has(kind)) ||
+      (kinds.includes('type-alias') &&
+        (kinds.includes('variable') || kinds.includes('function'))))
   ) {
     return {
       descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
@@ -120,6 +159,22 @@ export function classifyChange(
     return {
       descriptor: createModifiedDescriptor(target, 'type', 'narrowing'),
       explanation: `Removed the value export of '${oldNode.path}'`,
+    }
+  }
+
+  if (containerKinds.has(oldNode.kind)) {
+    for (const modifier of ['const', 'declare'] as const) {
+      // Declarations in a declaration file are already ambient.
+      if (modifier === 'declare' && context?.bothDeclarationFiles) continue
+      const hasModifier = newNode.modifiers.has(modifier)
+      if (oldNode.modifiers.has(modifier) !== hasModifier) {
+        return {
+          descriptor: createModifiedDescriptor(target, 'type', 'undetermined'),
+          explanation: hasModifier
+            ? `Added '${modifier}' modifier to '${oldNode.path}'`
+            : `Removed '${modifier}' modifier from '${oldNode.path}'`,
+        }
+      }
     }
   }
 
@@ -165,6 +220,8 @@ export function classifyChange(
   // Check for type changes
   const oldSignature = oldNode.typeInfo.signature
   const newSignature = newNode.typeInfo.signature
+  const compareMembers =
+    context?.options.includeNestedChanges && containerKinds.has(oldNode.kind)
   const aliasImpact =
     oldNode.kind === 'type-alias' && newNode.kind === 'type-alias'
       ? compareTypeMembers(
@@ -173,8 +230,9 @@ export function classifyChange(
         )
       : undefined
   if (
-    oldSignature !== newSignature ||
-    (aliasImpact && aliasImpact !== 'equivalent')
+    !compareMembers &&
+    (oldSignature !== newSignature ||
+      (aliasImpact && aliasImpact !== 'equivalent'))
   ) {
     const impact = aliasImpact ?? determineTypeImpact(oldNode, newNode, context)
 
@@ -192,13 +250,6 @@ export function classifyChange(
     return {
       descriptor: createModifiedDescriptor(target, 'type', impact),
       explanation,
-    }
-  }
-
-  if (wasTypeOnly && !isTypeOnly) {
-    return {
-      descriptor: createModifiedDescriptor(target, 'type', 'widening'),
-      explanation: `Added a value export for '${oldNode.path}'`,
     }
   }
 
@@ -290,11 +341,7 @@ export function classifyChange(
   // Check for extends clause changes
   const oldExtends = oldNode.extends ?? []
   const newExtends = newNode.extends ?? []
-  const extendsChanged =
-    oldExtends.length !== newExtends.length ||
-    oldExtends.some((e, i) => e !== newExtends[i])
-
-  if (extendsChanged) {
+  if (!sameHeritage(oldExtends, newExtends)) {
     // Adding extends is narrowing (more constraints)
     // Removing extends is widening (fewer constraints)
     const impact: ChangeImpact =
@@ -320,11 +367,7 @@ export function classifyChange(
   // Check for implements clause changes
   const oldImplements = oldNode.implements ?? []
   const newImplements = newNode.implements ?? []
-  const implementsChanged =
-    oldImplements.length !== newImplements.length ||
-    oldImplements.some((e, i) => e !== newImplements[i])
-
-  if (implementsChanged) {
+  if (!sameHeritage(oldImplements, newImplements)) {
     // Adding implements is narrowing (more constraints)
     // Removing implements is widening (fewer constraints)
     const impact: ChangeImpact =
@@ -344,6 +387,13 @@ export function classifyChange(
     return {
       descriptor: createModifiedDescriptor(target, 'implements-clause', impact),
       explanation,
+    }
+  }
+
+  if (wasTypeOnly && !isTypeOnly) {
+    return {
+      descriptor: createModifiedDescriptor(target, 'type', 'widening'),
+      explanation: `Added a value export for '${oldNode.path}'`,
     }
   }
 

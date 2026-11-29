@@ -6,6 +6,7 @@
  */
 
 import type { ReleaseType } from '../../types.js'
+import { changesBelowLimit } from '../differ/depth.js'
 import {
   determineOverallRelease,
   walkClassifiedChanges,
@@ -142,7 +143,10 @@ function getReportRoots(report: ASTComparisonReport): ClassifiedChange[] {
   const descendantKeys = new Set<string>()
 
   function collectDescendants(change: ApiChange): void {
-    for (const child of change.nestedChanges) {
+    for (const child of [
+      ...change.nestedChanges,
+      ...changesBelowLimit(change),
+    ]) {
       const key = changeKey(child)
       if (descendantKeys.has(key)) continue
       descendantKeys.add(key)
@@ -157,47 +161,62 @@ function getReportRoots(report: ASTComparisonReport): ClassifiedChange[] {
 export function groupChangesForDisplay(
   report: ASTComparisonReport,
   options: ASTReporterOptions,
-): Record<ReleaseType, DisplayChange[]> {
-  const roots = getReportRoots(report)
-  const changes = options.flattenNested ? walkClassifiedChanges(roots) : roots
+) {
   const groups = groupChangesByReleaseType<DisplayChange>([])
+  const counts = { forbidden: 0, major: 0, minor: 0, patch: 0, none: 0 }
   const displayed = new Set<string>()
   const maxDepth = options.maxDepth ?? Infinity
 
-  function selectChange(change: ApiChange): DisplayChange | undefined {
-    if (change.context.depth > maxDepth) return undefined
+  function addRow(
+    change: ApiChange,
+    parents: Partial<Record<ReleaseType, DisplayChange>>,
+  ): void {
+    if (change.context.depth > maxDepth) return
     const key = changeKey(change)
-    if (displayed.has(key)) return undefined
-
-    const releaseType =
-      (change as Partial<ClassifiedChange>).releaseType ?? 'none'
+    if (displayed.has(key)) return
     displayed.add(key)
-    const nestedChanges: DisplayChange[] = []
-    if (!options.flattenNested) {
-      for (const child of change.nestedChanges) {
-        const selected = selectChange(child)
-        if (selected) nestedChanges.push(selected)
+
+    let releaseType =
+      (change as Partial<ClassifiedChange>).releaseType ?? 'none'
+    let explanation = change.explanation
+    const below = changesBelowLimit(change)
+    if (below.length > 0) {
+      const classified = below.filter(
+        (child): child is ClassifiedChange => 'releaseType' in child,
+      )
+      const groupsBelow = groupChangesByReleaseType([
+        ...walkClassifiedChanges(classified),
+      ])
+      const summary = (['forbidden', 'major', 'minor', 'patch'] as const)
+        .filter((severity) => groupsBelow[severity].length > 0)
+        .map((severity) => `${groupsBelow[severity].length} ${severity}`)
+        .join(', ')
+      if (summary && releaseType === 'none') {
+        releaseType = determineOverallRelease(classified)
+        explanation = `Changes below the nesting limit (${summary})`
+      } else if (summary) {
+        explanation += `. Changes below the nesting limit (${summary})`
       }
     }
-    if (
-      options.includeUnchanged === false &&
-      releaseType === 'none' &&
-      nestedChanges.length === 0
-    ) {
-      return undefined
+
+    if (releaseType !== 'none' || options.includeUnchanged !== false) {
+      const row: DisplayChange = {
+        ...change,
+        explanation,
+        releaseType,
+        nestedChanges: [],
+      }
+      const parent = options.flattenNested ? undefined : parents[releaseType]
+      const siblings = parent?.nestedChanges ?? groups[releaseType]
+      siblings.push(row)
+      counts[releaseType]++
+      parents = { ...parents, [releaseType]: row }
     }
-    return { ...change, releaseType, nestedChanges }
+    for (const child of change.nestedChanges) addRow(child, parents)
   }
 
-  for (const change of changes) {
-    const selected = selectChange(change)
-    if (!selected) continue
-    const releaseType = !options.flattenNested
-      ? determineOverallRelease([selected])
-      : selected.releaseType
-    groups[releaseType].push(selected)
-  }
-  return groups
+  for (const change of getReportRoots(report)) addRow(change, {})
+  return { groups, counts }
 }
 
 // =============================================================================

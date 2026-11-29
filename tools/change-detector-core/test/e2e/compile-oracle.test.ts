@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest'
 import * as ts from 'typescript'
-import { analyzeChanges, createASTComparisonReport } from '../../src'
+import {
+  analyzeChanges,
+  createASTComparisonReport,
+  formatASTReportAsJSON,
+} from '../../src'
 
 type Fixture = [
   name: string,
@@ -275,21 +279,21 @@ const fixtures: Fixture[] = [
     'import API from "./api"; declare const x: API.Inner; x.run()',
   ],
   [
-    'top-level type-only import equals in export list',
+    'top-level import-equals alias becomes a type-only export',
     pair(
       (m) =>
-        `declare namespace Local { class Shape {run(): void} } import ${m}API = Local; export { API };`,
+        `declare namespace Local { class Shape {run(): void} } import API = Local; export ${m}{ API };`,
       '',
       'type ',
     ),
     take('new API.Shape().run()'),
   ],
   [
-    'type-only qualified namespace import equals in nested export list',
+    'nested import-equals alias becomes a type-only export',
     pair(
       (m) =>
         n(
-          `namespace Local { class Shape {run(): void} } import ${m}Public = Local; export { Public };`,
+          `namespace Local { class Shape {run(): void} } import Public = Local; export { ${m}Public };`,
         ),
       '',
       'type ',
@@ -439,6 +443,37 @@ const fixtures: Fixture[] = [
     take('const v = API.E'),
   ],
   [
+    'a class becomes an interface with the same members',
+    pair((kind) => n(`${kind} Client { run(): void }`), 'class', 'interface'),
+    take('new API.Client().run()'),
+  ],
+  [
+    'an interface loses its inherited member',
+    pair(
+      (base) => n(`interface Base<T> { value: T } interface Shape ${base} {}`),
+      'extends Base<string>',
+    ),
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+  ],
+  [
+    'declared namespace members become local to the namespace',
+    pair(
+      (modifier) => `export ${modifier}namespace API { interface Shape {} }`,
+      'declare ',
+    ),
+    take('const shape: API.Shape = {}'),
+    'index.ts',
+  ],
+  [
+    'a class tightens its type parameter constraint',
+    pair(
+      (constraint) => n(`class Box<T ${constraint}> { value: T }`),
+      '',
+      'extends string',
+    ),
+    take('declare const box: API.Box<number>;'),
+  ],
+  [
     'member removal below the default nesting limit',
     pair((m) =>
       n(
@@ -550,10 +585,18 @@ function consumerErrors(source: string, consumer: string, filename: string) {
   }
   const program = compile({ 'api.d.ts': declarations, 'consumer.ts': consumer })
   const consumerFile = program.getSourceFile('/fixtures/consumer.ts')!
-  return [
-    ...program.getSyntacticDiagnostics(consumerFile),
-    ...program.getSemanticDiagnostics(consumerFile),
-  ].map(({ code }) => code)
+  const diagnostics = ts.getPreEmitDiagnostics(program)
+  expect(
+    diagnostics
+      .filter(({ file }) => file !== consumerFile)
+      .map(({ code, messageText }) => [
+        code,
+        ts.flattenDiagnosticMessageText(messageText, '\n'),
+      ]),
+  ).toEqual([])
+  return diagnostics
+    .filter(({ file }) => file === consumerFile)
+    .map(({ code }) => code)
 }
 
 it.each(fixtures)(
@@ -579,7 +622,10 @@ it('reports a deep break on the deepest compared ancestor', () => {
   const analysis = analyzeChanges(before!, after!, ts)
   const report = createASTComparisonReport(analysis.results)
   expect(report.byReleaseType.major.map(({ path }) => path)).toEqual([
-    'API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9',
+    'API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9.Shape.run',
+  ])
+  expect(formatASTReportAsJSON(report).changes.major).toMatchObject([
+    { path: 'API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9' },
   ])
 
   const custom = analyzeChanges(before!, after!, ts, {
@@ -598,9 +644,11 @@ it('reports a deep break on the deepest compared ancestor', () => {
     },
   })
   expect(custom.releaseType).toBe('forbidden')
-  expect(
-    createASTComparisonReport(custom.results).byReleaseType.forbidden.map(
-      ({ path }) => path,
-    ),
-  ).toEqual(['API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9'])
+  const customReport = createASTComparisonReport(custom.results)
+  expect(customReport.byReleaseType.forbidden.map(({ path }) => path)).toEqual([
+    'API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9.Shape.run',
+  ])
+  expect(formatASTReportAsJSON(customReport).changes.forbidden).toMatchObject([
+    { path: 'API.N0.N1.N2.N3.N4.N5.N6.N7.N8.N9' },
+  ])
 })

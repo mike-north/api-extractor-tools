@@ -3,8 +3,15 @@ import type { ApiChange } from '../types.js'
 const omittedChanges = Symbol('changes below the nesting limit')
 type DepthLimitedChange = ApiChange & { [omittedChanges]?: ApiChange[] }
 
-export function changesBelowLimit(change: DepthLimitedChange): ApiChange[] {
-  return change[omittedChanges] ?? []
+export function changesBelowLimit(change: object): ApiChange[] {
+  return (change as DepthLimitedChange)[omittedChanges] ?? []
+}
+
+export function setChangesBelowLimit(
+  change: DepthLimitedChange,
+  children: ApiChange[],
+): void {
+  change[omittedChanges] = children
 }
 
 export function limitNestingDepth(
@@ -14,9 +21,8 @@ export function limitNestingDepth(
   for (const change of changes) {
     if (!change.nestedChanges.length) continue
     if (change.context.depth >= maxDepth) {
-      change[omittedChanges] = change.nestedChanges
+      setChangesBelowLimit(change, change.nestedChanges)
       change.nestedChanges = []
-      change.explanation += '. Includes changes below the nesting limit'
     } else {
       limitNestingDepth(change.nestedChanges, maxDepth)
     }

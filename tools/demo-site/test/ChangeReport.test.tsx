@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { ChangeReport } from '../src/components/ChangeReport'
+import * as ts from 'typescript'
+import { analyzeChanges, createASTComparisonReport, createPolicy, rule, semverDefaultPolicy } from '@api-extractor-tools/change-detector-core'
 import type { ASTComparisonReport, ClassifiedChange, AnalyzableNode, ChangeDescriptor } from '@api-extractor-tools/change-detector-core'
 
 function createMockNode(name: string, signature: string): AnalyzableNode {
@@ -63,6 +65,26 @@ function createReport(
 }
 
 describe('ChangeReport', () => {
+  it.each([
+    ['major', semverDefaultPolicy],
+    ['forbidden', createPolicy('preserve members', 'none')
+      .addRule(rule('member removal').action('removed').returns('forbidden'))
+      .build()],
+  ] as const)('counts one real breaking change in a %s report', (_, policy) => {
+    const result = analyzeChanges(
+      'export declare namespace API { interface Shape { run(): void } }',
+      'export declare namespace API { interface Shape {} }',
+      ts,
+      { policy },
+    )
+    const { container } = render(<ChangeReport report={createASTComparisonReport(result.results)} />)
+    const statValue = (label: string) => Array.from(container.querySelectorAll('.stat-card'))
+      .find((card) => card.querySelector('.label')?.textContent === label)?.querySelector('.value')
+    expect(screen.getByText('API.Shape.run')).toBeInTheDocument()
+    expect(statValue('Breaking')).toHaveTextContent(/^1$/)
+    expect(statValue('Total')).toHaveTextContent(/^1$/)
+  })
+
   it('displays the release type', () => {
     const report = createReport()
 
