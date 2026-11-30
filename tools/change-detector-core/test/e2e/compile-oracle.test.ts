@@ -255,6 +255,28 @@ const fixtures: Fixture[] = [
     take('const shape: API.Shape = {}'),
   ],
   [
+    'required class property addition',
+    pair((m) => n(`class Shape { id: string; ${m} }`), '', 'name: string'),
+    take('const shape: API.Shape = { id: "shape" }'),
+  ],
+  [
+    'abstract class method addition',
+    pair((m) => n(`abstract class Base { ${m} }`), '', 'abstract run(): void'),
+    take('class Existing extends API.Base {}'),
+  ],
+  [
+    'public enum alias retargeting',
+    pair(
+      (target) =>
+        n(
+          `enum A { Value } enum B { Value } export { A, B, ${target} as Key };`,
+        ),
+      'A',
+      'B',
+    ),
+    take('const value: API.A = API.Key.Value'),
+  ],
+  [
     'namespace export list alias',
     pair((m) =>
       n(`namespace Local { export ${shape(m)} } export { Local as Public };`),
@@ -1445,6 +1467,76 @@ const unchangedFixtures: Array<
   ],
 ]
 
+type PolicyFixture = [
+  name: string,
+  declarations: string[],
+  consumer: string,
+  expectedRelease: string,
+  expectedDiagnostics?: number[],
+  filename?: string,
+]
+
+const policyFixtures: PolicyFixture[] = [
+  [
+    'enum member addition',
+    pair((member) => n(`enum Result { Stable ${member} }`), '', ', Added'),
+    take(
+      'function assertNever(value: never): never { throw value } function read(value: API.Result) { switch (value) { case API.Result.Stable: return; default: return assertNever(value) } }',
+    ),
+    'minor',
+    [2345],
+  ],
+  [
+    'optional interface property addition',
+    pair((member) => n(shape(member)), '', 'label?: string'),
+    take('const shape: API.Shape = {}'),
+    'none',
+  ],
+  [
+    'namespace member addition',
+    pair(
+      (member) => n(`interface Shape {} const stable: string; ${member}`),
+      '',
+      'const key: string',
+    ),
+    take('const shape: API.Shape = {}'),
+    'minor',
+  ],
+  [
+    'runtime export added to a type-only export',
+    pair(
+      (modifier) =>
+        `declare class Shape { id: string } export ${modifier}{ Shape };`,
+      'type ',
+      '',
+    ),
+    'import type { Shape } from "./api"; const shape: Shape = { id: "shape" }',
+    'minor',
+  ],
+  [
+    'optional class property addition',
+    pair((member) => n(`class Shape { ${member} }`), '', 'label?: string'),
+    take('const shape: API.Shape = {}'),
+    'minor',
+  ],
+  [
+    'concrete class method addition',
+    pair((member) => n(`class Shape { ${member} }`), '', 'run(): void'),
+    take('const shape: API.Shape = {}'),
+    'minor',
+    [2741],
+  ],
+  [
+    'unchanged public alias target',
+    [
+      n('enum A { Value } enum B { Value } export { A, B, A as Key };'),
+      n('enum A { Value } enum B { Value } export { B, A, A as Key };'),
+    ],
+    take('const value: API.A = API.Key.Value'),
+    'none',
+  ],
+]
+
 const compatibleFixtures: Fixture[] = [
   [
     'an export assignment target is privately renamed with its self reference',
@@ -1558,6 +1650,27 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+it.each(policyFixtures)(
+  '%s keeps the established release recommendation',
+  (
+    _,
+    [before, after],
+    consumer,
+    expectedRelease,
+    expectedDiagnostics = [],
+    filename = 'index.d.ts',
+  ) => {
+    expect(consumerErrors(before!, consumer, filename)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename)).toEqual(
+      expectedDiagnostics,
+    )
+    const result = analyzeChanges(before!, after!, ts, {
+      parseOptions: { filename },
+    })
+    expect(result.releaseType).toBe(expectedRelease)
   },
 )
 

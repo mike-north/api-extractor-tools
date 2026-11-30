@@ -70,7 +70,15 @@ export function detectNestedChanges(
     const tags: ChangeTag[] = []
     if (child.modifiers.has('optional')) {
       tags.push('now-optional')
-    } else if (newNode.kind === 'interface') {
+    } else if (
+      newNode.kind === 'interface' ||
+      (newNode.kind === 'class' &&
+        ((child.kind === 'property' &&
+          !child.modifiers.has('static') &&
+          !child.modifiers.has('private') &&
+          !child.modifiers.has('protected')) ||
+          (child.kind === 'method' && child.modifiers.has('abstract'))))
+    ) {
       tags.push('now-required')
     }
     changes.push({

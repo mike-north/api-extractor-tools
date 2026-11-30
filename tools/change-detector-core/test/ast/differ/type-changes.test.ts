@@ -88,6 +88,42 @@ describe('AST Differ - Type Changes', () => {
       expect(memberAdded).toBeDefined()
     })
 
+    it.each([
+      ['required property', 'name: string', true],
+      ['abstract method', 'abstract run(): void', true],
+      ['optional property', 'name?: string', false],
+      ['concrete method', 'run(): void', false],
+    ])('classifies an added class %s', (_, member, required) => {
+      const oldAnalysis = parseModule(`export declare abstract class Shape {}`)
+      const newAnalysis = parseModule(
+        `export declare abstract class Shape { ${member} }`,
+      )
+
+      const addition = flattenChanges(
+        diffModules(oldAnalysis, newAnalysis),
+      ).find(({ descriptor }) => descriptor.action === 'added')
+
+      expect(addition?.descriptor.tags.has('now-required')).toBe(required)
+    })
+
+    it('detects an enum alias retargeted to a distinct declaration', () => {
+      const source = (target: string) =>
+        `declare enum A { Value } declare enum B { Value } export { A, B, ${target} as Key }`
+
+      expect(
+        diffModules(parseModule(source('A')), parseModule(source('B'))),
+      ).toMatchObject([
+        {
+          path: 'Key',
+          descriptor: {
+            action: 'modified',
+            aspect: 'type',
+            impact: 'unrelated',
+          },
+        },
+      ])
+    })
+
     it('detects removed interface members', () => {
       const oldSource = `export interface User { id: number; name: string; }`
       const newSource = `export interface User { id: number; }`
