@@ -29,6 +29,7 @@ const declaredPropertiesByOffset = new WeakMap<
   ts.Type,
   ReadonlyMap<number, ts.Symbol>
 >()
+const resolvedHeritage = new WeakMap<ts.Symbol, boolean>()
 
 /**
  * Detects changes in nested members (properties, methods, etc.).
@@ -94,10 +95,10 @@ export function detectNestedChanges(
           !child.modifiers.has('static') &&
           !child.modifiers.has('private') &&
           !child.modifiers.has('protected')))
-    const alreadyRequired =
+    if (
       classRequirement &&
-      instanceRequirementIsUnchanged(oldNode, newNode, child, context, work)
-    if (classRequirement && !alreadyRequired) {
+      instanceRequirementIsNew(oldNode, newNode, child, context, work)
+    ) {
       tags.push('now-required')
     } else if (child.modifiers.has('optional')) {
       tags.push('now-optional')
@@ -176,7 +177,7 @@ export function detectNestedChanges(
   return changes
 }
 
-function instanceRequirementIsUnchanged(
+function instanceRequirementIsNew(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   newChild: AnalyzableNode,
@@ -192,10 +193,12 @@ function instanceRequirementIsUnchanged(
     return false
   }
   const oldClass = declarationSymbol(oldNode.astNode)
-  const newClass = declarationSymbol(newNode.astNode)
-  if (!oldClass || !newClass) return false
-
   const { oldChecker, newChecker } = context
+  if (!oldClass || !hasResolvedHeritage(oldClass, oldChecker)) return false
+
+  const newClass = declarationSymbol(newNode.astNode)
+  if (!newClass) return true
+
   const newType = newChecker.getDeclaredTypeOfSymbol(newClass)
   let propertiesByOffset = declaredPropertiesByOffset.get(newType)
   if (!propertiesByOffset) {
@@ -211,7 +214,7 @@ function instanceRequirementIsUnchanged(
     propertiesByOffset = declared
   }
   const newMember = propertiesByOffset.get(newChild.location.start.offset)
-  if (!newMember) return false
+  if (!newMember) return true
   const oldType = oldChecker.getDeclaredTypeOfSymbol(oldClass)
   let oldProperties = instancePropertiesByName.get(oldType)
   if (!oldProperties) {
@@ -229,21 +232,70 @@ function instanceRequirementIsUnchanged(
   const previous = oldProperties.get(
     canonicalPropertyName(newMember, newChecker),
   )
-  if (!previous) return false
-  if ((previous.flags & ts.SymbolFlags.Optional) === 0) return true
+  if (!previous) return true
+  if ((previous.flags & ts.SymbolFlags.Optional) === 0) return false
+  if ((newMember.flags & ts.SymbolFlags.Optional) === 0) return true
 
   // An optional abstract member still requires implementation by a subclass.
+  return !previous
+    .getDeclarations()
+    ?.some(
+      (declaration) =>
+        (ts.getCombinedModifierFlags(declaration) &
+          ts.ModifierFlags.Abstract) !==
+        0,
+    )
+}
+
+function hasResolvedHeritage(
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+): boolean {
+  const cached = resolvedHeritage.get(symbol)
+  if (cached !== undefined) return cached
+
+  // Mark the symbol before visiting its bases to stop circular heritage.
+  resolvedHeritage.set(symbol, false)
+  const declarations = symbol.getDeclarations()
+  if (!declarations?.length) return false
+  let baseCount = 0
+  for (const declaration of declarations) {
+    if (!ts.isClassLike(declaration) && !ts.isInterfaceDeclaration(declaration))
+      continue
+    // The checker can omit unresolved bases from getBaseTypes(). Read each
+    // extends clause, including those from interfaces merged with a class.
+    for (const clause of declaration.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
+      baseCount += clause.types.length
+      if (
+        !clause.types.every((base) =>
+          isResolvedBase(checker.getTypeAtLocation(base), checker),
+        )
+      )
+        return false
+    }
+  }
+  // With a merged interface, a missing class base can make the checker
+  // report the first interface base as the type of the class's extends node.
+  if (
+    baseCount > 0 &&
+    checker.getDeclaredTypeOfSymbol(symbol).getBaseTypes()?.length !== baseCount
+  )
+    return false
+
+  resolvedHeritage.set(symbol, true)
+  return true
+}
+
+function isResolvedBase(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.isIntersection()) {
+    return type.types.every((part) => isResolvedBase(part, checker))
+  }
+  const symbol = type.getSymbol()
   return (
-    (newMember.flags & ts.SymbolFlags.Optional) !== 0 &&
-    (previous
-      .getDeclarations()
-      ?.some(
-        (declaration) =>
-          (ts.getCombinedModifierFlags(declaration) &
-            ts.ModifierFlags.Abstract) !==
-          0,
-      ) ??
-      false)
+    (type.flags & ts.TypeFlags.Object) !== 0 &&
+    symbol !== undefined &&
+    hasResolvedHeritage(symbol, checker)
   )
 }
 

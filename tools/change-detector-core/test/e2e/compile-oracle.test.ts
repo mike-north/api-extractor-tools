@@ -402,6 +402,26 @@ const fixtures: Fixture[] = [
     ),
     'import { Base, Parent } from "./api"; const value: Base = new Parent()',
   ],
+  ...[
+    [
+      'resolved mixin base',
+      'declare class Parent { p: string } declare function mix<T extends typeof Parent>(base: T): T; export declare class Base extends mix(Parent)',
+    ],
+    [
+      'resolved intersection base',
+      'declare const Parent: new () => { p: string } & { r: number }; export declare class Base extends Parent',
+    ],
+    [
+      'resolved merged interface base',
+      'interface Parent { p: string } export interface Base extends Parent {} export declare class Base',
+    ],
+  ].map(
+    ([name, declaration]): Fixture => [
+      `a new required member with a ${name}`,
+      pair((m) => `${declaration} { ${m} }`, '', 'q: string'),
+      'import { Base } from "./api"; const existing = { p: "", r: 0 }; const value: Base = existing',
+    ],
+  ),
   ...['export declare', 'export default'].map(
     (exportClass): Fixture => [
       `${exportClass === 'export default' ? 'default' : 'named'} subclass makes an inherited optional field required`,
@@ -1703,6 +1723,7 @@ type PolicyFixture = [
   expectedRelease: string,
   expectedDiagnostics?: number[],
   filename?: string,
+  extraFiles?: Record<string, string>,
 ]
 
 const inaccessibleClassConsumer =
@@ -1857,7 +1878,133 @@ const subclassRedeclarationFixtures: PolicyFixture[] =
     })
   })
 
+const unresolvedBaseFixtures: PolicyFixture[] = [
+  ...(
+    [
+      ['name', '"XError"'],
+      ['message', '"failure"'],
+    ] as const
+  ).flatMap(([field, value]) =>
+    (['index.d.ts', 'index.ts'] as const).map(
+      (filename): PolicyFixture => [
+        `unresolved Error base redeclares ${field} in ${filename}`,
+        pair(
+          (m) =>
+            `export ${filename === 'index.d.ts' ? 'declare ' : ''}class XError extends Error { ${m} }`,
+          '',
+          filename === 'index.d.ts'
+            ? `${field}: string`
+            : `${field} = ${value}`,
+        ),
+        `import { XError } from "./api"; const value: XError = new Error(); const field: string = new XError().${field}`,
+        'minor',
+        [],
+        filename,
+      ],
+    ),
+  ),
+  ...[
+    ['TypeError', 'name: string', 'new TypeError()'],
+    ['RangeError', 'message: string', 'new RangeError()'],
+    ['Array<string>', 'length: number', '[]'],
+  ].map(
+    ([base, member, value]): PolicyFixture => [
+      `unresolved ${base} base redeclares ${member}`,
+      pair(
+        (m) => `export declare class Derived extends ${base} { ${m} }`,
+        '',
+        member,
+      ),
+      `import { Derived } from "./api"; const value: Derived = ${value}`,
+      'minor',
+    ],
+  ),
+  ...[
+    [
+      'a relative import',
+      'import { Parent } from "./base"; export declare class Base extends Parent',
+      'base.d.ts',
+      'export declare class Parent { p: string }',
+    ],
+    [
+      'a missing package',
+      'import { Parent } from "missing-pkg"; export declare class Base extends Parent',
+      'missing-pkg.d.ts',
+      'declare module "missing-pkg" { export class Parent { p: string } }',
+    ],
+    [
+      'an indirect class base',
+      'import { Parent } from "./base"; declare class Middle extends Parent {} export declare class Base extends Middle',
+      'base.d.ts',
+      'export declare class Parent { p: string }',
+    ],
+    [
+      'an indirect merged interface base',
+      'import { Parent } from "./base"; interface Middle extends Parent {} export interface Base extends Middle {} export declare class Base',
+      'base.d.ts',
+      'export interface Parent { p: string }',
+    ],
+    [
+      'a relative import beside a resolved merged interface',
+      'import { Parent } from "./base"; interface Local { r?: string } export interface Base extends Local {} export declare class Base extends Parent',
+      'base.d.ts',
+      'export declare class Parent { p: string }',
+    ],
+  ].map(
+    ([name, declaration, dependency, support]): PolicyFixture => [
+      `unresolved base from ${name} redeclares a field`,
+      pair((m) => `${declaration} { ${m} }`, '', 'p: string'),
+      'import { Base } from "./api"; const value: Base = { p: "" }',
+      'minor',
+      [],
+      'index.d.ts',
+      { [dependency]: support },
+    ],
+  ),
+  [
+    'unresolved package base gains a new required field',
+    pair(
+      (m) =>
+        `import { Parent } from "missing-pkg"; export declare class Base extends Parent { ${m} }`,
+      '',
+      'q: string',
+    ),
+    'import { Base } from "./api"; const value: Base = { p: "" }',
+    'minor',
+    [2741],
+    'index.d.ts',
+    {
+      'missing-pkg.d.ts':
+        'declare module "missing-pkg" { export class Parent { p: string } }',
+    },
+  ],
+  [
+    'unresolved Error base gains an abstract field',
+    pair(
+      (m) => `export declare abstract class XError extends Error { ${m} }`,
+      '',
+      'abstract name: string',
+    ),
+    'import { XError } from "./api"; class Existing extends XError {}',
+    'minor',
+    [2515],
+  ],
+  [
+    'unresolved any base gains a new required field',
+    pair(
+      (m) =>
+        `declare const Parent: new () => any; export declare class Base extends Parent { ${m} }`,
+      '',
+      'q: string',
+    ),
+    'import { Base } from "./api"; const value: Base = {}',
+    'minor',
+    [2741],
+  ],
+]
+
 const policyFixtures: PolicyFixture[] = [
+  ...unresolvedBaseFixtures,
   ...subclassRedeclarationFixtures,
   [
     'named subclass restates an inherited optional abstract field',
@@ -2481,17 +2628,26 @@ function compile(sources: Record<string, string>, emitDeclaration = false) {
   return program
 }
 
-function consumerErrors(source: string, consumer: string, filename: string) {
+function consumerErrors(
+  source: string,
+  consumer: string,
+  filename: string,
+  extraFiles: Record<string, string> = {},
+) {
   let declarations = source
   if (filename === 'index.ts') {
-    const program = compile({ 'api.ts': source }, true)
+    const program = compile({ ...extraFiles, 'api.ts': source }, true)
     const emit = program.emit(undefined, (_, text) => {
       declarations = text
     })
     expect(emit.emitSkipped).toBe(false)
     expect(declarations).not.toBe(source)
   }
-  const program = compile({ 'api.d.ts': declarations, 'consumer.ts': consumer })
+  const program = compile({
+    ...extraFiles,
+    'api.d.ts': declarations,
+    'consumer.ts': consumer,
+  })
   const consumerFile = program.getSourceFile('/fixtures/consumer.ts')!
   const diagnostics = ts.getPreEmitDiagnostics(program)
   expect(
@@ -2576,9 +2732,10 @@ it.each(policyFixtures)(
     expectedRelease,
     expectedDiagnostics = [],
     filename = 'index.d.ts',
+    extraFiles,
   ) => {
-    expect(consumerErrors(before!, consumer, filename)).toEqual([])
-    expect(consumerErrors(after!, consumer, filename)).toEqual(
+    expect(consumerErrors(before!, consumer, filename, extraFiles)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename, extraFiles)).toEqual(
       expectedDiagnostics,
     )
     const result = analyzeChanges(before!, after!, ts, {
