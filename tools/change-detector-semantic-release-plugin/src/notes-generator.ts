@@ -155,10 +155,11 @@ export function formatAPIChangesAsMarkdown(
 }
 
 function escapeMarkdownText(value: string): string {
-  // Character references keep ASCII punctuation and line endings on one line.
+  // Keep punctuation and line endings literal without expanding long runs.
   return value.replace(
-    /[\r\n\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,
+    /`+|[\r\n\x21-\x2f\x3a-\x40\x5b-\x5f\x7b-\x7e]/g,
     (character) => {
+      if (character.length > 1) return wrapCodeSpan(character, '`')
       if (character === '\r') return '&#92;r'
       if (character === '\n') return '&#92;n'
       return `&#${character.charCodeAt(0)};`
@@ -176,15 +177,49 @@ function formatInlineCode(value: string): string {
 
   // cmark-gfm accepts at most 80 backticks in a code span delimiter.
   const maxDelimiterLength = 80
-  const runLengths = new Set<number>()
+  const ticksByRunLength = new Map<number, number>()
   for (const [run] of label.matchAll(/`+/g)) {
-    if (run.length <= maxDelimiterLength) runLengths.add(run.length)
+    const length = run.length
+    if (length <= maxDelimiterLength) {
+      ticksByRunLength.set(length, (ticksByRunLength.get(length) ?? 0) + length)
+    }
   }
+
+  // Prefer an unused delimiter. If all lengths occur, split around the runs
+  // that require the fewest escapes and keep the rest inside code spans.
   let delimiterLength = 1
-  while (runLengths.has(delimiterLength)) delimiterLength++
-  if (delimiterLength > maxDelimiterLength) return escapeMarkdownText(label)
+  let escapedTicks = ticksByRunLength.get(1) ?? 0
+  for (
+    let length = 2;
+    length <= maxDelimiterLength && escapedTicks > 0;
+    length++
+  ) {
+    const ticks = ticksByRunLength.get(length) ?? 0
+    if (ticks < escapedTicks) {
+      delimiterLength = length
+      escapedTicks = ticks
+    }
+  }
 
   const delimiter = '`'.repeat(delimiterLength)
+  if (escapedTicks === 0) return wrapCodeSpan(label, delimiter)
+
+  const parts: string[] = []
+  const escapedDelimiter = '&#96;'.repeat(delimiterLength)
+  let start = 0
+  for (const { 0: run, index } of label.matchAll(/`+/g)) {
+    if (run.length !== delimiterLength) continue
+    if (index > start)
+      parts.push(wrapCodeSpan(label.slice(start, index), delimiter))
+    parts.push(escapedDelimiter)
+    start = index + delimiterLength
+  }
+  if (start < label.length)
+    parts.push(wrapCodeSpan(label.slice(start), delimiter))
+  return parts.join('')
+}
+
+function wrapCodeSpan(label: string, delimiter: string): string {
   const pad =
     label.startsWith('`') ||
     label.endsWith('`') ||

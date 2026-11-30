@@ -505,7 +505,7 @@ export interface Product { sku: string; }`,
       ).toBe(true)
     })
 
-    it('escapes inline Markdown when every supported delimiter occurs in a path', () => {
+    it('preserves a path containing every supported delimiter and an HTML entity', () => {
       const runs = Array.from({ length: 80 }, (_, i) => '`'.repeat(i + 1)).join(
         'x',
       )
@@ -518,8 +518,26 @@ export interface Product { sku: string; }`,
 
       const markdown = formatASTReportAsMarkdown(report)
       expect(markdown).toContain(
-        `**[MAJOR]** &#91;&#34;${runs.replace(/`/g, '&#96;')}&#38;amp&#59;&#34;&#93; (function)`,
+        '**[MAJOR]** `["`&#96;`' + runs.slice(1) + '&amp;"]` (function)',
       )
+    })
+
+    it('keeps a long alias compact in both the path and explanation', () => {
+      const ticks = '`'.repeat(3_200_000)
+      const name = `a${ticks}x&`
+      const source = (member: string) =>
+        `export declare namespace API { class Shape { ${member} } export { Shape as "${name}" }; }`
+      const report = createASTComparisonReport(
+        createClassifiedChanges(source('run(): void;'), source('')),
+      )
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(markdown.length).toBeLessThan(2 * ticks.length + 1024)
+      expect(markdown.includes('`API["' + name + '"].run`')).toBe(true)
+      const explanation = markdown
+        .split('\n')
+        .find((line) => line.startsWith('  - Member'))
+      expect(explanation?.includes(ticks)).toBe(true)
     })
 
     it('keeps a multiline signature inside its change when showing the diff', () => {

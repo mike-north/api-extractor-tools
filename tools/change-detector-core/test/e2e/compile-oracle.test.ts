@@ -698,6 +698,14 @@ it.each(fixtures)(
   },
 )
 
+const remainingBacktickRuns = Array.from({ length: 79 }, (_, i) =>
+  '`'.repeat(i + 2),
+).join('x')
+const whitespacePrefixes = ['a b', 'a  b']
+const whitespaceAliases = whitespacePrefixes.map((prefix) =>
+  JSON.stringify(prefix + '`x' + remainingBacktickRuns + '&'),
+)
+
 const markdownPathFixtures = [
   {
     name: 'quoted aliases containing backticks and HTML entities',
@@ -754,6 +762,23 @@ const markdownPathFixtures = [
       spans: paths.map((path) => '`' + path + '`'),
     }
   }),
+  {
+    name: 'aliases with different spaces and every supported backtick run',
+    declarations: pair((member) =>
+      n(
+        `class Shape { ${member} } export { ${whitespaceAliases.map((alias) => `Shape as ${alias}`).join(', ')} };`,
+      ),
+    ),
+    consumer: take(
+      whitespaceAliases.map((alias) => `new API[${alias}]().run();`).join(' '),
+    ),
+    diagnostics: [2339, 2339],
+    paths: whitespaceAliases.map((alias) => `API[${alias}].run`),
+    spans: whitespacePrefixes.map(
+      (prefix) =>
+        '`API["' + prefix + '`&#96;`x' + remainingBacktickRuns + '&"].run`',
+    ),
+  },
   {
     name: 'computed names containing a Markdown fence',
     declarations: pair(

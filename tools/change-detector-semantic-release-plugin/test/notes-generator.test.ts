@@ -126,19 +126,48 @@ describe('formatAPIChangesAsMarkdown', () => {
     ).toBe(true)
   })
 
-  it('escapes inline Markdown when every supported delimiter occurs in a path', () => {
+  it('preserves spaces, tabs, and entities when every delimiter occurs in a path', () => {
     const runs = Array.from({ length: 80 }, (_, i) => '`'.repeat(i + 1)).join(
       'x',
     )
     const report = createEmptyReport()
+    const prefixes = ['a b', 'a  b', 'a\tb']
+    for (const prefix of prefixes) {
+      report.byReleaseType.major.push(
+        createChange(`${prefix}${runs}&amp;`, 'major', 'removed', 'Removed'),
+      )
+    }
+
+    const markdown = formatAPIChangesAsMarkdown(report)
+    for (const prefix of prefixes) {
+      expect(markdown).toContain(
+        '**function** `' +
+          prefix +
+          '`&#96;`' +
+          runs.slice(1) +
+          '&amp;`: Removed',
+      )
+    }
+  })
+
+  it('keeps a long alias compact in both the path and explanation', () => {
+    const ticks = '`'.repeat(3_200_000)
+    const name = `a${ticks}x&`
+    const report = createEmptyReport()
     report.byReleaseType.major.push(
-      createChange(`["${runs}&amp;"]`, 'major', 'removed', 'Removed'),
+      createChange(
+        `API["${name}"].run`,
+        'major',
+        'removed',
+        `Member 'run' removed from class '${name}'`,
+      ),
     )
 
     const markdown = formatAPIChangesAsMarkdown(report)
-    expect(markdown).toContain(
-      `**function** &#91;&#34;${runs.replace(/`/g, '&#96;')}&#38;amp&#59;&#34;&#93;: Removed`,
-    )
+    expect(markdown.length).toBeLessThan(2 * ticks.length + 1024)
+    expect(markdown.includes('`API["' + name + '"].run`: Member')).toBe(true)
+    const explanation = markdown.split('`: Member')[1]
+    expect(explanation?.includes(ticks)).toBe(true)
   })
 
   it('keeps multiline explanations inside their own change rows', () => {
