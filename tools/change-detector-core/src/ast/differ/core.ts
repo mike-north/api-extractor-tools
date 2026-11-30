@@ -49,14 +49,20 @@ function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
 function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
   const names = new Set<string>()
   if (!analysis.symbols || !analysis.checker) return names
+  const exportedSymbols = Array.from(analysis.exports.keys()).flatMap(
+    (name) => {
+      const symbol = analysis.symbols.get(name)
+      return symbol ? [symbol] : []
+    },
+  )
   const sourceFiles = new Set(
-    Array.from(analysis.symbols.values()).flatMap((symbol) =>
+    exportedSymbols.flatMap((symbol) =>
       (symbol.getDeclarations() ?? []).map((declaration) =>
         declaration.getSourceFile(),
       ),
     ),
   )
-  const queue = Array.from(analysis.symbols.values()).flatMap(
+  const queue = exportedSymbols.flatMap(
     (symbol) => symbol.getDeclarations() ?? [],
   )
   const seen = new Set<ts.Node>()
@@ -68,6 +74,18 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
 
     const sourceFile = declaration.getSourceFile()
     const visit = (node: ts.Node): void => {
+      const member = node as ts.Node & {
+        modifiers?: ts.NodeArray<ts.ModifierLike>
+        name?: ts.Node
+      }
+      if (
+        member.modifiers?.some(
+          (modifier) => modifier.getText(sourceFile) === 'private',
+        ) ||
+        member.name?.getText(sourceFile).startsWith('#')
+      ) {
+        return
+      }
       const symbol = analysis.checker.getSymbolAtLocation(node)
       for (const referenced of symbol?.getDeclarations() ?? []) {
         if (sourceFiles.has(referenced.getSourceFile())) queue.push(referenced)

@@ -964,6 +964,42 @@ const fixtures: Fixture[] = [
     'import { get } from "./api"; get().run()',
   ],
   [
+    'private interface exposed by a protected field',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } export declare class Client { protected value: Hidden }`,
+      'run(): void',
+    ),
+    useClient('class Derived extends Client { read() { this.value.run() } }'),
+  ],
+  [
+    'private interface exposed by a public method',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } export declare class Client { read(): Hidden }`,
+      'run(): void',
+    ),
+    useClient('new Client().read().run()'),
+  ],
+  [
+    'private declaration exposed through a public typeof query',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } declare const hidden: Hidden; export declare function read(): typeof hidden;`,
+      'run(): void',
+    ),
+    'import { read } from "./api"; read().run()',
+  ],
+  [
+    'private declaration exposed through a public indexed access',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } interface Box { value: Hidden } export declare function read(): Box["value"];`,
+      'run(): void',
+    ),
+    'import { read } from "./api"; read().run()',
+  ],
+  [
     'interface in a quoted ambient module',
     pair(
       (m) => `declare module "pkg" { export interface Shape { ${m} } }`,
@@ -974,6 +1010,27 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  ...[
+    ['field', 'private value: Hidden'],
+    ['method parameter and return types', 'private run(value: Hidden): Hidden'],
+    ['static field', 'private static value: Hidden'],
+    [
+      'constructor parameter property',
+      'private constructor(private value: Hidden) {}',
+      'index.ts',
+    ],
+  ].map(
+    ([memberKind, member, filename]): Fixture => [
+      `private interface used only by a private ${memberKind}`,
+      pair(
+        (m) =>
+          `interface Hidden { ${m} } export ${filename ? '' : 'declare '}class Client { ${member} }`,
+        'run(): void',
+      ),
+      useClient('declare const value: Client; const copy: Client = value'),
+      filename,
+    ],
+  ),
   [
     'implicit and explicit public methods',
     pair(
