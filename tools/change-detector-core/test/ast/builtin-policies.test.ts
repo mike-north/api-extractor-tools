@@ -74,6 +74,16 @@ describe('Built-in Policies', () => {
         expect(result.releaseType).toBe('major')
       })
 
+      it('classifies required type parameter addition as major', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          action: 'added',
+          tags: new Set(['now-required']),
+        })
+        const result = classifyChange(change, semverDefaultPolicy)
+        expect(result.releaseType).toBe('major')
+      })
+
       it('classifies type narrowing as major', () => {
         const change = makeChange({ aspect: 'type', impact: 'narrowing' })
         const result = classifyChange(change, semverDefaultPolicy)
@@ -220,6 +230,44 @@ describe('Built-in Policies', () => {
         const result = classifyChange(change, semverDefaultPolicy)
         expect(result.releaseType).toBe('major')
       })
+    })
+
+    describe('default type changes', () => {
+      it('preserves the minor rating for an equivalent default spelling', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          aspect: 'default-type',
+          impact: 'equivalent',
+        })
+        expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+          'minor',
+        )
+      })
+
+      it('classifies an added default type as minor', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          aspect: 'default-type',
+          impact: 'widening',
+        })
+        expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+          'minor',
+        )
+      })
+
+      it.each(['narrowing', 'undetermined'] as const)(
+        'classifies a %s default type change as major',
+        (impact) => {
+          const change = makeChange({
+            target: 'type-parameter',
+            aspect: 'default-type',
+            impact,
+          })
+          expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+            'major',
+          )
+        },
+      )
     })
 
     describe('readonly modifier changes', () => {
