@@ -1034,9 +1034,252 @@ const fixtures: Fixture[] = [
       useClient('class D extends Client { private y: string = "" }'),
     ],
   ),
+  [
+    'class alias in a namespace merged with a class',
+    pair(
+      (m) =>
+        `declare class Local { ${m} } export declare class API {} export declare namespace API { export { Local as Public }; }`,
+      'run(): void',
+    ),
+    take('new API.Public().run()'),
+  ],
+  [
+    'class aliases in a namespace merged with a function',
+    pair(
+      (m) =>
+        `declare class Local { ${m} } export declare function API(): void; export declare namespace API { export { Local as Public, Local as "Public.Inner" }; }`,
+      'run(): void',
+    ),
+    take('new API.Public().run(); new API["Public.Inner"]().run()'),
+  ],
+  [
+    'private namespace shadowed by a public alias',
+    pair(
+      (m) =>
+        `declare namespace Hidden { interface Shape { ${m} } } interface Decoy { marker: string } export { Decoy as Hidden }; export declare function get(): Hidden.Shape;`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'private interface returned by a top-level function',
+    pair(
+      (m) => `interface Hidden { ${m} } export declare function get(): Hidden;`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'private interface exposed by a protected field',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } export declare class Client { protected value: Hidden }`,
+      'run(): void',
+    ),
+    useClient('class Derived extends Client { read() { this.value.run() } }'),
+  ],
+  [
+    'private interface exposed by a public method',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } export declare class Client { read(): Hidden }`,
+      'run(): void',
+    ),
+    useClient('new Client().read().run()'),
+  ],
+  [
+    'private declaration exposed through a public typeof query',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } declare const hidden: Hidden; export declare function read(): typeof hidden;`,
+      'run(): void',
+    ),
+    'import { read } from "./api"; read().run()',
+  ],
+  [
+    'private declaration exposed through a public indexed access',
+    pair(
+      (m) =>
+        `interface Hidden { ${m} } interface Box { value: Hidden } export declare function read(): Box["value"];`,
+      'run(): void',
+    ),
+    'import { read } from "./api"; read().run()',
+  ],
+  [
+    'selected member of a private interface changes type',
+    pair(
+      (type) =>
+        `interface Hidden { stable: ${type}; run(): void } export declare function get(): Hidden["stable"];`,
+      'string',
+      'number',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  ...[
+    ['a template literal key', 'Hidden[`stable`]'],
+    [
+      'a type parameter constrained to a literal key',
+      'Pick<"stable">',
+      'type Pick<K extends "stable"> = Hidden[K];',
+    ],
+    [
+      'a unique symbol key',
+      'Hidden[typeof key]',
+      'declare const key: unique symbol;',
+      '[key]',
+    ],
+  ].map(
+    ([keyKind, returnType, prefix = '', member = 'stable']): Fixture => [
+      `selected member reached through ${keyKind} changes type`,
+      pair(
+        (type) =>
+          `${prefix} interface Hidden { ${member}: ${type}; run(): void } export declare function get(): ${returnType};`,
+        'string',
+        'number',
+      ),
+      'import { get } from "./api"; const value: string = get()',
+    ],
+  ),
+  [
+    'type parameter constrained to all interface keys',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get<K extends keyof Hidden>(key: K): Hidden[K];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; get("run")()',
+  ],
+  [
+    'string index type changes',
+    pair(
+      (type) =>
+        `interface Hidden { [key: string]: ${type} } export declare function get(): Hidden[string];`,
+      'string',
+      'number',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  [
+    'union key including a non-literal changes its selected type',
+    pair(
+      (type) =>
+        `interface Hidden { [key: string]: string | ${type}; [key: number]: ${type}; stable: string } export declare function get(): Hidden["stable" | number];`,
+      'boolean',
+      'number',
+    ),
+    'import { get } from "./api"; const value: string | boolean = get()',
+  ],
+  [
+    'keyof exposes every member of a private interface',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): keyof Hidden;`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const key: ReturnType<typeof get> = "run"',
+  ],
+  [
+    'keyof indexed access exposes every member of a private interface',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): Hidden[keyof Hidden];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const run: Extract<ReturnType<typeof get>, () => void> = () => {}',
+  ],
+  [
+    'direct private interface reference alongside an indexed access',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): Hidden["stable"]; export declare function getAll(): Hidden;`,
+      'run(): void',
+    ),
+    'import { get, getAll } from "./api"; const value: string = get(); getAll().run()',
+  ],
+  [
+    'interface in a quoted ambient module',
+    pair(
+      (m) => `declare module "pkg" { export interface Shape { ${m} } }`,
+      'run(): void',
+    ),
+    'import { Shape } from "pkg"; declare const shape: Shape; shape.run()',
+  ],
 ]
 
 const equivalentFixtures: Fixture[] = [
+  ...[
+    ['a template literal key', 'Hidden[`stable`]', '', 'stable'],
+    [
+      'a type parameter constrained to a literal key',
+      'Pick<"stable">',
+      'type Pick<K extends "stable"> = Hidden[K];',
+      'stable',
+    ],
+    [
+      'a unique symbol key',
+      'Hidden[typeof key]',
+      'declare const key: unique symbol;',
+      '[key]',
+    ],
+  ].map(
+    ([keyKind, returnType, prefix, member]): Fixture => [
+      `unselected private interface member removal through ${keyKind}`,
+      pair(
+        (other) =>
+          `${prefix} interface Hidden { ${member}: string; ${other} } export declare function get(): ${returnType};`,
+        'run(): void',
+      ),
+      'import { get } from "./api"; const value: string = get()',
+    ],
+  ),
+  [
+    'unselected private interface member removal',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): Hidden["stable"];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  [
+    'unselected private interface member removal through union keys',
+    pair(
+      (member) =>
+        `interface Hidden { a: string; b: number; ${member} } export declare function get(): Hidden["a" | "b"];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const value: string | number = get()',
+  ],
+  [
+    'unselected nested private interface member removal',
+    pair(
+      (member) =>
+        `interface Hidden { a: { b: string; ${member} }; outside(): void } export declare function get(): Hidden["a"]["b"];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  ...[
+    ['field', 'private value: Hidden'],
+    ['method parameter and return types', 'private run(value: Hidden): Hidden'],
+    ['static field', 'private static value: Hidden'],
+    [
+      'constructor parameter property',
+      'private constructor(private value: Hidden) {}',
+      'index.ts',
+    ],
+  ].map(
+    ([memberKind, member, filename]): Fixture => [
+      `private interface used only by a private ${memberKind}`,
+      pair(
+        (m) =>
+          `interface Hidden { ${m} } export ${filename ? '' : 'declare '}class Client { ${member} }`,
+        'run(): void',
+      ),
+      useClient('declare const value: Client; const copy: Client = value'),
+      filename,
+    ],
+  ),
   [
     'implicit and explicit public methods',
     pair(
@@ -1169,6 +1412,36 @@ const equivalentFixtures: Fixture[] = [
       'run',
     ),
     useClient('const value: string = new Client().run({ item: "" }).item'),
+  ],
+]
+
+const unchangedFixtures: Array<
+  [name: string, declarations: string, consumer: string]
+> = [
+  [
+    'class alias in a namespace merged with a class',
+    'declare class Local { run(): void } export declare class API {} export declare namespace API { export { Local as Public }; }',
+    take('new API.Public().run()'),
+  ],
+  [
+    'class aliases in a namespace merged with a function',
+    'declare class Local { run(): void } export declare function API(): void; export declare namespace API { export { Local as Public, Local as "Public.Inner" }; }',
+    take('new API.Public().run(); new API["Public.Inner"]().run()'),
+  ],
+  [
+    'private namespace shadowed by a public alias',
+    'declare namespace Hidden { interface Shape { run(): void } } interface Decoy { marker: string } export { Decoy as Hidden }; export declare function get(): Hidden.Shape;',
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'private interface returned by a top-level function',
+    'interface Hidden { run(): void } export declare function get(): Hidden;',
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'interface in a quoted ambient module',
+    'declare module "pkg" { export interface Shape { run(): void } }',
+    'import { Shape } from "pkg"; declare const shape: Shape; shape.run()',
   ],
 ]
 
@@ -1466,6 +1739,15 @@ it.each(equivalentFixtures)(
   },
 )
 
+it.each(unchangedFixtures)(
+  '%s recommends no release when the declarations are unchanged',
+  (_, declarations, consumer) => {
+    expect(consumerErrors(declarations, consumer, 'index.d.ts')).toEqual([])
+    const result = analyzeChanges(declarations, declarations, ts)
+    expect(result.releaseType).toBe('none')
+  },
+)
+
 it('compares tuple return spacing once per aliased declaration', () => {
   const aliases = Array.from({ length: 64 }, (_, i) => `read as read${i}`)
   const tuple = Array.from({ length: 64 }, () => 'number')
@@ -1518,6 +1800,21 @@ it('reports a quoted property type change using its original paths', () => {
     { path: 'Shape.run', action: 'added' },
   ])
   expect(changes.minor ?? []).toEqual([])
+})
+
+it('compares every path exported from a function and namespace merge', () => {
+  const declarations = (member: string) =>
+    `declare class Local { ${member} } export declare function API(): void; export declare namespace API { export { Local as Public, Local as "Public.Inner" }; }`
+  const result = analyzeChanges(
+    declarations('run(): void'),
+    declarations(''),
+    ts,
+  )
+  const report = createASTComparisonReport(result.results)
+
+  expect(report.byReleaseType.major.map(({ path }) => path)).toEqual(
+    expect.arrayContaining(['API.Public.run', 'API["Public.Inner"].run']),
+  )
 })
 
 it('reports a deep break on the deepest compared ancestor', () => {
