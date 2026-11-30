@@ -1000,6 +1000,43 @@ const fixtures: Fixture[] = [
     'import { read } from "./api"; read().run()',
   ],
   [
+    'selected member of a private interface changes type',
+    pair(
+      (type) =>
+        `interface Hidden { stable: ${type}; run(): void } export declare function get(): Hidden["stable"];`,
+      'string',
+      'number',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  [
+    'keyof exposes every member of a private interface',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): keyof Hidden;`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const key: ReturnType<typeof get> = "run"',
+  ],
+  [
+    'keyof indexed access exposes every member of a private interface',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): Hidden[keyof Hidden];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const run: Extract<ReturnType<typeof get>, () => void> = () => {}',
+  ],
+  [
+    'direct private interface reference alongside an indexed access',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): Hidden["stable"]; export declare function getAll(): Hidden;`,
+      'run(): void',
+    ),
+    'import { get, getAll } from "./api"; const value: string = get(); getAll().run()',
+  ],
+  [
     'interface in a quoted ambient module',
     pair(
       (m) => `declare module "pkg" { export interface Shape { ${m} } }`,
@@ -1010,6 +1047,33 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  [
+    'unselected private interface member removal',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get(): Hidden["stable"];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  [
+    'unselected private interface member removal through union keys',
+    pair(
+      (member) =>
+        `interface Hidden { a: string; b: number; ${member} } export declare function get(): Hidden["a" | "b"];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const value: string | number = get()',
+  ],
+  [
+    'unselected nested private interface member removal',
+    pair(
+      (member) =>
+        `interface Hidden { a: { b: string; ${member} }; outside(): void } export declare function get(): Hidden["a"]["b"];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
   ...[
     ['field', 'private value: Hidden'],
     ['method parameter and return types', 'private run(value: Hidden): Hidden'],
