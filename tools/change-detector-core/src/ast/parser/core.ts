@@ -36,62 +36,299 @@ interface ReadonlyArray<T> {
 }
 `
 
-interface DefaultComparisonContext {
-  program: ts.Program
-  sourceFile: ts.SourceFile
-  tsModule: typeof ts
+const defaultComparisonResults = new WeakMap<
+  TypeParameterInfo,
+  boolean | undefined
+>()
+const programTypeScriptModules = new WeakMap<ts.Program, typeof ts>()
+
+interface DefaultComparison {
+  oldTypeParameter: TypeParameterInfo
+  newTypeParameter: TypeParameterInfo
+  oldDeclaration: ts.TypeParameterDeclaration
+  newDeclaration: ts.TypeParameterDeclaration
+  probeName: string
 }
 
-const defaultComparisonContexts = new WeakMap<
-  TypeParameterInfo,
-  DefaultComparisonContext
->()
-
-/** Compares a previous default with the current default in the current declaration's scope. */
-export function compareTypeParameterDefault(
-  typeParameter: TypeParameterInfo,
-  previousDefault: string,
-): boolean | undefined {
-  const context = defaultComparisonContexts.get(typeParameter)
-  if (!context) return undefined
-
-  const { program, sourceFile, tsModule } = context
-  let declaration: ts.TypeParameterDeclaration | undefined
-  const findDeclaration = (node: ts.Node): void => {
-    if (
-      tsModule.isTypeParameterDeclaration(node) &&
-      node.getStart(sourceFile) === typeParameter.location.start.offset
-    ) {
-      declaration = node
-      return
+function typeParameterDeclarations(
+  sourceFile: ts.SourceFile,
+  tsModule: typeof ts,
+): Map<number, ts.TypeParameterDeclaration> {
+  const declarations = new Map<number, ts.TypeParameterDeclaration>()
+  const visit = (node: ts.Node): void => {
+    if (tsModule.isTypeParameterDeclaration(node)) {
+      declarations.set(node.getStart(sourceFile), node)
     }
-    if (!declaration) tsModule.forEachChild(node, findDeclaration)
+    tsModule.forEachChild(node, visit)
   }
-  findDeclaration(sourceFile)
-  if (!declaration?.default) return undefined
+  visit(sourceFile)
+  return declarations
+}
 
-  const parameters = (
-    declaration.parent as ts.Node & {
-      typeParameters?: ts.NodeArray<ts.TypeParameterDeclaration>
+function diagnosticTouches(
+  diagnostics: readonly ts.Diagnostic[],
+  node: ts.Node,
+  sourceFile: ts.SourceFile,
+): boolean {
+  const start = node.getStart(sourceFile)
+  const end = node.getEnd()
+  return diagnostics.some(
+    (diagnostic) =>
+      diagnostic.start !== undefined &&
+      diagnostic.start >= start &&
+      diagnostic.start < end,
+  )
+}
+
+function renderedDefault(
+  declaration: ts.TypeParameterDeclaration,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+): string | undefined {
+  return declaration.default
+    ? checker.typeToString(
+        checker.getTypeFromTypeNode(declaration.default),
+        undefined,
+        tsModule.TypeFormatFlags.NoTruncation |
+          tsModule.TypeFormatFlags.InTypeAlias,
+      )
+    : undefined
+}
+
+function referencedIdentifiers(
+  node: ts.Node,
+  tsModule: typeof ts,
+): ts.Identifier[] {
+  const identifiers: ts.Identifier[] = []
+  const visit = (child: ts.Node): void => {
+    if (tsModule.isIdentifier(child)) identifiers.push(child)
+    tsModule.forEachChild(child, visit)
+  }
+  visit(node)
+  return identifiers
+}
+
+function symbolTypeRendering(
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+): string | undefined {
+  try {
+    const resolved =
+      symbol.flags & tsModule.SymbolFlags.Alias
+        ? checker.getAliasedSymbol(symbol)
+        : symbol
+    const declaration = resolved.getDeclarations()?.[0]
+    if (!declaration) return undefined
+    const type =
+      resolved.flags & tsModule.SymbolFlags.Type
+        ? checker.getDeclaredTypeOfSymbol(resolved)
+        : checker.getTypeOfSymbolAtLocation(resolved, declaration)
+    return checker.typeToString(
+      type,
+      declaration,
+      tsModule.TypeFormatFlags.NoTruncation |
+        tsModule.TypeFormatFlags.InTypeAlias,
+    )
+  } catch {
+    return undefined
+  }
+}
+
+function referencedDeclarationsUnchanged(
+  oldDefault: ts.TypeNode,
+  newDefault: ts.TypeNode,
+  oldChecker: ts.TypeChecker,
+  newChecker: ts.TypeChecker,
+  tsModule: typeof ts,
+): boolean {
+  const oldIdentifiers = referencedIdentifiers(oldDefault, tsModule)
+  const newIdentifiers = referencedIdentifiers(newDefault, tsModule)
+  if (
+    oldIdentifiers.length !== newIdentifiers.length ||
+    oldIdentifiers.some(
+      (identifier, index) => identifier.text !== newIdentifiers[index]?.text,
+    )
+  ) {
+    return false
+  }
+
+  return oldIdentifiers.every((oldIdentifier, index) => {
+    const newIdentifier = newIdentifiers[index]!
+    const oldSymbol = oldChecker.getSymbolAtLocation(oldIdentifier)
+    const newSymbol = newChecker.getSymbolAtLocation(newIdentifier)
+    if (!oldSymbol || !newSymbol) return false
+
+    const declarationTexts = (candidate: ts.Symbol) =>
+      (candidate.getDeclarations() ?? [])
+        .map((declaration) => declaration.getText())
+        .sort()
+    const oldDeclarations = declarationTexts(oldSymbol)
+    const newDeclarations = declarationTexts(newSymbol)
+    if (
+      oldDeclarations.length === newDeclarations.length &&
+      oldDeclarations.every(
+        (declaration, declarationIndex) =>
+          declaration === newDeclarations[declarationIndex],
+      )
+    ) {
+      return true
     }
-  ).typeParameters
-  if (!parameters) return undefined
 
-  let probeName = '__ApiExtractorToolsPreviousDefault'
-  while (sourceFile.text.includes(probeName)) probeName += '_'
-  const insertion = `${parameters.hasTrailingComma ? ' ' : ', '}${probeName} = ${previousDefault}`
-  const insertionOffset = parameters.end
-  const sourceWithProbe =
-    sourceFile.text.slice(0, insertionOffset) +
-    insertion +
-    sourceFile.text.slice(insertionOffset)
+    const oldRendering = symbolTypeRendering(oldSymbol, oldChecker, tsModule)
+    const newRendering = symbolTypeRendering(newSymbol, newChecker, tsModule)
+    return oldRendering !== undefined && oldRendering === newRendering
+  })
+}
+
+/** Prepares semantic default comparisons using at most one additional program. */
+export function prepareTypeParameterDefaultComparisons(
+  oldAnalysis: ModuleAnalysisWithTypes,
+  newAnalysis: ModuleAnalysisWithTypes,
+): void {
+  const tsModule = programTypeScriptModules.get(newAnalysis.program)
+  if (
+    !tsModule ||
+    tsModule !== programTypeScriptModules.get(oldAnalysis.program)
+  ) {
+    return
+  }
+  const oldSource = oldAnalysis.program.getSourceFile(oldAnalysis.filename)
+  const newSource = newAnalysis.program.getSourceFile(newAnalysis.filename)
+  if (!oldSource || !newSource) return
+
+  const oldDeclarations = typeParameterDeclarations(oldSource, tsModule)
+  const newDeclarations = typeParameterDeclarations(newSource, tsModule)
+  const pending: DefaultComparison[] = []
+  const seen = new Set<TypeParameterInfo>()
+  let probeIndex = 0
+
+  for (const [path, oldNode] of oldAnalysis.nodes) {
+    const newNode = newAnalysis.nodes.get(path)
+    if (!newNode) continue
+    const newByName = new Map(
+      (newNode.typeInfo.typeParameters ?? []).map((parameter) => [
+        parameter.name,
+        parameter,
+      ]),
+    )
+    for (const oldTypeParameter of oldNode.typeInfo.typeParameters ?? []) {
+      const newTypeParameter = newByName.get(oldTypeParameter.name)
+      if (
+        !newTypeParameter ||
+        seen.has(newTypeParameter) ||
+        oldTypeParameter.default === undefined ||
+        newTypeParameter.default === undefined ||
+        oldTypeParameter.default === newTypeParameter.default
+      ) {
+        continue
+      }
+      seen.add(newTypeParameter)
+      const oldDeclaration = oldDeclarations.get(
+        oldTypeParameter.location.start.offset,
+      )
+      const newDeclaration = newDeclarations.get(
+        newTypeParameter.location.start.offset,
+      )
+      if (!oldDeclaration?.default || !newDeclaration?.default) continue
+      const oldRendering = renderedDefault(
+        oldDeclaration,
+        oldAnalysis.checker,
+        tsModule,
+      )
+      const newRendering = renderedDefault(
+        newDeclaration,
+        newAnalysis.checker,
+        tsModule,
+      )
+      if (oldRendering !== undefined && oldRendering === newRendering) {
+        defaultComparisonResults.set(newTypeParameter, true)
+        continue
+      }
+
+      let probeName = `__ApiExtractorToolsPreviousDefault${probeIndex++}`
+      while (newSource.text.includes(probeName)) probeName += '_'
+      pending.push({
+        oldTypeParameter,
+        newTypeParameter,
+        oldDeclaration,
+        newDeclaration,
+        probeName,
+      })
+    }
+  }
+  if (!pending.length) return
+
+  const oldDiagnostics = [
+    ...oldAnalysis.program.getSyntacticDiagnostics(oldSource),
+    ...oldAnalysis.program.getSemanticDiagnostics(oldSource),
+  ]
+  const newDiagnostics = [
+    ...newAnalysis.program.getSyntacticDiagnostics(newSource),
+    ...newAnalysis.program.getSemanticDiagnostics(newSource),
+  ]
+  const comparable = pending.filter((comparison) => {
+    const reliable =
+      !diagnosticTouches(
+        oldDiagnostics,
+        comparison.oldDeclaration.default!,
+        oldSource,
+      ) &&
+      !diagnosticTouches(
+        newDiagnostics,
+        comparison.newDeclaration.default!,
+        newSource,
+      )
+    if (!reliable) {
+      defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+    }
+    return reliable
+  })
+  if (!comparable.length) return
+
+  const groups = new Map<
+    number,
+    {
+      parameters: ts.NodeArray<ts.TypeParameterDeclaration>
+      comparisons: DefaultComparison[]
+    }
+  >()
+  for (const comparison of comparable) {
+    const parameters = (
+      comparison.newDeclaration.parent as ts.Node & {
+        typeParameters?: ts.NodeArray<ts.TypeParameterDeclaration>
+      }
+    ).typeParameters
+    if (!parameters) continue
+    const group = groups.get(parameters.end)
+    if (group) group.comparisons.push(comparison)
+    else groups.set(parameters.end, { parameters, comparisons: [comparison] })
+  }
+  const insertions = [...groups.entries()].map(
+    ([offset, { parameters, comparisons }]) => ({
+      offset,
+      text: `${parameters.hasTrailingComma ? ' ' : ', '}${comparisons
+        .map(
+          ({ probeName, oldTypeParameter }) =>
+            `${probeName} = ${oldTypeParameter.default!}`,
+        )
+        .join(', ')}`,
+    }),
+  )
+  let sourceWithProbes = newSource.text
+  for (const { offset, text } of [...insertions].sort(
+    (left, right) => right.offset - left.offset,
+  )) {
+    sourceWithProbes =
+      sourceWithProbes.slice(0, offset) + text + sourceWithProbes.slice(offset)
+  }
 
   const sourceFiles = new Map(
-    program
+    newAnalysis.program
       .getSourceFiles()
       .map((file) => [
         file.fileName,
-        file === sourceFile ? sourceWithProbe : file.text,
+        file === newSource ? sourceWithProbes : file.text,
       ]),
   )
   const compilerHost: ts.CompilerHost = {
@@ -102,7 +339,7 @@ export function compareTypeParameterDefault(
         : tsModule.createSourceFile(fileName, source, languageVersion)
     },
     getDefaultLibFileName: () =>
-      tsModule.getDefaultLibFileName(program.getCompilerOptions()),
+      tsModule.getDefaultLibFileName(newAnalysis.program.getCompilerOptions()),
     writeFile: () => {},
     getCurrentDirectory: () => '/',
     getCanonicalFileName: (fileName) => fileName,
@@ -116,61 +353,82 @@ export function compareTypeParameterDefault(
 
   try {
     const comparisonProgram = tsModule.createProgram(
-      program.getRootFileNames(),
-      program.getCompilerOptions(),
+      newAnalysis.program.getRootFileNames(),
+      newAnalysis.program.getCompilerOptions(),
       compilerHost,
     )
-    const comparisonSource = comparisonProgram.getSourceFile(
-      sourceFile.fileName,
-    )
-    if (!comparisonSource) return undefined
-
-    let currentDeclaration: ts.TypeParameterDeclaration | undefined
-    let previousDeclaration: ts.TypeParameterDeclaration | undefined
-    const findDefaults = (node: ts.Node): void => {
-      if (tsModule.isTypeParameterDeclaration(node)) {
-        if (node.name.text === probeName) previousDeclaration = node
-        else if (
-          node.getStart(comparisonSource) ===
-          typeParameter.location.start.offset
-        ) {
-          currentDeclaration = node
-        }
-      }
-      if (!currentDeclaration || !previousDeclaration) {
-        tsModule.forEachChild(node, findDefaults)
-      }
-    }
-    findDefaults(comparisonSource)
-    if (!currentDeclaration?.default || !previousDeclaration?.default) {
-      return undefined
-    }
-
-    const probeStart = previousDeclaration.getStart(comparisonSource)
-    const probeEnd = previousDeclaration.getEnd()
-    if (
-      comparisonProgram
-        .getSemanticDiagnostics(comparisonSource)
-        .some(
-          ({ start }) =>
-            start !== undefined && start >= probeStart && start < probeEnd,
-        )
-    ) {
-      return undefined
-    }
-
+    const comparisonSource = comparisonProgram.getSourceFile(newSource.fileName)
+    if (!comparisonSource) return
     const checker = comparisonProgram.getTypeChecker()
-    const currentType = checker.getTypeFromTypeNode(currentDeclaration.default)
-    const previousType = checker.getTypeFromTypeNode(
-      previousDeclaration.default,
-    )
-    return (
-      checker.isTypeAssignableTo(currentType, previousType) &&
-      checker.isTypeAssignableTo(previousType, currentType)
-    )
+    const declarations = typeParameterDeclarations(comparisonSource, tsModule)
+    const probes = new Map<string, ts.TypeParameterDeclaration>()
+    for (const declaration of declarations.values()) {
+      probes.set(declaration.name.text, declaration)
+    }
+    const diagnostics = [
+      ...comparisonProgram.getSyntacticDiagnostics(comparisonSource),
+      ...comparisonProgram.getSemanticDiagnostics(comparisonSource),
+    ]
+
+    for (const comparison of comparable) {
+      const shift = insertions
+        .filter(({ offset }) => offset < comparison.newDeclaration.getStart())
+        .reduce((total, { text }) => total + text.length, 0)
+      const currentDeclaration = declarations.get(
+        comparison.newDeclaration.getStart() + shift,
+      )
+      const previousDeclaration = probes.get(comparison.probeName)
+      if (!currentDeclaration?.default || !previousDeclaration?.default) {
+        defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        continue
+      }
+      if (
+        diagnosticTouches(
+          diagnostics,
+          currentDeclaration.default,
+          comparisonSource,
+        ) ||
+        diagnosticTouches(
+          diagnostics,
+          previousDeclaration.default,
+          comparisonSource,
+        ) ||
+        !referencedDeclarationsUnchanged(
+          comparison.oldDeclaration.default!,
+          previousDeclaration.default,
+          oldAnalysis.checker,
+          checker,
+          tsModule,
+        )
+      ) {
+        defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        continue
+      }
+
+      const currentType = checker.getTypeFromTypeNode(
+        currentDeclaration.default,
+      )
+      const previousType = checker.getTypeFromTypeNode(
+        previousDeclaration.default,
+      )
+      defaultComparisonResults.set(
+        comparison.newTypeParameter,
+        checker.isTypeAssignableTo(currentType, previousType) &&
+          checker.isTypeAssignableTo(previousType, currentType),
+      )
+    }
   } catch {
-    return undefined
+    for (const { newTypeParameter } of comparable) {
+      defaultComparisonResults.set(newTypeParameter, undefined)
+    }
   }
+}
+
+/** Returns a prepared semantic comparison for a type parameter default. */
+export function typeParameterDefaultsEquivalent(
+  typeParameter: TypeParameterInfo,
+): boolean | undefined {
+  return defaultComparisonResults.get(typeParameter)
 }
 
 /**
@@ -457,6 +715,7 @@ export function parseModuleWithTypes(
     },
     compilerHost,
   )
+  programTypeScriptModules.set(program, tsModule)
 
   const checker = program.getTypeChecker()
   const sourceFile = program.getSourceFile(filename)
@@ -471,24 +730,6 @@ export function parseModuleWithTypes(
       tsModule,
     )
 
-    const typeParametersByOffset = new Map<number, TypeParameterInfo[]>()
-    for (const node of basicAnalysis.nodes.values()) {
-      for (const typeParameter of node.typeInfo.typeParameters ?? []) {
-        defaultComparisonContexts.set(typeParameter, {
-          program,
-          sourceFile,
-          tsModule,
-        })
-        const matches = typeParametersByOffset.get(
-          typeParameter.location.start.offset,
-        )
-        if (matches) matches.push(typeParameter)
-        else
-          typeParametersByOffset.set(typeParameter.location.start.offset, [
-            typeParameter,
-          ])
-      }
-    }
     const probeFile = program.getSourceFile(probeFilename)
     if (probeFile) {
       const assignments = new Map<string, ts.VariableStatement>()

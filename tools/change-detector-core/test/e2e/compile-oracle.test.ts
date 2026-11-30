@@ -1606,6 +1606,25 @@ const compatibleFixtures: Fixture[] = [
 const ratingPreservationFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  ...(['interface', 'type alias', 'class'] as const).map(
+    (kind): [string, string[], string, string] => {
+      const declaration = (aliasType: string, defaultType: string) => {
+        const shape =
+          kind === 'interface'
+            ? `export interface Shape<T = ${defaultType}> { readonly value: T }`
+            : kind === 'type alias'
+              ? `export type Shape<T = ${defaultType}> = { readonly value: T }`
+              : `export declare class Shape<T = ${defaultType}> { readonly value: T }`
+        return `export {}; type A = ${aliasType}; ${shape}`
+      }
+      return [
+        `${kind} default keeps its type when a private alias changes`,
+        [declaration('string', 'A'), declaration('number', 'string')],
+        'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.value',
+        'minor',
+      ]
+    },
+  ),
   [
     'an interface default gains an equivalent object intersection',
     [
@@ -1935,6 +1954,36 @@ it.each(ratingPreservationFixtures)(
     expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
     expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
     expect(analyzeChanges(before!, after!, ts).releaseType).toBe(releaseType)
+  },
+)
+
+it(
+  'compares 500 equivalent generic defaults within bounded time',
+  { timeout: 20_000 },
+  () => {
+    const api = (defaultType: string) =>
+      `type Text = string;\n${Array.from(
+        { length: 500 },
+        (_, index) =>
+          `export interface Shape${index}<T = ${defaultType}> { readonly value: T }`,
+      ).join('\n')}`
+    let programCount = 0
+    const instrumentedTs = Object.create(ts, {
+      createProgram: {
+        value: (...args: Parameters<typeof ts.createProgram>) => {
+          programCount++
+          return Reflect.apply(ts.createProgram, ts, args)
+        },
+      },
+    }) as typeof ts
+
+    const start = performance.now()
+    const result = analyzeChanges(api('Text'), api('string'), instrumentedTs)
+    const duration = performance.now() - start
+
+    expect(result.releaseType).toBe('minor')
+    expect(programCount).toBeLessThanOrEqual(3)
+    expect(duration).toBeLessThan(10_000)
   },
 )
 
