@@ -84,6 +84,15 @@ function genericConsumer(
 
 const breakingGenericFixtures: Fixture[] = [
   [
+    'covariant type parameter becomes explicitly invariant',
+    [
+      'export interface Shape<out T> { readonly value: T }',
+      'export interface Shape<in out T> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const literal: Shape<"literal">; const widened: Shape<string> = literal',
+    '/fixture/index.d.ts',
+  ],
+  [
     'type parameter default changes between distinct interface types',
     [
       n(
@@ -1433,6 +1442,24 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  [
+    'conditional type keeps its rating when covariance is made explicit',
+    [
+      'export type Shape<T extends string | number> = { value: T extends number ? T : string }',
+      'export type Shape<out T extends string | number> = { value: T extends number ? T : string }',
+    ],
+    'import { Shape } from "./api"; declare const one: Shape<1>; const wide: Shape<string | number> = one',
+    '/fixture/index.d.ts',
+  ],
+  [
+    'numeric conditional type keeps its rating when covariance is made explicit',
+    [
+      'export type Shape<T extends number> = { value: T extends number ? T : never }',
+      'export type Shape<out T extends number> = { value: T extends number ? T : never }',
+    ],
+    'import { Shape } from "./api"; declare const one: Shape<1>; const wide: Shape<number> = one',
+    '/fixture/index.d.ts',
+  ],
   ...(['interface', 'type alias', 'class'] as const).map((kind): Fixture => {
     const declaration = (variance: string) => {
       const body = `${kind === 'type alias' ? 'type Shape' : `${kind} Shape`}<${variance}T> ${kind === 'type alias' ? '= ' : ''}{ get: () => T; set: (value: T) => void }`
@@ -2334,6 +2361,66 @@ it('does not create variance probe files when annotations are unchanged', () => 
   analyzeChanges(declaration('Text'), declaration('string'), instrumentedTs)
 
   expect(varianceProbeFiles).toBe(0)
+})
+
+it('visits qualified default symbols linearly when defaults share a type', () => {
+  const countSymbolLookups = (count: number) => {
+    let symbolLookups = 0
+    const instrumentedTs = Object.create(ts, {
+      createProgram: {
+        value: (...args: Parameters<typeof ts.createProgram>) => {
+          const program = Reflect.apply(ts.createProgram, ts, args)
+          return Object.create(program, {
+            getTypeChecker: {
+              value: () => {
+                const checker = program.getTypeChecker()
+                return Object.create(checker, {
+                  getSymbolAtLocation: {
+                    value: (
+                      ...symbolArgs: Parameters<
+                        typeof checker.getSymbolAtLocation
+                      >
+                    ) => {
+                      symbolLookups++
+                      return checker.getSymbolAtLocation(...symbolArgs)
+                    },
+                  },
+                }) as ts.TypeChecker
+              },
+            },
+          }) as ts.Program
+        },
+      },
+    }) as typeof ts
+    const declaration = (defaultType: string) => `
+      export {};
+      declare namespace Models {
+        interface Options { requestId: string }
+        ${Array.from(
+          { length: count },
+          (_, index) =>
+            `interface Model${index} { id: string; name: string; enabled?: boolean }`,
+        ).join('\n')}
+      }
+      ${Array.from(
+        { length: count },
+        (_, index) =>
+          `export interface Operation${index}<T = ${defaultType}> { readonly options: T }`,
+      ).join('\n')}
+    `
+
+    const result = analyzeChanges(
+      declaration('Models.Options'),
+      declaration('Models.Options & object'),
+      instrumentedTs,
+    )
+    expect(result.releaseType).toBe('minor')
+    return symbolLookups
+  }
+
+  const smallerWork = countSymbolLookups(20)
+  const largerWork = countSymbolLookups(40)
+  expect(largerWork).toBeLessThanOrEqual(smallerWork * 3)
 })
 
 it(

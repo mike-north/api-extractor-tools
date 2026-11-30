@@ -55,6 +55,13 @@ interface VarianceComparison {
   typeParameterIndex: number
 }
 
+interface SymbolComparison {
+  state: boolean | 'visiting'
+  dependents: Set<SymbolComparison>
+}
+
+type SymbolComparisonMemo = Map<ts.Symbol, Map<ts.Symbol, SymbolComparison>>
+
 function typeParameterDeclarations(
   sourceFile: ts.SourceFile,
   tsModule: typeof ts,
@@ -91,6 +98,14 @@ function referencedIdentifiers(
 ): ts.Identifier[] {
   const identifiers: ts.Identifier[] = []
   const visit = (child: ts.Node): void => {
+    if (tsModule.isQualifiedName(child)) {
+      identifiers.push(child.right)
+      return
+    }
+    if (tsModule.isPropertyAccessExpression(child)) {
+      if (tsModule.isIdentifier(child.name)) identifiers.push(child.name)
+      return
+    }
     if (tsModule.isIdentifier(child)) identifiers.push(child)
     tsModule.forEachChild(child, visit)
   }
@@ -133,8 +148,14 @@ function referencedDeclarationsUnchanged(
   oldSource: ts.SourceFile,
   newSource: ts.SourceFile,
   tsModule: typeof ts,
+  comparedSymbols: SymbolComparisonMemo,
 ): boolean {
-  const comparedSymbols = new Map<ts.Symbol, Set<ts.Symbol>>()
+  const comparisonStack: SymbolComparison[] = []
+  const markChanged = (comparison: SymbolComparison): void => {
+    if (comparison.state === false) return
+    comparison.state = false
+    for (const dependent of comparison.dependents) markChanged(dependent)
+  }
 
   const compareNodes = (oldNode: ts.Node, newNode: ts.Node): boolean => {
     const oldIdentifiers = referencedIdentifiers(oldNode, tsModule)
@@ -161,10 +182,35 @@ function referencedDeclarationsUnchanged(
     oldSymbol: ts.Symbol,
     newSymbol: ts.Symbol,
   ): boolean => {
-    const alreadyCompared = comparedSymbols.get(oldSymbol)
-    if (alreadyCompared?.has(newSymbol)) return true
-    if (alreadyCompared) alreadyCompared.add(newSymbol)
-    else comparedSymbols.set(oldSymbol, new Set([newSymbol]))
+    let comparisons = comparedSymbols.get(oldSymbol)
+    const previous = comparisons?.get(newSymbol)
+    if (previous !== undefined) {
+      const dependent = comparisonStack.at(-1)
+      if (dependent && dependent !== previous)
+        previous.dependents.add(dependent)
+      return previous.state === 'visiting' ? true : previous.state
+    }
+    if (!comparisons) {
+      comparisons = new Map()
+      comparedSymbols.set(oldSymbol, comparisons)
+    }
+    const comparison: SymbolComparison = {
+      state: 'visiting',
+      dependents: new Set(),
+    }
+    comparisons.set(newSymbol, comparison)
+    const dependent = comparisonStack.at(-1)
+    if (dependent) comparison.dependents.add(dependent)
+    comparisonStack.push(comparison)
+    const finish = (result: boolean) => {
+      comparisonStack.pop()
+      if (result) {
+        if (comparison.state === 'visiting') comparison.state = true
+      } else {
+        markChanged(comparison)
+      }
+      return comparison.state === true
+    }
 
     const withText = (symbol: ts.Symbol) =>
       (symbol.getDeclarations() ?? [])
@@ -176,7 +222,7 @@ function referencedDeclarationsUnchanged(
       !oldDeclarations.length ||
       oldDeclarations.length !== newDeclarations.length
     ) {
-      return false
+      return finish(false)
     }
 
     const sameDeclarations = oldDeclarations.every(
@@ -186,20 +232,22 @@ function referencedDeclarationsUnchanged(
       const oldRendering = symbolTypeRendering(oldSymbol, oldChecker, tsModule)
       const newRendering = symbolTypeRendering(newSymbol, newChecker, tsModule)
       if (oldRendering === undefined || oldRendering !== newRendering) {
-        return false
+        return finish(false)
       }
     }
 
-    return oldDeclarations.every(({ declaration }, index) => {
-      const newDeclaration = newDeclarations[index]!.declaration
-      if (
-        declaration.getSourceFile() !== oldSource ||
-        newDeclaration.getSourceFile() !== newSource
-      ) {
-        return true
-      }
-      return compareNodes(declaration, newDeclaration)
-    })
+    return finish(
+      oldDeclarations.every(({ declaration }, index) => {
+        const newDeclaration = newDeclarations[index]!.declaration
+        if (
+          declaration.getSourceFile() !== oldSource ||
+          newDeclaration.getSourceFile() !== newSource
+        ) {
+          return true
+        }
+        return compareNodes(declaration, newDeclaration)
+      }),
+    )
   }
 
   return compareNodes(oldDefault, newDefault)
@@ -366,6 +414,7 @@ export function prepareTypeParameterDefaultComparisons(
     const checker = comparisonProgram.getTypeChecker()
     const declarations = typeParameterDeclarations(comparisonSource, tsModule)
     const probes = new Map<string, ts.TypeParameterDeclaration>()
+    const comparedSymbols: SymbolComparisonMemo = new Map()
     for (const declaration of declarations.values()) {
       probes.set(declaration.name.text, declaration)
     }
@@ -390,6 +439,7 @@ export function prepareTypeParameterDefaultComparisons(
           oldSource,
           comparisonSource,
           tsModule,
+          comparedSymbols,
         ) ||
         referencedIdentifiers(currentDeclaration.default, tsModule).some(
           (identifier) => checker.getSymbolAtLocation(identifier) === undefined,
@@ -561,6 +611,12 @@ export function prepareTypeParameterVarianceComparisons(
       if (newIndex < 0) continue
       const newParameter = newParameters[newIndex]!
       if (oldParameter.variance === newParameter.variance) continue
+      if (
+        oldParameter.variance === undefined &&
+        (newParameter.variance === 'in' || newParameter.variance === 'out')
+      ) {
+        continue
+      }
       if (oldParameter.variance) {
         oldParameter.effectiveVariance = oldParameter.variance
       } else {
