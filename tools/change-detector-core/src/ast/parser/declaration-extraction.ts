@@ -43,8 +43,6 @@ function getDeclarationName(node: TSESTree.Node): string | undefined {
 
 function unwrapDefaultExport(node: TSESTree.Node): TSESTree.Node {
   while (
-    node.type === AST_NODE_TYPES.TSAsExpression ||
-    node.type === AST_NODE_TYPES.TSTypeAssertion ||
     node.type === AST_NODE_TYPES.TSSatisfiesExpression ||
     node.type === AST_NODE_TYPES.TSNonNullExpression
   ) {

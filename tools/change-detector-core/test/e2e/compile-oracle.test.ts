@@ -928,6 +928,31 @@ it.each(['interface', 'namespace'])(
   },
 )
 
+it.each([
+  {
+    name: 'as expression',
+    before:
+      'export default ((class { run(): string { return "ok" } }) as { new(): object })',
+    after: 'export default ((class {}) as { new(): object })',
+  },
+  {
+    name: 'angle-bracket assertion',
+    before:
+      'export default (<{ new(): object }>(class { run(): string { return "ok" } }))',
+    after: 'export default (<{ new(): object }>(class {}))',
+  },
+])('ignores a class member hidden by an $name', ({ before, after }) => {
+  const consumer =
+    'import Client from "./api"; const value: object = new Client()'
+  const filename = 'index.ts'
+  expect(consumerErrors(before, consumer, filename)).toEqual([])
+  expect(consumerErrors(after, consumer, filename)).toEqual([])
+  expect(
+    analyzeChanges(before, after, ts, { parseOptions: { filename } })
+      .releaseType,
+  ).toBe('none')
+})
+
 it('reports the removed method under its public alias on a CommonJS assignment', () => {
   const [before, after] = pair(
     (m) =>
