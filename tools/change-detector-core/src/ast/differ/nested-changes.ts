@@ -2,7 +2,7 @@
  * Nested change detection.
  */
 
-import { SymbolFlags, TypeFormatFlags } from 'typescript'
+import { SymbolFlags } from 'typescript'
 import type {
   AnalyzableNode,
   ApiChange,
@@ -37,6 +37,7 @@ export function detectNestedChanges(
   depth: number,
   ancestors: string[],
   context?: DiffContext,
+  work?: { inheritedRequirements: number },
 ): ApiChange[] {
   const changes: ApiChange[] = []
   const newAncestors = [...ancestors, oldNode.path]
@@ -73,31 +74,23 @@ export function detectNestedChanges(
     const publiclyReachable =
       context?.newPublicPaths === undefined ||
       context.newPublicPaths.has(newNode.path)
-    const alreadyRequired = inheritedRequirementIsUnchanged(
-      oldNode,
-      newNode,
-      child,
-      context,
-    )
-    if (
+    const classRequirement =
       newNode.kind === 'class' &&
       publiclyReachable &&
-      child.modifiers.has('abstract') &&
-      !alreadyRequired
-    ) {
-      tags.push('now-required')
+      (child.modifiers.has('abstract') ||
+        (child.kind === 'property' &&
+          !child.modifiers.has('optional') &&
+          !child.modifiers.has('static') &&
+          !child.modifiers.has('private') &&
+          !child.modifiers.has('protected')))
+    const alreadyRequired =
+      classRequirement &&
+      inheritedRequirementIsUnchanged(newNode, child, context, work)
+    if (classRequirement) {
+      if (!alreadyRequired) tags.push('now-required')
     } else if (child.modifiers.has('optional')) {
       tags.push('now-optional')
-    } else if (
-      newNode.kind === 'interface' ||
-      (newNode.kind === 'class' &&
-        publiclyReachable &&
-        !alreadyRequired &&
-        child.kind === 'property' &&
-        !child.modifiers.has('static') &&
-        !child.modifiers.has('private') &&
-        !child.modifiers.has('protected'))
-    ) {
+    } else if (newNode.kind === 'interface') {
       tags.push('now-required')
     }
     changes.push({
@@ -135,6 +128,7 @@ export function detectNestedChanges(
             depth + 1,
             newAncestors,
             context,
+            work,
           )
         : []
 
@@ -172,43 +166,41 @@ export function detectNestedChanges(
 }
 
 function inheritedRequirementIsUnchanged(
-  oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   newChild: AnalyzableNode,
   context?: DiffContext,
+  work?: { inheritedRequirements: number },
 ): boolean {
   if (
-    oldNode.kind !== 'class' ||
     !newNode.modifiers.has('default-export') ||
-    !oldNode.astNode ||
+    !newNode.astNode ||
     !newChild.astNode ||
     !context
   ) {
     return false
   }
-  const oldClass = declarationSymbol(oldNode.astNode)
+  if (work) work.inheritedRequirements += 1
+  const newClass = declarationSymbol(newNode.astNode)
   const newMember = declarationSymbol(newChild.astNode)
-  if (!oldClass || !newMember) return false
+  if (!newClass || !newMember) return false
 
-  const inherited = context.oldChecker
-    .getDeclaredTypeOfSymbol(oldClass)
-    .getProperty(newChild.name)
+  const checker = context.newChecker
+  const classType = checker.getDeclaredTypeOfSymbol(newClass)
+  const baseType = classType
+    .getBaseTypes()
+    ?.find((base) => base.getProperty(newChild.name) !== undefined)
+  const inherited = baseType?.getProperty(newChild.name)
   if (!inherited || (inherited.flags & SymbolFlags.Optional) !== 0) return false
-  const oldDeclaration =
-    inherited.valueDeclaration ?? inherited.getDeclarations()?.[0]
   const newDeclaration =
     newMember.valueDeclaration ?? newMember.getDeclarations()?.[0]
-  if (!oldDeclaration || !newDeclaration) return false
-  const flags = TypeFormatFlags.NoTruncation
-  const oldType = context.oldChecker.typeToString(
-    context.oldChecker.getTypeOfSymbolAtLocation(inherited, oldDeclaration),
-    oldDeclaration,
-    flags,
-  )
-  const newType = context.newChecker.typeToString(
-    context.newChecker.getTypeOfSymbolAtLocation(newMember, newDeclaration),
+  if (!newDeclaration) return false
+  const inheritedType = checker.getTypeOfSymbolAtLocation(
+    inherited,
     newDeclaration,
-    flags,
   )
-  return oldType === newType
+  const newType = checker.getTypeOfSymbolAtLocation(newMember, newDeclaration)
+  return (
+    checker.isTypeAssignableTo(newType, inheritedType) &&
+    checker.isTypeAssignableTo(inheritedType, newType)
+  )
 }

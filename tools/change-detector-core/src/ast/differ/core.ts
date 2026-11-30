@@ -22,8 +22,8 @@ import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
 import { preferPublicPaths } from './duplicate-paths.js'
 import {
-  analyzePrivateBindingRenames,
   exportAssignmentBinding,
+  onlyPrivateBindingRenames,
 } from './private-binding-renames.js'
 import { sameDeclarationSpelling } from './member-syntax.js'
 import {
@@ -61,12 +61,11 @@ function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
   return roots
 }
 
-function publicNodes(analysis: ModuleAnalysisWithTypes) {
-  const nodes = new Map<string, AnalyzableNode>()
+function publicPaths(analysis: ModuleAnalysisWithTypes) {
+  const paths = new Set<string>()
   function visit(node: AnalyzableNode): void {
-    if (nodes.has(node.path)) return
-    nodes.set(node.path, node)
-    if (node.kind === 'enum') return
+    if (paths.has(node.path)) return
+    paths.add(node.path)
     for (const child of node.children.values()) {
       if (node.kind !== 'namespace' || child.modifiers.has('exported')) {
         visit(child)
@@ -74,113 +73,7 @@ function publicNodes(analysis: ModuleAnalysisWithTypes) {
     }
   }
   for (const node of analysis.exports.values()) visit(node)
-  return nodes
-}
-
-function enumShape(node: AnalyzableNode): string | undefined {
-  if (
-    node.kind !== 'enum' ||
-    [...node.children.values()].some((child) => child.kind !== 'enum-member')
-  ) {
-    return undefined
-  }
-  return JSON.stringify([
-    node.modifiers.has('const'),
-    [...node.children.values()].map((member) => [
-      member.name,
-      member.typeInfo.signature,
-    ]),
-  ])
-}
-
-interface EnumPartitionWork {
-  aliasEntries: number
-  groupMembers: number
-}
-
-export function enumPartitionChanges(
-  oldAnalysis: ModuleAnalysisWithTypes,
-  newAnalysis: ModuleAnalysisWithTypes,
-  work?: EnumPartitionWork,
-) {
-  const oldNodes = publicNodes(oldAnalysis)
-  const newNodes = publicNodes(newAnalysis)
-  const targetShapes = (nodes: Iterable<AnalyzableNode>) => {
-    const shapes = new Map<string, string | undefined>()
-    const declarations = new Map<string, AnalyzableNode['astNode']>()
-    for (const node of nodes) {
-      const identity = declarationIdentity(node)
-      if (!identity || node.kind !== 'enum') continue
-      const previousDeclaration = declarations.get(identity.path)
-      if (node.astNode && previousDeclaration === node.astNode) continue
-      const shape = enumShape(node)
-      if (shape === undefined) continue
-      if (!shapes.has(identity.path)) {
-        shapes.set(identity.path, shape)
-        declarations.set(identity.path, node.astNode)
-      } else if (shapes.get(identity.path) !== shape) {
-        shapes.set(identity.path, undefined)
-      }
-    }
-    return shapes
-  }
-  const oldShapes = targetShapes(oldNodes.values())
-  const newShapes = targetShapes(newNodes.values())
-  const stableTargets = new Set(
-    [...oldShapes].flatMap(([path, shape]) =>
-      shape !== undefined && shape === newShapes.get(path) ? [path] : [],
-    ),
-  )
-  const identities: Array<{ path: string; old: string; new: string }> = []
-  for (const [path, oldNode] of oldNodes) {
-    const newNode = newNodes.get(path)
-    const oldIdentity = declarationIdentity(oldNode)
-    const newIdentity = newNode && declarationIdentity(newNode)
-    if (
-      oldNode.kind === 'enum' &&
-      newNode?.kind === 'enum' &&
-      oldIdentity &&
-      newIdentity &&
-      stableTargets.has(oldIdentity.path) &&
-      stableTargets.has(newIdentity.path)
-    ) {
-      identities.push({
-        path,
-        old: oldIdentity.path,
-        new: newIdentity.path,
-      })
-      if (work) work.aliasEntries += 1
-    }
-  }
-  const oldToNew = new Map<string, string>()
-  const newToOld = new Map<string, string>()
-  const changedOld = new Set<string>()
-  const changedNew = new Set<string>()
-  for (const identity of identities) {
-    if (work) work.groupMembers += 1
-    const previousNew = oldToNew.get(identity.old)
-    const previousOld = newToOld.get(identity.new)
-    if (previousNew !== undefined && previousNew !== identity.new) {
-      changedOld.add(identity.old)
-      changedNew.add(previousNew)
-      changedNew.add(identity.new)
-    }
-    if (previousOld !== undefined && previousOld !== identity.old) {
-      changedNew.add(identity.new)
-      changedOld.add(previousOld)
-      changedOld.add(identity.old)
-    }
-    oldToNew.set(identity.old, identity.new)
-    newToOld.set(identity.new, identity.old)
-  }
-  const changed = new Set<string>()
-  for (const identity of identities) {
-    if (work) work.groupMembers += 1
-    if (changedOld.has(identity.old) || changedNew.has(identity.new)) {
-      changed.add(identity.path)
-    }
-  }
-  return changed
+  return paths
 }
 
 interface DeclarationReference {
@@ -477,13 +370,7 @@ export function diffModules(
 ): ApiChange[] {
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
-  const privateRenames = analyzePrivateBindingRenames(oldAnalysis, newAnalysis)
-  if (privateRenames.onlyPrivateBindingRenames && !privateRenames.enumRenamed) {
-    return changes
-  }
-  const compatibleNonEnumRenamePaths = privateRenames.onlyPrivateBindingRenames
-    ? privateRenames.nonEnumPaths
-    : new Set<string>()
+  if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
   const oldAssignment = exportAssignmentBinding(oldAnalysis)
   const newAssignment = exportAssignmentBinding(newAnalysis)
   if (
@@ -516,8 +403,7 @@ export function diffModules(
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
-    newPublicPaths: new Set(publicNodes(newAnalysis).keys()),
-    enumPartitionChanges: enumPartitionChanges(oldAnalysis, newAnalysis),
+    newPublicPaths: publicPaths(newAnalysis),
     bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
       /\.d\.(?:[cm]?ts)$/i.test(filename),
     ),
@@ -606,7 +492,6 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
-    if (compatibleNonEnumRenamePaths.has(oldNode.path)) continue
     const oldIdentity = declarationIdentity(oldNode)
     const newIdentity = declarationIdentity(newNode)
     const stableIdentity =

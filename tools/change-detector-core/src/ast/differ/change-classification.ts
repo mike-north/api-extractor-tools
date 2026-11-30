@@ -122,10 +122,7 @@ function createModifiedDescriptor(
 export function* describeChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
-  context?: DiffContext & {
-    bothDeclarationFiles?: boolean
-    enumPartitionChanges?: ReadonlySet<string>
-  },
+  context?: DiffContext & { bothDeclarationFiles?: boolean },
 ): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
 
@@ -236,8 +233,6 @@ export function* describeChanges(
     oldIdentity &&
     newIdentity &&
     (oldIdentity.nominal || newIdentity.nominal) &&
-    (!(oldNode.kind === 'enum' && newNode.kind === 'enum') ||
-      context?.enumPartitionChanges?.has(oldNode.path) === true) &&
     oldIdentity.path !== newIdentity.path
   ) {
     yield {

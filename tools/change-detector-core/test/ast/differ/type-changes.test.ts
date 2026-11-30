@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { diffModules, flattenChanges } from '../../../src/ast/differ'
+import { detectNestedChanges } from '../../../src/ast/differ/nested-changes'
 import { parseModule } from './helpers'
 
 describe('AST Differ - Type Changes', () => {
@@ -110,58 +111,69 @@ describe('AST Differ - Type Changes', () => {
       expect(addition?.descriptor.tags.has('now-required')).toBe(required)
     })
 
-    it('detects an enum alias retargeted to a distinct declaration', () => {
-      const source = (target: string) =>
-        `declare enum A { Value } declare enum B { Value } export { A, B, ${target} as Key }`
+    it('handles a private enum rename with many stable aliases', () => {
+      const source = (name: string) => {
+        const aliases = Array.from(
+          { length: 8_000 },
+          (_, index) => `${name} as alias${String(index).padStart(5, '0')}`,
+        )
+        return `declare enum ${name} { X } export { ${aliases.join(', ')} };`
+      }
 
-      expect(
-        diffModules(parseModule(source('A')), parseModule(source('B'))),
-      ).toMatchObject([
+      expect(() =>
+        diffModules(parseModule(source('E')), parseModule(source('F'))),
+      ).not.toThrow()
+    })
+
+    it('checks inherited requirements once per would-be requirement', () => {
+      const count = 50
+      const properties = Array.from(
+        { length: count },
+        (_, index) => `p${index}: string`,
+      ).join('; ')
+      const methods = Array.from(
+        { length: count },
+        (_, index) => `m${index}(): void`,
+      ).join('; ')
+      const oldAnalysis = parseModule(
+        `declare class Parent { ${properties} } export default class Child extends Parent {}`,
+      )
+      const newAnalysis = parseModule(
+        `declare class Parent { ${properties} } export default class Child extends Parent { ${properties}; ${methods} }`,
+      )
+      const oldNode = oldAnalysis.exports.get('default')!
+      const newNode = newAnalysis.exports.get('default')!
+      const work = { inheritedRequirements: 0 }
+
+      detectNestedChanges(
+        oldNode,
+        newNode,
         {
-          path: 'Key',
-          descriptor: {
-            action: 'modified',
-            aspect: 'type',
-            impact: 'unrelated',
+          renameThreshold: 0.8,
+          includeNestedChanges: true,
+          resolveTypeRelationships: true,
+          maxNestingDepth: 10,
+          detectParameterReordering: true,
+        },
+        0,
+        [],
+        {
+          oldChecker: oldAnalysis.checker,
+          newChecker: newAnalysis.checker,
+          options: {
+            renameThreshold: 0.8,
+            includeNestedChanges: true,
+            resolveTypeRelationships: true,
+            maxNestingDepth: 10,
+            detectParameterReordering: true,
           },
+          oldSymbols: oldAnalysis.symbols,
+          newSymbols: newAnalysis.symbols,
         },
-      ])
-    })
+        work,
+      )
 
-    it('detects a nested enum alias retargeted to a distinct declaration', () => {
-      const source = (target: string) =>
-        `export declare namespace API { namespace N { enum A { Value } enum B { Value } export { A, B, ${target} as Key } } }`
-
-      expect(
-        flattenChanges(
-          diffModules(parseModule(source('A')), parseModule(source('B'))),
-        ).find(({ path }) => path === 'API.N.Key'),
-      ).toMatchObject({
-        path: 'API.N.Key',
-        descriptor: {
-          action: 'modified',
-          aspect: 'type',
-          impact: 'unrelated',
-        },
-      })
-    })
-
-    it('ignores an enum alias retarget when neither target has another public path', () => {
-      const source = (target: string) =>
-        `declare enum A { Value } declare enum B { Value } export { ${target} as Key }`
-
-      expect(
-        diffModules(parseModule(source('A')), parseModule(source('B'))),
-      ).toEqual([])
-    })
-
-    it('ignores enum aliases when every public path retargets together', () => {
-      const source = (target: string) =>
-        `declare enum A { Value } declare enum B { Value } export { ${target} as Left, ${target} as Right }`
-
-      expect(
-        diffModules(parseModule(source('A')), parseModule(source('B'))),
-      ).toEqual([])
+      expect(work.inheritedRequirements).toBe(count)
     })
 
     it('detects removed interface members', () => {

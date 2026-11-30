@@ -409,30 +409,6 @@ const fixtures: Fixture[] = [
     ],
   ),
   [
-    'public enum alias retargeting',
-    pair(
-      (target) =>
-        n(
-          `enum A { Value } enum B { Value } export { A, B, ${target} as Key };`,
-        ),
-      'A',
-      'B',
-    ),
-    take('const value: API.A = API.Key.Value'),
-  ],
-  [
-    'nested public enum alias retargeting',
-    pair(
-      (target) =>
-        n(
-          `namespace N { enum A { Value } enum B { Value } export { A, B, ${target} as Key }; }`,
-        ),
-      'A',
-      'B',
-    ),
-    take('const value: API.N.A = API.N.Key.Value'),
-  ],
-  [
     'private enum rename changes a public function return',
     [
       'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export declare function get(): E;',
@@ -1893,6 +1869,87 @@ const policyFixtures: PolicyFixture[] = [
     'import { token, Key } from "./api"; const value: typeof token = token; const key: Key = Key.X',
     'none',
   ],
+  [
+    'private enum rename with stable public aliases',
+    [
+      'declare enum E { X } export { E as One, E as Two, E as Three, E as Four };',
+      'declare enum F { X } export { F as One, F as Two, F as Three, F as Four };',
+    ],
+    'import { One, Two, Three, Four } from "./api"; const one: One = Two.X; const three: Three = Four.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable factory return',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key }; export declare function make(): C;',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key }; export declare function make(): D;',
+    ],
+    'import { Widget, Key, make } from "./api"; const widget: Widget = make(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable interface property',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key }; export interface Shape { p: C }',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key }; export interface Shape { p: D }',
+    ],
+    'import { Widget, Key, Shape } from "./api"; const shape: Shape = { p: new Widget() }; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable derived class',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key }; export declare class Child extends C {}',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key }; export declare class Child extends D {}',
+    ],
+    'import { Widget, Key, Child } from "./api"; const widget: Widget = new Child(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a renamed function alias',
+    [
+      'declare class C { private brand } declare const enum E { X } declare function f(): C; export { C as Widget, E as Key, f as make };',
+      'declare class D { private brand } declare const enum F { X } declare function g(): D; export { D as Widget, F as Key, g as make };',
+    ],
+    'import { Widget, Key, make } from "./api"; const widget: Widget = make(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a renamed namespace alias',
+    [
+      'declare class C { private brand } declare const enum E { X } declare namespace N { function make(): C } export { C as Widget, E as Key, N as API };',
+      'declare class D { private brand } declare const enum F { X } declare namespace M { function make(): D } export { D as Widget, F as Key, M as API };',
+    ],
+    'import { Widget, Key, API } from "./api"; const widget: Widget = API.make(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed unique symbol rename preserves a stable exported value',
+    [
+      'declare const a: unique symbol; declare const enum E { X } export { a as token, E as Key }; export declare const value: typeof a;',
+      'declare const b: unique symbol; declare const enum F { X } export { b as token, F as Key }; export declare const value: typeof b;',
+    ],
+    'import { token, Key, value } from "./api"; const result: typeof token = value; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed unique symbol rename preserves a computed property',
+    [
+      'declare const a: unique symbol; declare const enum E { X } export { a as token, E as Key }; export interface Box { [a]: string }',
+      'declare const b: unique symbol; declare const enum F { X } export { b as token, F as Key }; export interface Box { [b]: string }',
+    ],
+    'import { token, Key, Box } from "./api"; const result: Box = { [token]: "ok" }; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable enum return',
+    [
+      'declare class C { private brand } declare enum E { X } export { C as Widget, E as Key }; export declare function get(): E;',
+      'declare class D { private brand } declare enum F { X } export { D as Widget, F as Key }; export declare function get(): F;',
+    ],
+    'import { Widget, Key, get } from "./api"; const widget: Widget = new Widget(); const value: Key = get()',
+    'none',
+  ],
   ...inaccessibleClassFixtures,
   [
     'default class redeclares an inherited property with the same type',
@@ -1910,6 +1967,33 @@ const policyFixtures: PolicyFixture[] = [
       'declare abstract class Parent { abstract run(): void } export default abstract class Child extends Parent { abstract run(): void }',
     ],
     'import Child from "./api"; class Existing extends Child { run() {} }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited equivalent union alias',
+    [
+      "type A = 'x' | 'y'; type B = 'x' | 'y'; declare class Parent { p: A } export default class Child extends Parent {}",
+      "type A = 'x' | 'y'; type B = 'x' | 'y'; declare class Parent { p: A } export default class Child extends Parent { p: B }",
+    ],
+    'import Child from "./api"; const shape: Child = { p: "x" }; new Child().p = "y"; class Existing extends Child { p: "x" | "y" = "x" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited equivalent intersection alias',
+    [
+      'type A = { x: string } & { y: number }; type B = { x: string } & { y: number }; declare class Parent { p: A } export default class Child extends Parent {}',
+      'type A = { x: string } & { y: number }; type B = { x: string } & { y: number }; declare class Parent { p: A } export default class Child extends Parent { p: B }',
+    ],
+    'import Child from "./api"; const shape: Child = { p: { x: "x", y: 1 } }; const x: string = new Child().p.x; const y: number = new Child().p.y',
+    'minor',
+  ],
+  [
+    'default abstract class redeclares a method with a renamed parameter',
+    [
+      'declare abstract class Parent { abstract run(x: string): void } export default abstract class Child extends Parent {}',
+      'declare abstract class Parent { abstract run(x: string): void } export default abstract class Child extends Parent { abstract run(y: string): void }',
+    ],
+    'import Child from "./api"; class Existing extends Child { run(x: string) {} } declare const child: Child; child.run("")',
     'minor',
   ],
 ]

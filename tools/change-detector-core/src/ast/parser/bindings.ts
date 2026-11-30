@@ -65,12 +65,10 @@ export function bindDeclarationIdentity(
   if (
     !declaration ||
     (!tsModule.isClassDeclaration(declaration) &&
-      !tsModule.isVariableDeclaration(declaration) &&
-      !tsModule.isEnumDeclaration(declaration))
+      !tsModule.isVariableDeclaration(declaration))
   )
     return
   const nominal =
-    tsModule.isEnumDeclaration(declaration) ||
     (tsModule.isVariableDeclaration(declaration) &&
       (checker.getTypeOfSymbolAtLocation(target, declaration).flags &
         tsModule.TypeFlags.UniqueESSymbol) !==

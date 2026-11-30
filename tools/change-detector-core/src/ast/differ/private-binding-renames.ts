@@ -3,29 +3,16 @@ import { SyntaxKind } from 'typescript'
 import { declarationIdentity } from '../parser/bindings.js'
 import type { ModuleAnalysisWithTypes } from '../types.js'
 
-interface PrivateBindingRenameAnalysis {
-  onlyPrivateBindingRenames: boolean
-  enumRenamed: boolean
-  nonEnumPaths: ReadonlySet<string>
-}
-
-/** Describes source changes that only rename stable exported bindings. */
-export function analyzePrivateBindingRenames(
+/** Returns true when the only source changes rename stable exported bindings. */
+export function onlyPrivateBindingRenames(
   before: ModuleAnalysisWithTypes,
   after: ModuleAnalysisWithTypes,
-): PrivateBindingRenameAnalysis {
-  const incompatible = (): PrivateBindingRenameAnalysis => ({
-    onlyPrivateBindingRenames: false,
-    enumRenamed: false,
-    nonEnumPaths: new Set(),
-  })
+): boolean {
   if (!(before.symbols instanceof Map) || !(after.symbols instanceof Map))
-    return incompatible()
+    return false
   const oldMarkers = exportMarkers(before)
   const newMarkers = exportMarkers(after)
   let renamed = false
-  let enumRenamed = false
-  const nonEnumPaths = new Set<string>()
 
   const oldAssignment = exportAssignmentBinding(before)
   const newAssignment = exportAssignmentBinding(after)
@@ -38,7 +25,7 @@ export function analyzePrivateBindingRenames(
       before.nodes.has(newAssignment.node.path) ||
       after.nodes.has(oldAssignment.node.path)
     ) {
-      return incompatible()
+      return false
     }
     renamed = true
   }
@@ -55,21 +42,15 @@ export function analyzePrivateBindingRenames(
       before.exports.has(oldIdentity.path) ||
       after.exports.has(newIdentity.path)
     ) {
-      return incompatible()
+      return false
     }
-    if (oldNode.kind === 'enum' || newNode.kind === 'enum') enumRenamed = true
-    else nonEnumPaths.add(oldNode.path)
     renamed = true
   }
 
-  return {
-    onlyPrivateBindingRenames:
-      renamed &&
-      normalizedTokens(before, oldMarkers) ===
-        normalizedTokens(after, newMarkers),
-    enumRenamed,
-    nonEnumPaths,
-  }
+  return (
+    renamed &&
+    normalizedTokens(before, oldMarkers) === normalizedTokens(after, newMarkers)
+  )
 }
 
 function exportMarkers(
