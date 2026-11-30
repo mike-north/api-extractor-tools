@@ -957,6 +957,9 @@ it.each(fixtures)(
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
   },
+  // Compiling large fixtures (such as the 1,500-overload list) is slow under
+  // coverage instrumentation, so the table gets more than the 5 s default.
+  30_000,
 )
 
 it.each([
