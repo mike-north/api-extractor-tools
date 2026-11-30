@@ -119,6 +119,12 @@ function getDeclarationName(node: TSESTree.Node): string | undefined {
     if (node.id.type === AST_NODE_TYPES.Identifier) {
       return node.id.name
     }
+    if (
+      node.id.type === AST_NODE_TYPES.Literal &&
+      typeof node.id.value === 'string'
+    ) {
+      return node.id.value
+    }
   }
   if ('name' in node) {
     if (typeof node.name === 'string') {
@@ -176,9 +182,7 @@ function getMemberName(
     key.type === AST_NODE_TYPES.TemplateLiteral &&
     key.expressions.length === 0
   ) {
-    return {
-      name: exportPath(key.quasis[0]!.value.cooked ?? key.quasis[0]!.value.raw),
-    }
+    return { name: spelling }
   }
   const resolved = computedNames?.get(key.range[0])
   if (!resolved) return { name: `[${getNodeText(source, key)}]`, symbol: null }

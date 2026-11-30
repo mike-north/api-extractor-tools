@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript'
 import { z } from 'zod'
+import { analyzeChanges } from '../../src/index'
 import { parseModuleWithTypes } from '../../src/ast/parser'
 import { diffModules, flattenChanges } from '../../src/ast/differ'
 import {
@@ -485,6 +488,166 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsMarkdown', () => {
+    it('preserves ordinary explanation punctuation from the original formatter', () => {
+      const changes = createClassifiedChanges(
+        'export {};',
+        'export declare function greetWithPrefix(): void;',
+      )
+      changes[0]!.explanation = `Export 'greetWithPrefix' added. "Stable", version 2 (CJS): well-formed`
+      const report = createASTComparisonReport(changes)
+
+      expect(formatASTReportAsMarkdown(report)).toContain(
+        `  - Export 'greetWithPrefix' added. "Stable", version 2 (CJS): well-formed`,
+      )
+    })
+
+    it('formats many separate backticks within a bounded heap and output size', () => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--max-old-space-size=128',
+          fileURLToPath(
+            new URL('../fixtures/markdown-memory-stress.mjs', import.meta.url),
+          ),
+        ],
+        { encoding: 'utf8', timeout: 120_000 },
+      )
+
+      expect(result.status, result.stderr).toBe(0)
+      const { length } = JSON.parse(result.stdout) as { length: number }
+      // origin/main emits 6,400,268 characters for this input.
+      expect(length).toBeLessThanOrEqual(6_401_292)
+    })
+
+    it.each([
+      // Measured from origin/main with the same fixture and heap limit.
+      ['HTML entities', 'entities', 11_000_268],
+      ['line breaks', 'lines', 1_000_268],
+    ] as const)(
+      'formats an alias containing many %s within a bounded heap and output size',
+      (_, scenario, mainLength) => {
+        const result = spawnSync(
+          process.execPath,
+          [
+            '--max-old-space-size=128',
+            fileURLToPath(
+              new URL(
+                '../fixtures/markdown-memory-stress.mjs',
+                import.meta.url,
+              ),
+            ),
+            scenario,
+          ],
+          { encoding: 'utf8', timeout: 120_000 },
+        )
+
+        expect(result.status, result.stderr).toBe(0)
+        const { length } = JSON.parse(result.stdout) as { length: number }
+        expect(length).toBeLessThanOrEqual(mainLength + 1024)
+      },
+    )
+
+    it.each([
+      ['a long backtick run', '`'.repeat(200_000), 1],
+      ['a backtick run at the Markdown delimiter limit', '`'.repeat(80), 1],
+      ['many separate backtick runs', '`x'.repeat(200_000), 2],
+    ] as const)('formats a public path with %s', (_, name, delimiterLength) => {
+      const changes = createClassifiedChanges(
+        `declare function run(): void; export { run as "${name}" };`,
+        'export {};',
+      )
+      const report = createASTComparisonReport(changes)
+      const delimiter = '`'.repeat(delimiterLength)
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(
+        markdown.includes(
+          `**[MAJOR]** ${delimiter}["${name}"]${delimiter} (function)`,
+        ),
+      ).toBe(true)
+    })
+
+    it('preserves a path containing every supported delimiter and an HTML entity', () => {
+      const runs = Array.from({ length: 80 }, (_, i) => '`'.repeat(i + 1)).join(
+        'x',
+      )
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          `declare function run(): void; export { run as "${runs}&amp;" };`,
+          'export {};',
+        ),
+      )
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(markdown).toContain(
+        '**[MAJOR]** `["`\\``' + runs.slice(1) + '&amp;"]` (function)',
+      )
+    })
+
+    it('keeps a long alias compact in both the path and explanation', () => {
+      const ticks = '`'.repeat(3_200_000)
+      const name = `a${ticks}x&`
+      const source = (member: string) =>
+        `export declare namespace API { class Shape { ${member} } export { Shape as "${name}" }; }`
+      const report = createASTComparisonReport(
+        createClassifiedChanges(source('run(): void;'), source('')),
+      )
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(markdown.length).toBeLessThan(2 * ticks.length + 1024)
+      expect(markdown.includes('`API["' + name + '"].run`')).toBe(true)
+      const explanation = markdown
+        .split('\n')
+        .find((line) => line.startsWith('  - Member'))
+      expect(explanation?.includes(ticks)).toBe(true)
+    })
+
+    it('keeps a multiline signature inside its change when showing the diff', () => {
+      const changes = createClassifiedChanges(
+        'export declare function run(value: string): void;',
+        'export {};',
+      )
+      changes[0]!.oldNode!.typeInfo.signature =
+        'function run(value: `a\n~~~\nb`): void'
+      const report = createASTComparisonReport(changes)
+
+      const markdown = formatASTReportAsMarkdown(report, { showDiff: true })
+      expect(markdown).not.toMatch(/^\s*(?:~{3,}|`{3,})/m)
+      expect(markdown).toMatch(/Removed: .*a.*~~~.*b/)
+      expect(markdown).toContain('### Summary')
+    })
+
+    it('keeps a generated multiline explanation inside its change row', () => {
+      const name = 'a\n~~~ fence'
+      const source = (member: string) =>
+        `declare class C { ${member} } export { C as ${JSON.stringify(name)} };`
+      const analysis = analyzeChanges(source('run(): void;'), source(''), ts)
+      const report = createASTComparisonReport(analysis.results)
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(markdown).not.toContain('\n~~~ fence')
+      expect(markdown).toContain('¶\\~\\~\\~ fence')
+      expect(markdown).toContain('### Summary')
+    })
+
+    it('keeps generated explanations distinct across the punctuation threshold', () => {
+      const punctuation = '!'.repeat(1_025)
+      const names = [`a${punctuation}  \nx`, `a${punctuation}   x`]
+      const source = (member: string) =>
+        `declare class C { ${member} } export { ${names
+          .map((name) => `C as ${JSON.stringify(name)}`)
+          .join(', ')} };`
+      const analysis = analyzeChanges(source('run(): void;'), source(''), ts)
+      const report = createASTComparisonReport(analysis.results)
+
+      const explanations = formatASTReportAsMarkdown(report)
+        .split('\n')
+        .filter((line) => line.startsWith('  - '))
+      expect(explanations).toHaveLength(2)
+      expect(explanations[0]).toContain('¶')
+      expect(new Set(explanations).size).toBe(2)
+    })
+
     it('formats report with breaking changes', () => {
       const classified = createClassifiedChanges(
         `export interface User { id: number; }`,
