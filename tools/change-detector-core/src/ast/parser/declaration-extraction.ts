@@ -41,6 +41,18 @@ function getDeclarationName(node: TSESTree.Node): string | undefined {
   return undefined
 }
 
+function unwrapDefaultExport(node: TSESTree.Node): TSESTree.Node {
+  while (
+    node.type === AST_NODE_TYPES.TSAsExpression ||
+    node.type === AST_NODE_TYPES.TSTypeAssertion ||
+    node.type === AST_NODE_TYPES.TSSatisfiesExpression ||
+    node.type === AST_NODE_TYPES.TSNonNullExpression
+  ) {
+    node = node.expression
+  }
+  return node
+}
+
 /**
  * Gets the name of an interface/class member.
  */
@@ -162,9 +174,12 @@ function processDeclaration(
   extractMetadataOpt: boolean,
   insert: InsertDeclaration,
 ): AnalyzableNode | undefined {
+  if (isDefaultExport) node = unwrapDefaultExport(node)
   const name =
     getDeclarationName(node) ??
-    (isDefaultExport && node.type === AST_NODE_TYPES.ClassDeclaration
+    (isDefaultExport &&
+    (node.type === AST_NODE_TYPES.ClassDeclaration ||
+      node.type === AST_NODE_TYPES.ClassExpression)
       ? 'default'
       : undefined)
   if (!name) {
@@ -200,7 +215,10 @@ function processDeclaration(
         getNodeText(source, ext),
       )
     }
-  } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
+  } else if (
+    node.type === AST_NODE_TYPES.ClassDeclaration ||
+    node.type === AST_NODE_TYPES.ClassExpression
+  ) {
     // Classes can extend and implement
     if (node.superClass) {
       const typeArguments = node.superTypeArguments
@@ -232,7 +250,10 @@ function processDeclaration(
         analyzableNode.children.set(memberName, childNode)
       }
     }
-  } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
+  } else if (
+    node.type === AST_NODE_TYPES.ClassDeclaration ||
+    node.type === AST_NODE_TYPES.ClassExpression
+  ) {
     for (const member of node.body.body) {
       const memberName = getMemberName(source, member)
       if (memberName) {

@@ -323,7 +323,8 @@ export function bindDeclarations(
       if (typeof key === 'string') {
         const ast = node.astNode
         if (
-          ast?.type === AST_NODE_TYPES.ClassDeclaration &&
+          (ast?.type === AST_NODE_TYPES.ClassDeclaration ||
+            ast?.type === AST_NODE_TYPES.ClassExpression) &&
           !ast.id &&
           node.modifiers.has('default-export')
         ) {

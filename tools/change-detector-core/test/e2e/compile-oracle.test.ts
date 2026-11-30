@@ -623,6 +623,32 @@ const nestedRemovalFixtures: Fixture[] = [
     'import Client from "./api"; new Client().run()',
   ],
   [
+    'parenthesized anonymous default class loses a member',
+    pair((m) => `export default (class { ${m} })`),
+    'import Client from "./api"; new Client().run()',
+    'index.ts',
+  ],
+  [
+    'nested parenthesized anonymous default class loses a member',
+    pair((m) => `export default (((class { ${m} })))`),
+    'import Client from "./api"; new Client().run()',
+    'index.ts',
+  ],
+  [
+    'anonymous default class in a satisfies expression loses a member',
+    pair(
+      (m) => `export default ((class { ${m} }) satisfies { new(): object })`,
+    ),
+    'import Client from "./api"; new Client().run()',
+    'index.ts',
+  ],
+  [
+    'non-null anonymous default class loses a member',
+    pair((m) => `export default (class { ${m} })!`),
+    'import Client from "./api"; new Client().run()',
+    'index.ts',
+  ],
+  [
     'anonymous default abstract class loses a member',
     pair(
       (m) => `export default abstract class { ${m} }`,
