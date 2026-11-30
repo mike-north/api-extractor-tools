@@ -14,6 +14,7 @@ import type {
   ParseOptions,
 } from '../types.js'
 import { processStatement } from './declaration-extraction.js'
+import { rememberSourceTokens } from './source-location.js'
 import {
   bindDeclarationIdentity,
   bindDeclarations,
@@ -65,6 +66,7 @@ export function parseModule(
     const ast = parse(source, {
       loc: true,
       range: true,
+      tokens: true,
       // Don't throw on recoverable errors
       errorOnUnknownASTType: false,
     })
@@ -85,7 +87,9 @@ export function parseModule(
     }
 
     // Also recursively add nested nodes to the flat map
+    const sourceTokens = { source, tokens: ast.tokens }
     function addNestedNodes(node: AnalyzableNode): void {
+      if (node.astNode) rememberSourceTokens(node.astNode, sourceTokens)
       for (const [, child] of node.children) {
         nodes.set(child.path, child)
         addNestedNodes(child)
