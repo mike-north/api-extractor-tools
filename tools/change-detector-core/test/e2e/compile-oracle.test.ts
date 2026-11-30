@@ -83,6 +83,11 @@ const fixtures: Fixture[] = [
     take('const value: string = new API.Shape().value'),
   ],
   [
+    'a namespace value widens to unknown',
+    pair((type) => n(`const value: ${type};`), 'string', 'string | unknown'),
+    take('const value: string = API.value'),
+  ],
+  [
     'a public property becomes protected',
     pair(
       (visibility) => n(`class Shape { ${visibility} value: string }`),
@@ -1557,6 +1562,19 @@ const compatibleFixtures: Fixture[] = [
 const preservedRatingFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  ...(
+    [
+      ['a redundant literal union member', 'string | "value"'],
+      ['a redundant never union member', 'string | never'],
+      ['an any union member', 'string | any'],
+      ['a duplicate union constituent', 'string | string'],
+    ] as const
+  ).map(([name, after]): [string, string[], string, string] => [
+    name,
+    pair((type) => n(`const value: ${type};`), 'string', after),
+    take('const value: string = API.value'),
+    'minor',
+  ]),
   [
     'a parameter type widens',
     pair(

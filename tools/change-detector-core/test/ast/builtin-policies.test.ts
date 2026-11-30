@@ -5,6 +5,7 @@ import {
   semverWriteOnlyPolicy,
 } from '../../src/ast/builtin-policies'
 import { classifyChange } from '../../src/ast/rule-builder'
+import { markOutputAssignmentBreak } from '../../src/ast/differ/output-compatibility'
 import type {
   ApiChange,
   ChangeDescriptor,
@@ -78,6 +79,43 @@ describe('Built-in Policies', () => {
         const result = classifyChange(change, semverDefaultPolicy)
         expect(result.releaseType).toBe('major')
       })
+
+      it('classifies a large readable union in near-linear time', () => {
+        const members = Array.from(
+          { length: 100_000 },
+          (_, index) => `"value-${index}"`,
+        )
+        const node = (signature: string) =>
+          ({
+            path: 'value',
+            name: 'value',
+            kind: 'variable',
+            typeInfo: { signature, raw: signature },
+            modifiers: new Set(),
+            children: new Map(),
+          }) as NonNullable<ApiChange['oldNode']>
+        const descriptor = makeChange({
+          aspect: 'type',
+          impact: 'widening',
+        }).descriptor
+        markOutputAssignmentBreak(descriptor)
+        const change: ApiChange = {
+          ...makeChange({
+            aspect: 'type',
+            impact: 'widening',
+          }),
+          descriptor,
+          nodeKind: 'variable',
+          oldNode: node(members.join(' | ')),
+          newNode: node([...members, 'number'].join(' | ')),
+        }
+        const start = performance.now()
+
+        const result = classifyChange(change, semverDefaultPolicy)
+
+        expect(result.releaseType).toBe('major')
+        expect(performance.now() - start).toBeLessThan(1_000)
+      }, 5_000)
 
       it('classifies optionality tightening as major', () => {
         const change = makeChange({

@@ -17,7 +17,9 @@ import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChanges } from './type-parameter-changes.js'
 import type { ChangeDetail } from './change-details.js'
 import { sameTokens } from './syntax.js'
+import { markOutputAssignmentBreak } from './output-compatibility.js'
 import {
+  declarationSymbol,
   declarationIdentity,
   hasNamespaceValue,
   isReferencedOutsideDeclaration,
@@ -295,6 +297,7 @@ export function* describeChanges(
   ) {
     const impact = aliasImpact ?? determineTypeImpact(oldNode, newNode, context)
     if (impact !== 'equivalent') {
+      const breaksAssignment = breaksOutputAssignment(oldNode, newNode, context)
       const explanation =
         impact === 'widening'
           ? `Widened type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
@@ -304,8 +307,11 @@ export function* describeChanges(
               ? `Changed a constituent of type '${oldNode.path}'`
               : `Changed type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
 
+      const descriptor = createModifiedDescriptor(target, 'type', impact)
       yield {
-        descriptor: createModifiedDescriptor(target, 'type', impact),
+        descriptor: breaksAssignment
+          ? markOutputAssignmentBreak(descriptor)
+          : descriptor,
         explanation,
       }
     }
@@ -483,6 +489,40 @@ export function* describeChanges(
       explanation: `Removed @deprecated from '${oldNode.path}'`,
     }
   }
+}
+
+function breaksOutputAssignment(
+  oldNode: AnalyzableNode,
+  newNode: AnalyzableNode,
+  context?: DiffContext,
+): boolean {
+  const oldSymbol = oldNode.astNode
+    ? declarationSymbol(oldNode.astNode)
+    : undefined
+  const newSymbol = newNode.astNode
+    ? declarationSymbol(newNode.astNode)
+    : undefined
+  const oldDeclaration = oldSymbol?.getDeclarations()?.[0]
+  const newDeclaration = newSymbol?.getDeclarations()?.[0]
+  if (
+    !context ||
+    !oldSymbol ||
+    !newSymbol ||
+    !oldDeclaration ||
+    !newDeclaration
+  ) {
+    return false
+  }
+
+  const oldType = context.oldChecker.getTypeOfSymbolAtLocation(
+    oldSymbol,
+    oldDeclaration,
+  )
+  const newType = context.newChecker.getTypeOfSymbolAtLocation(
+    newSymbol,
+    newDeclaration,
+  )
+  return !context.newChecker.isTypeAssignableTo(newType, oldType)
 }
 
 export function describeUnchanged(kind: NodeKind): ChangeDetail {

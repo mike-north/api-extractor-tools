@@ -6,6 +6,7 @@
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import { rule, createPolicy, type Policy } from './rule-builder.js'
+import { breaksOutputAssignment } from './differ/output-compatibility.js'
 
 // =============================================================================
 // Semver Default Policy
@@ -209,23 +210,15 @@ export const semverDefaultPolicy: Policy = createPolicy(
   .addRule(
     rule('output-type-widening')
       .aspect('type')
-      .impact('widening')
-      .when(({ newNode, nodeKind, oldNode }) => {
+      .when(({ descriptor, nodeKind, oldNode }) => {
         const astNode = oldNode?.astNode
         const getter =
           (astNode?.type === AST_NODE_TYPES.MethodDefinition ||
             astNode?.type === AST_NODE_TYPES.TSAbstractMethodDefinition) &&
           astNode.kind === 'get'
-        const oldType = oldNode?.typeInfo.signature.trim()
-        const newType = newNode?.typeInfo.signature.trim()
-        const oldMembers = oldType?.split('|').map((part) => part.trim())
-        const newMembers = newType?.split('|').map((part) => part.trim())
         return (
-          (getter || ['variable', 'property'].includes(nodeKind)) &&
-          oldMembers !== undefined &&
-          newMembers !== undefined &&
-          newMembers.length > oldMembers.length &&
-          oldMembers.every((member) => newMembers.includes(member))
+          breaksOutputAssignment(descriptor) &&
+          (getter || ['variable', 'property'].includes(nodeKind))
         )
       })
       .rationale('Consumers reading the value may not handle the wider type')
