@@ -93,6 +93,22 @@ function createEmptyReport(): ASTComparisonReport {
 }
 
 describe('formatAPIChangesAsMarkdown', () => {
+  it('preserves ordinary explanation punctuation from the original formatter', () => {
+    const report = createEmptyReport()
+    report.byReleaseType.major.push(
+      createChange(
+        'greetWithPrefix',
+        'major',
+        'removed',
+        `Export 'greetWithPrefix' added. "Stable", version 2 (CJS): well-formed`,
+      ),
+    )
+
+    expect(formatAPIChangesAsMarkdown(report)).toContain(
+      `- **function** \`greetWithPrefix\`: Export 'greetWithPrefix' added. "Stable", version 2 (CJS): well-formed`,
+    )
+  })
+
   it('formats many separate backticks within a bounded heap and output size', () => {
     const result = spawnSync(
       process.execPath,

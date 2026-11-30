@@ -488,6 +488,19 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsMarkdown', () => {
+    it('preserves ordinary explanation punctuation from the original formatter', () => {
+      const changes = createClassifiedChanges(
+        'export {};',
+        'export declare function greetWithPrefix(): void;',
+      )
+      changes[0]!.explanation = `Export 'greetWithPrefix' added. "Stable", version 2 (CJS): well-formed`
+      const report = createASTComparisonReport(changes)
+
+      expect(formatASTReportAsMarkdown(report)).toContain(
+        `  - Export 'greetWithPrefix' added. "Stable", version 2 (CJS): well-formed`,
+      )
+    })
+
     it('formats many separate backticks within a bounded heap and output size', () => {
       const result = spawnSync(
         process.execPath,

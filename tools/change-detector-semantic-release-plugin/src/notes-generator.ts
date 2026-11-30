@@ -166,6 +166,7 @@ function escapeMarkdownText(value: string): string {
     formatScannedCodeSpan(value, runs, runs.firstStart, runs.lastEnd, true) +
     escapeMarkdownPunctuation(
       escapeMarkdownLineEndings(value.slice(runs.lastEnd)),
+      false,
     )
   )
 }
@@ -322,13 +323,28 @@ function formatScannedCodeSpan(
   return parts.join('')
 }
 
-function escapeMarkdownPunctuation(value: string): string {
-  const punctuation = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g
+function escapeMarkdownPunctuation(
+  value: string,
+  escapeLeadingMarker: boolean = true,
+): string {
+  const punctuation = /[&<[\]\\_*~]/g
+  const leadingMarker = escapeLeadingMarker
+    ? /^( {0,3})([#>+=-]|\d+[.)])/.exec(value)
+    : null
+  if (!leadingMarker && !punctuation.test(value)) return value
+
+  punctuation.lastIndex = 0
   let count = 0
   for (const _ of value.matchAll(punctuation)) {
     if (++count > 1024) return wrapCodeSpan(value, '`')
   }
-  return value.replace(punctuation, '\\$&')
+  const escaped = value.replace(punctuation, '\\$&')
+  if (!leadingMarker) return escaped
+
+  const marker = leadingMarker[2]!
+  const markerIndex =
+    leadingMarker[1]!.length + (/^\d/.test(marker) ? marker.length - 1 : 0)
+  return `${escaped.slice(0, markerIndex)}\\${escaped.slice(markerIndex)}`
 }
 
 function wrapCodeSpan(label: string, delimiter: string): string {
