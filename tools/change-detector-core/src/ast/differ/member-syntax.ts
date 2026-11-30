@@ -41,6 +41,7 @@ function declarationSyntax(root: TSESTree.Node, objectAlias: boolean) {
   const { source, tokens } = sourceTokens
   const omitted = new Set<number>()
   const names = new Map<number, { end: number; value: string }>()
+  const rawNames = new Map<string, Set<string>>()
   const keyNodes = new Set<TSESTree.Node>()
   const positions = new Map<TSESTree.Node, number>()
   const structure: Array<[string, number]> = []
@@ -74,6 +75,9 @@ function declarationSyntax(root: TSESTree.Node, objectAlias: boolean) {
       if (value !== undefined) {
         keyNodes.add(key)
         names.set(key.range[0], { end: key.range[1], value })
+        const spellings = rawNames.get(value) ?? new Set<string>()
+        spellings.add(source.slice(key.range[0], key.range[1]))
+        rawNames.set(value, spellings)
       }
 
       if ('accessibility' in node && node.accessibility === 'public') {
@@ -92,6 +96,11 @@ function declarationSyntax(root: TSESTree.Node, objectAlias: boolean) {
     },
   })
   if (unresolvedKey) return undefined
+  // Preserve an observable spelling change when one declaration mixes
+  // equivalent spellings of the same member (and may merge overload groups).
+  if ([...rawNames.values()].some((spellings) => spellings.size > 1)) {
+    return undefined
+  }
 
   const text: Array<string | [string]> = []
   const [start, end] = root.range

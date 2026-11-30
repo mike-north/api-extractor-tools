@@ -34,7 +34,6 @@ const pair = (
 ) => [source(before), source(after)]
 const shape = (member: string) => `interface Shape { ${member} }`
 const take = (consumer: string) => `import { API } from './api'; ${consumer}`
-const client = (member: string) => `export declare class Client { ${member} }`
 const useClient = (consumer: string) =>
   `import { Client } from './api'; ${consumer}`
 
@@ -308,6 +307,26 @@ const aliasMemberTypes = [
     'const value: [string, boolean] = new Client().run()',
   ],
 ] as const
+
+const runOverloads = (declaration: (parameter: string) => string) =>
+  pair(
+    (overloads) => `${overloads} ${declaration('n: number')}`,
+    declaration('s: string'),
+  )
+
+const client = (members: string) => `export declare class Client { ${members} }`
+const importClient = 'import { Client } from "./api"; '
+const importRun = 'import { run } from "./api"; '
+const duplicateOverload = (declare: (parameter: string) => string) =>
+  pair(
+    (duplicate) =>
+      `${declare('s: string')} ${declare('n: number')} ${duplicate}`,
+    declare('n: number'),
+  )
+const inferThreeArgs = (signature: string, constructor = '') =>
+  `type Args<T> = T extends { ${constructor}(x: infer A): ${signature}; ${constructor}(x: infer B): ${signature}; ${constructor}(x: infer C): ${signature} } ? [A, B, C] : never; `
+const signatureConsumer = (expression: string) =>
+  `${inferThreeArgs('void')} const args: Args<typeof ${expression}> = ["", 1, 2];`
 
 const fixtures: Fixture[] = [
   ...breakingGenericFixtures,
@@ -636,6 +655,249 @@ const fixtures: Fixture[] = [
     'protected member removal',
     pair((m) => n(`class Client { ${m} }`), 'protected run(): void'),
     take('class C extends API.Client { go() { this.run() } }'),
+  ],
+  [
+    'same-name private instance field does not hide protected static method removal',
+    pair(
+      (member) => `export declare class Client { ${member} private run; }`,
+      'protected static run(): void;',
+    ),
+    'import { Client } from "./api"; class C extends Client { static go() { this.run() } }',
+  ],
+  [
+    'same-name static method does not hide instance method removal',
+    pair(
+      (member) =>
+        `export declare class Client { ${member} static run(): void; }`,
+      'run(): void;',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'same-name interface method loses its first overload',
+    runOverloads((parameter) => `run(${parameter}): void;`).map(
+      (members) => `export ${shape(members)}`,
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape.run("x")',
+  ],
+  [
+    'same-name class method loses its first overload',
+    runOverloads((parameter) => `run(${parameter}): void;`).map(
+      (members) => `export declare class Client { ${members} }`,
+    ),
+    'import { Client } from "./api"; new Client().run("x")',
+  ],
+  [
+    'same-name class method loses an overload with the implementation intact',
+    runOverloads((parameter) => `run(${parameter}): void;`).map(
+      (members) =>
+        `export class Client { ${members} run(value: string | number): void {} }`,
+    ),
+    'import { Client } from "./api"; new Client().run("x")',
+    'index.ts',
+  ],
+  [
+    'same-name class constructor loses its first overload',
+    runOverloads((parameter) => `constructor(${parameter});`).map(
+      (members) => `export declare class Client { ${members} }`,
+    ),
+    'import { Client } from "./api"; new Client("x")',
+  ],
+  [
+    'same-name interface call signature loses its first overload',
+    runOverloads((parameter) => `(${parameter}): void;`).map(
+      (members) => `export ${shape(members)}`,
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape("x")',
+  ],
+  [
+    'same-name interface construct signature loses its first overload',
+    runOverloads((parameter) => `new (${parameter}): object;`).map(
+      (members) => `export ${shape(members)}`,
+    ),
+    'import { Shape } from "./api"; declare const Shape: Shape; new Shape("x")',
+  ],
+  [
+    'same-name class method loses a const type parameter overload',
+    pair(
+      (overload) =>
+        `export declare class Client { ${overload} run<T extends readonly string[]>(s: T): T; }`,
+      'run<const T extends readonly string[]>(s: T): T;',
+    ),
+    'import { Client } from "./api"; const result = new Client().run(["x"]); const tuple: readonly ["x"] = result',
+  ],
+  [
+    'same-name interface method loses a destructured parameter overload',
+    pair(
+      (overload) =>
+        `export interface Shape { ${overload} run({ value }: { value: number }): void; }`,
+      'run({ value }: { value: string }): void;',
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape.run({ value: "x" })',
+  ],
+  [
+    'same-name interface method loses an explicit this parameter overload',
+    pair(
+      (overload) =>
+        `export interface Shape { ${overload} run(self: Shape, value: string): void; }`,
+      'run(this: Shape, value: string): void;',
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape.run("x")',
+  ],
+  [
+    'same-name exported function loses its first overload',
+    runOverloads(
+      (parameter) => `export declare function run(${parameter}): void;`,
+    ),
+    'import { run } from "./api"; run("x")',
+  ],
+  [
+    'same-name nested function loses its first overload',
+    runOverloads((parameter) => `function run(${parameter}): void;`).map(n),
+    take('API.run("x")'),
+  ],
+  [
+    'same-name static addition conflicts with a subclass static method',
+    pair(
+      (member) => client(`run(): void; ${member}`),
+      '',
+      'static run(): string;',
+    ),
+    importClient +
+      'class Derived extends Client { static run(): number { return 1 } }',
+  ],
+  [
+    'same-name static addition before the instance member conflicts with a subclass',
+    pair(
+      (member) => client(`${member} run(): void;`),
+      '',
+      'static run(): string;',
+    ),
+    importClient +
+      'class Derived extends Client { static run(): number { return 1 } }',
+  ],
+  [
+    'same-name instance addition conflicts with a subclass instance method',
+    pair(
+      (member) => client(`static run(): void; ${member}`),
+      '',
+      'run(): string;',
+    ),
+    importClient +
+      'class Derived extends Client { run(): number { return 1 } }',
+  ],
+  ...[false, true].map(
+    (asserts): Fixture => [
+      `overload ${asserts ? 'assertion' : 'predicate'} changes the narrowed parameter position`,
+      pair(
+        (parameters) =>
+          `export declare function run(${parameters}): ${asserts ? 'asserts ' : ''}a is string; export declare function run(n: number): void;`,
+        'a: unknown, b: unknown',
+        'c: unknown, a: unknown',
+      ),
+      importRun +
+        'declare let x: unknown, y: unknown; ' +
+        (asserts
+          ? 'run(x, y); x.toUpperCase();'
+          : 'if (run(x, y)) x.toUpperCase();'),
+    ],
+  ),
+  [
+    'duplicate function overload removal changes conditional inference',
+    duplicateOverload((p) => `export declare function run(${p}): void;`),
+    importRun + signatureConsumer('run'),
+  ],
+  ...(
+    [
+      [
+        'interface methods',
+        (body: string) => `export interface Client { ${body} }`,
+        importClient,
+        'Client',
+      ],
+      ['class methods', client, importClient, 'Client'],
+      [
+        'nested class methods',
+        (body: string) => n(`class Client { ${body} }`),
+        take(''),
+        'API.Client',
+      ],
+    ] as const
+  ).map(
+    ([label, declaration, imports, type]): Fixture => [
+      `duplicate overload removal changes conditional inference for ${label}`,
+      duplicateOverload((p) => `run(${p}): void;`).map(declaration),
+      `${imports} declare const cli: ${type}; ${signatureConsumer('cli.run')}`,
+    ],
+  ),
+  [
+    'duplicate constructor overload removal changes conditional inference',
+    duplicateOverload((p) => `constructor(${p});`).map(client),
+    importClient +
+      inferThreeArgs('Client', 'new ') +
+      'const args: Args<typeof Client> = ["", 1, 2];',
+  ],
+  [
+    'function overload changes an implicit any return to void',
+    pair(
+      (annotation) =>
+        `export function run(n: number)${annotation}; export function run(s: string): void; export function run(arg: string | number): any {}`,
+      '',
+      ': void',
+    ),
+    importRun + 'const result: string = run(1);',
+    'index.ts',
+  ],
+  [
+    'method overload changes an implicit any return to void',
+    pair(
+      (annotation) =>
+        `export class Client { run(n: number)${annotation}; run(s: string): void; run(arg: string | number): any {} }`,
+      '',
+      ': void',
+    ),
+    importClient + 'const result: string = new Client().run(1);',
+    'index.ts',
+  ],
+  ...['', 'static '].map(
+    (modifier): Fixture => [
+      `computed symbol removal beside an ordinary ${modifier}method`,
+      pair(
+        (member) =>
+          `export declare const run: unique symbol; ${client(`${member} ${modifier}run(): void;`)}`,
+        `${modifier}[run](): void;`,
+      ),
+      'import { Client, run } from "./api"; ' +
+        (modifier ? 'Client' : 'new Client()') +
+        '[run]();',
+    ],
+  ),
+  [
+    'computed symbol method does not hide an ordinary method removal',
+    pair(
+      (member) =>
+        `export declare const run: unique symbol; ${client(`${member} [run](): void;`)}`,
+      'run(): void;',
+    ),
+    importClient + 'new Client().run();',
+  ],
+  [
+    'computed literal with a different value does not share the identifier key',
+    pair(
+      (member) =>
+        `declare const run: "other"; ${client(`${member} run(): void;`)}`,
+      '[run](): void;',
+    ),
+    importClient + 'new Client().other();',
+  ],
+  [
+    'a large overload list loses its first signature',
+    pair(
+      (member) =>
+        `export interface Client { ${member} ${Array.from({ length: 1500 }, (_, i) => `run(n: ${i}): void;`).join(' ')} }`,
+      'run(s: string): void;',
+    ),
+    importClient + 'declare const cli: Client; cli.run("x");',
   ],
   [
     'first required interface method',
@@ -3469,6 +3731,9 @@ it.each(fixtures)(
       analyzeConsumerBreak(before!, after!, consumer, filename).releaseType,
     )
   },
+  // Compiling large fixtures (such as the 1,500-overload list) is slow under
+  // coverage instrumentation, so the table gets more than the 5 s default.
+  30_000,
 )
 
 it.each(nestedRemovalFixtures)(
@@ -3658,6 +3923,216 @@ it.each(policyFixtures)(
       parseOptions: { filename },
     })
     expect(result.releaseType).toBe(expectedRelease)
+  },
+  // Compiling large fixtures (such as the 1,500-overload list) is slow under
+  // coverage instrumentation, so the table gets more than the 5 s default.
+  30_000,
+)
+
+it.each([
+  [
+    'interface methods',
+    (first: string, second: string) =>
+      `export interface API { run(${first}): void; run(${second}): void; }`,
+    'import { API } from "./api"; declare const api: API; const args: Parameters<typeof api.run> = [1]',
+  ],
+  [
+    'class methods',
+    (first: string, second: string) =>
+      `export declare class API { run(${first}): void; run(${second}): void; }`,
+    'import { API } from "./api"; const api = new API(); const args: Parameters<typeof api.run> = [1]',
+  ],
+  [
+    'exported functions',
+    (first: string, second: string) =>
+      `export declare function run(${first}): void; export declare function run(${second}): void;`,
+    'import { run } from "./api"; const args: Parameters<typeof run> = [1]',
+  ],
+  [
+    'named default-exported functions',
+    (first: string, second: string) =>
+      `export default function run(${first}): void; export default function run(${second}): void;`,
+    'import run from "./api"; const args: Parameters<typeof run> = [1]',
+  ],
+] as const)(
+  'reordered overloads break a Parameters consumer of %s',
+  (_, source, consumer) => {
+    const before = source('s: string', 'n: number')
+    const after = source('n: number', 's: string')
+
+    expect(consumerErrors(before, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after, consumer, 'index.d.ts')).toEqual([2322])
+    expect(analyzeChanges(before, after, ts).releaseType).toBe('major')
+  },
+)
+
+it('a staticness move preserves the instance removal seen by a policy', () => {
+  const [before, after] = pair(
+    (modifier) => n(`class Client { ${modifier}run(): void; }`),
+    '',
+    'static ',
+  )
+  const consumer = take('new API.Client().run();')
+  expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+  expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([2576])
+
+  const analysis = analyzeChanges(before!, after!, ts, {
+    policy: {
+      name: 'preserve instance methods',
+      defaultReleaseType: 'none',
+      rules: [
+        {
+          name: 'method removals',
+          releaseType: 'forbidden',
+          matches: (change) =>
+            change.descriptor.action === 'removed' &&
+            change.path.endsWith('.run'),
+        },
+      ],
+    },
+  })
+  expect(analysis.releaseType).toBe('forbidden')
+})
+
+it.each([
+  ['"run"', 'run', 'cli.run'],
+  ['"1"', '1', 'cli[1]'],
+])(
+  'a member spelled %s or %s keeps the same overloads',
+  (quoted, plain, expression) => {
+    const [before, after] = pair(
+      (name) =>
+        `export interface Client { ${name}(s: string): void; ${plain}(n: number): void; }`,
+      quoted,
+      plain,
+    )
+    const consumer =
+      importClient +
+      `declare const cli: Client; ${expression}("x"); ${expression}(1);`
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+
+    const analysis = analyzeChanges(before!, after!, ts)
+    expect(analysis.releaseType).toBe('major')
+    const report = formatASTReportAsJSON(
+      createASTComparisonReport(analysis.results),
+    )
+    expect(report.changes.major).toHaveLength(1)
+    expect(report.changes.major[0]?.action).toBe('modified')
+    expect(report.changes.major[0]?.explanation).toMatch(/spelling/)
+  },
+)
+
+it('equivalent union overloads preserve the type observed by Parameters', () => {
+  const [before, after] = pair(
+    (overloads) => overloads,
+    'export declare function run(x: string | number): void; export declare function run(x: number | string): void;',
+    'export declare function run(x: number | string): void; export declare function run(x: string | number): void;',
+  )
+  const consumer =
+    importRun + 'const args: Parameters<typeof run> = [1]; run("x"); run(1);'
+  expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+  expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+  expect(analyzeChanges(before!, after!, ts).releaseType).toBe('none')
+})
+
+const uniqueSymbolMembers = [
+  [
+    'an interface method',
+    (key: string) => `export interface Client { [${key}](): void; }`,
+    'declare const cli: Client; cli[a]();',
+  ],
+  [
+    'overloaded interface methods',
+    (key: string) =>
+      `export interface Client { [${key}](s: string): void; [${key}](n: number): void; }`,
+    'declare const cli: Client; cli[a]("x"); cli[a](1);',
+  ],
+  [
+    'overloaded static class methods',
+    (key: string) =>
+      client(
+        `static [${key}](s: string): void; static [${key}](n: number): void;`,
+      ),
+    'Client[a]("x"); Client[a](1);',
+  ],
+] as const
+
+it.each(uniqueSymbolMembers)(
+  'retargeting a private unique-symbol alias removes %s',
+  (_, declaration, calls) => {
+    const [before, after] = pair(
+      (target) =>
+        `export declare const a: unique symbol; export declare const b: unique symbol; declare const key: typeof ${target}; ${declaration('key')}`,
+      'a',
+      'b',
+    )
+    const consumer = `import { Client, a } from './api'; ${calls}`
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    const diagnostics = consumerErrors(after!, consumer, 'index.d.ts')
+    expect(diagnostics.length).toBeGreaterThan(0)
+    expect(new Set(diagnostics)).toEqual(new Set([2551]))
+
+    const analysis = analyzeChanges(before!, after!, ts)
+    expect(analysis.releaseType).toBe('major')
+    const report = createASTComparisonReport(analysis.results)
+    expect(
+      report.byReleaseType.major.map(({ descriptor }) => descriptor.action),
+    ).toContain('removed')
+  },
+)
+
+it.each(uniqueSymbolMembers)(
+  'renaming a private unique-symbol alias preserves %s',
+  (_, declaration, calls) => {
+    const [before, after] = pair(
+      (key) =>
+        `export declare const a: unique symbol; declare const ${key}: typeof a; ${declaration(key)}`,
+      'key',
+      'renamed',
+    )
+    const consumer = `import { Client, a } from './api'; ${calls}`
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+
+    expect(analyzeChanges(before!, after!, ts).releaseType).toBe('none')
+  },
+)
+
+it.each([
+  ['members', 'static run(): void; run(): void;', '', '', 'removed'],
+  [
+    'overloads',
+    'static run(s: string): void; static run(n: number): void; run(s: string): void; run(n: number): void;',
+    'static run(n: number): void; run(n: number): void;',
+    '"x"',
+    'modified',
+  ],
+])(
+  'the JSON report distinguishes removed static and instance %s',
+  (_, oldMembers, newMembers, argument, action) => {
+    const before = client(oldMembers)
+    const after = client(newMembers)
+    const consumer =
+      importClient + `Client.run(${argument}); new Client().run(${argument});`
+    expect(consumerErrors(before, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after, consumer, 'index.d.ts')).toHaveLength(2)
+
+    const analysis = analyzeChanges(before, after, ts)
+    const report = formatASTReportAsJSON(
+      createASTComparisonReport(analysis.results),
+      { includeLocations: false },
+    )
+    expect(analysis.releaseType).toBe('major')
+    expect(
+      report.changes.major.map(({ path, action }) => [path, action]).sort(),
+    ).toEqual([
+      ['Client.prototype.run', action],
+      ['Client.run', action],
+    ])
+    expect(
+      new Set(report.changes.major.map(({ explanation }) => explanation)).size,
+    ).toBe(2)
   },
 )
 
@@ -4074,7 +4549,7 @@ it('keeps the rating when a computed expression and a literal overlap', () => {
   expect(analyzeChanges(before!, after!, ts).releaseType).toBe('major')
 })
 
-it('reports a quoted property type change using its original paths', () => {
+it('reports a quoted property type change using its normalized path', () => {
   const [before, after] = pair(
     (m) => `export ${shape(m)}`,
     '"run": string',
@@ -4089,8 +4564,7 @@ it('reports a quoted property type change using its original paths', () => {
   const report = createASTComparisonReport(analysis.results)
   const { changes } = formatASTReportAsJSON(report)
   expect(changes.major).toMatchObject([
-    { path: 'Shape."run"', action: 'removed' },
-    { path: 'Shape.run', action: 'added' },
+    { path: 'Shape.run', action: 'modified' },
   ])
   expect(changes.minor ?? []).toEqual([])
 })

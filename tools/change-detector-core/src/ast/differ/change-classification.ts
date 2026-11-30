@@ -18,11 +18,12 @@ import type {
   ChangeTag,
   DiffContext,
   NodeKind,
+  SignatureInfo,
 } from '../types.js'
 import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChanges } from './type-parameter-changes.js'
 import type { ChangeDetail } from './change-details.js'
-import { sameTokens } from './syntax.js'
+import { sameTokens, tokenKey } from './syntax.js'
 import { markOutputAssignmentBreak } from './output-compatibility.js'
 import {
   declarationSymbol,
@@ -31,6 +32,12 @@ import {
   wasPreviouslyOmitted,
   isReferencedOutsideDeclaration,
 } from '../parser/bindings.js'
+import {
+  computedSymbolIdentity,
+  declarationForComparison,
+  memberSpellings,
+  overloadImplementation,
+} from '../parser/declaration-extraction.js'
 
 const containerKinds = new Set<NodeKind>([
   'interface',
@@ -50,6 +57,51 @@ function sameHeritage(before: string[], after: string[]): boolean {
       ),
     )
   )
+}
+
+type SignatureGroups = Map<string, [SignatureInfo, ...SignatureInfo[]]>
+
+function groupSignatures(
+  signatures: SignatureInfo[],
+  keys: Map<string, string>,
+) {
+  const groups: SignatureGroups = new Map()
+  const order: string[] = []
+  for (const signature of signatures) {
+    let key = keys.get(signature.normalized)
+    if (key === undefined) {
+      key = tokenKey(
+        signature.normalized,
+        (text) => `interface Compared { method${text}\n}`,
+        true,
+      )
+      keys.set(signature.normalized, key)
+    }
+    const group = groups.get(key)
+    if (group) group.push(signature)
+    else groups.set(key, [signature])
+    order.push(key)
+  }
+  return { groups, order }
+}
+
+function findOverloadParameterReordering(
+  before: SignatureGroups,
+  after: SignatureGroups,
+) {
+  for (const [key, signatures] of before) {
+    const matches = after.get(key)
+    if (!matches) continue
+    const names = (signature: SignatureInfo) =>
+      JSON.stringify(signature.parameters.map(({ name }) => name))
+    const matchedNames = new Set(matches.map(names))
+    for (const signature of signatures) {
+      if (matchedNames.has(names(signature))) continue
+      const reordering = detectParameterReordering(signature, matches[0])
+      if (reordering) return reordering
+    }
+  }
+  return null
 }
 
 /**
@@ -121,6 +173,101 @@ function createModifiedDescriptor(
  * @param context - Optional diff context with TypeChecker for semantic analysis
  */
 export function* describeChanges(
+  oldNode: AnalyzableNode,
+  newNode: AnalyzableNode,
+  context?: DiffContext & { bothDeclarationFiles?: boolean },
+): Generator<ChangeDetail> {
+  yield* describeDeclarationChanges(
+    declarationForComparison(
+      oldNode,
+      !oldNode.parent && (context?.oldSymbols?.has(oldNode.path) ?? false),
+    ),
+    declarationForComparison(
+      newNode,
+      !newNode.parent && (context?.newSymbols?.has(newNode.path) ?? false),
+    ),
+    context,
+  )
+
+  if (oldNode.kind !== newNode.kind || containerKinds.has(oldNode.kind)) return
+  const target = nodeKindToTarget(oldNode.kind)
+  const oldSpellings = memberSpellings(oldNode)
+  const newSpellings = memberSpellings(newNode)
+  const oldSymbol = computedSymbolIdentity(oldNode)
+  const sameSymbol =
+    typeof oldSymbol === 'string' &&
+    oldSymbol === computedSymbolIdentity(newNode)
+  if (
+    !sameSymbol &&
+    oldSpellings &&
+    newSpellings &&
+    (oldSpellings.size !== newSpellings.size ||
+      [...oldSpellings].some((key) => !newSpellings.has(key)))
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor(target, 'type', 'undetermined'),
+      explanation: `Changed the declaration spelling of '${oldNode.path}'`,
+    }
+  }
+
+  const oldSignatures =
+    oldNode.typeInfo.callSignatures ??
+    oldNode.typeInfo.constructSignatures ??
+    []
+  const newSignatures =
+    newNode.typeInfo.callSignatures ??
+    newNode.typeInfo.constructSignatures ??
+    []
+  if (
+    oldSignatures.length <= 1 &&
+    newSignatures.length <= 1 &&
+    !overloadImplementation(oldNode) &&
+    !overloadImplementation(newNode)
+  )
+    return
+
+  const keys = new Map<string, string>()
+  const before = groupSignatures(oldSignatures, keys)
+  const after = groupSignatures(newSignatures, keys)
+  const removed = [...before.groups].flatMap(([key, signatures]) =>
+    signatures.slice(after.groups.get(key)?.length ?? 0),
+  )
+  const added = [...after.groups].flatMap(([key, signatures]) =>
+    signatures.slice(before.groups.get(key)?.length ?? 0),
+  )
+  if (removed.length || added.length) {
+    const details = [
+      ...removed.map(({ normalized }) => `removed ${normalized}`),
+      ...added.map(({ normalized }) => `added ${normalized}`),
+    ].join(', ')
+    yield {
+      descriptor: createModifiedDescriptor(
+        target,
+        'type',
+        added.length ? 'unrelated' : 'narrowing',
+      ),
+      explanation: `Changed overloads of '${oldNode.path}' (${details})`,
+    }
+  } else if (before.order.some((key, index) => key !== after.order[index])) {
+    yield {
+      descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
+      explanation: `Reordered overloads of '${oldNode.path}'`,
+    }
+  }
+
+  const reordering = findOverloadParameterReordering(
+    before.groups,
+    after.groups,
+  )
+  if (reordering) {
+    yield {
+      descriptor: createSimpleDescriptor('parameter', 'reordered'),
+      explanation: `Parameters reordered in '${oldNode.name}': ${reordering.summary}`,
+    }
+  }
+}
+
+function* describeDeclarationChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   context?: DiffContext & { bothDeclarationFiles?: boolean },
@@ -205,7 +352,7 @@ export function* describeChanges(
     }
   }
 
-  // Check for parameter reordering (for functions/methods)
+  // Check for parameter reordering within corresponding signatures.
   // This check happens even when signatures are identical because
   // parameter reordering preserves types but changes names
   if (
@@ -213,11 +360,14 @@ export function* describeChanges(
     oldNode.kind === 'method' ||
     oldNode.kind === 'call-signature'
   ) {
-    const reorderAnalysis = detectParameterReordering(oldNode, newNode)
-    if (reorderAnalysis) {
+    const reordering = detectParameterReordering(
+      oldNode.typeInfo.callSignatures?.[0],
+      newNode.typeInfo.callSignatures?.[0],
+    )
+    if (reordering) {
       yield {
         descriptor: createSimpleDescriptor('parameter', 'reordered'),
-        explanation: `Parameters reordered in '${oldNode.name}': ${reorderAnalysis.summary}`,
+        explanation: `Parameters reordered in '${oldNode.name}': ${reordering.summary}`,
       }
     }
   }

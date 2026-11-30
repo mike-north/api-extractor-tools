@@ -7,6 +7,7 @@
 
 import type { ReleaseType } from '../../types.js'
 import { changesBelowLimit } from '../differ/depth.js'
+import { memberDisplayPath } from '../parser/source-location.js'
 import {
   determineOverallRelease,
   walkClassifiedChanges,
@@ -200,9 +201,16 @@ export function groupChangesForDisplay(
     }
 
     if (releaseType !== 'none' || options.includeUnchanged !== false) {
+      const node = change.oldNode ?? change.newNode
+      const path =
+        node?.path === change.path ? memberDisplayPath(node) : change.path
       const row: DisplayChange = {
         ...change,
-        explanation,
+        path,
+        explanation:
+          path === change.path
+            ? explanation
+            : explanation.replace(`'${change.path}'`, `'${path}'`),
         releaseType,
         nestedChanges: [],
       }

@@ -1,8 +1,12 @@
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
-import { getDeclarationIdentifier } from './declaration-extraction.js'
+import {
+  getDeclarationIdentifier,
+  overloadImplementation,
+} from './declaration-extraction.js'
 import { createDeclarationTypeResolver } from './member-types.js'
+import { exportPath } from './source-location.js'
 
 type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
 const declarationTypes = new WeakMap<
@@ -103,13 +107,6 @@ export function bindDeclarationIdentity(
           }),
         ))
   node[identity] = { path, nominal }
-}
-
-export function exportPath(name: string, parent?: string): string {
-  if (/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) {
-    return parent ? `${parent}.${name}` : name
-  }
-  return `${parent ?? ''}[${JSON.stringify(name)}]`
 }
 
 function rebaseNamespaceExport(
@@ -306,6 +303,8 @@ export function bindDeclarations(
         })
       }
     }
+    const implementation = overloadImplementation(node)
+    if (implementation) index(implementation, false)
     if (inScope) scopedDeclarations.add(node)
     for (const child of node.children.values()) {
       index(child, node.kind === 'namespace')

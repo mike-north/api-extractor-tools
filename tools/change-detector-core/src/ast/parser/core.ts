@@ -15,14 +15,20 @@ import type {
   TypeParameterInfo,
 } from '../types.js'
 import {
+  addDeclaration,
+  finalizeOverloads,
   processStatement,
+  type ResolvedComputedName,
   type InsertDeclaration,
 } from './declaration-extraction.js'
-import { rememberSourceTokens } from './source-location.js'
+import {
+  exportPath,
+  memberDisplayPath,
+  rememberSourceTokens,
+} from './source-location.js'
 import {
   bindDeclarationIdentity,
   bindDeclarations,
-  exportPath,
   getModuleExports,
   hasNamespaceValue,
   localPathSuffix,
@@ -782,6 +788,7 @@ function parseDeclarations(
   source: string,
   options: ParseOptions,
   insert?: InsertDeclaration,
+  computedNames?: ReadonlyMap<number, ResolvedComputedName>,
 ): ModuleAnalysis {
   const { filename = 'input.d.ts', extractMetadata = true } = options
 
@@ -811,6 +818,8 @@ function parseDeclarations(
         extractMetadata,
         nodes,
         insert,
+        false,
+        computedNames,
       )
     }
 
@@ -833,8 +842,9 @@ function parseDeclarations(
 function indexModule(analysis: ModuleAnalysis): ModuleAnalysis {
   const { nodes, exports } = analysis
   function addNestedNodes(node: AnalyzableNode): void {
+    finalizeOverloads(node)
     for (const child of node.children.values()) {
-      nodes.set(child.path, child)
+      nodes.set(memberDisplayPath(child), child)
       addNestedNodes(child)
     }
   }
@@ -861,7 +871,9 @@ function rebaseExport(
   const path =
     (parent === undefined || parentIsNamespace
       ? exportPath(name, parent)
-      : `${parent}.${name}`) + localPathSuffix(node)
+      : parent +
+        (node.parent ? node.path.slice(node.parent.length) : `.${name}`)) +
+    localPathSuffix(node)
   const children = new Map<string, AnalyzableNode>()
   if (node.astNode && ancestors.has(node.astNode))
     return { ...node, name, path, parent, children }
@@ -1016,14 +1028,57 @@ export function parseModuleWithTypes(
 
   const checker = program.getTypeChecker()
   const sourceFile = program.getSourceFile(filename)
+  const moduleSymbol = sourceFile && checker.getSymbolAtLocation(sourceFile)
+  const moduleQualifier =
+    moduleSymbol && `${checker.getFullyQualifiedName(moduleSymbol)}.`
+  const computedNames = new Map<number, ResolvedComputedName>()
+  const uniqueSymbols = new Map<ts.Symbol, ResolvedComputedName>()
+  function collectComputedNames(node: ts.Node): void {
+    if (tsModule.isComputedPropertyName(node)) {
+      const type = checker.getTypeAtLocation(node.expression)
+      const offset = node.expression.getStart(sourceFile)
+      if (type.isStringLiteral() || type.isNumberLiteral()) {
+        computedNames.set(offset, { name: String(type.value) })
+      } else if (type.flags & tsModule.TypeFlags.UniqueESSymbol) {
+        const symbol = type.getSymbol()
+        if (symbol?.getDeclarations()?.length) {
+          let resolved = uniqueSymbols.get(symbol)
+          if (!resolved) {
+            // The checker assigns symbol IDs per program. Use the declaration's qualified name across versions.
+            const qualifiedName = checker.getFullyQualifiedName(symbol)
+            const local =
+              moduleQualifier &&
+              qualifiedName.startsWith(moduleQualifier) &&
+              symbol
+                .getDeclarations()
+                ?.some(
+                  (declaration) => declaration.getSourceFile() === sourceFile,
+                )
+            const name = local
+              ? qualifiedName.slice(moduleQualifier.length)
+              : qualifiedName
+            resolved = { name, symbol: JSON.stringify([Boolean(local), name]) }
+            uniqueSymbols.set(symbol, resolved)
+          }
+          computedNames.set(offset, resolved)
+        }
+      }
+    }
+    tsModule.forEachChild(node, collectComputedNames)
+  }
+  if (sourceFile && source.includes('[')) collectComputedNames(sourceFile)
   const symbols = new Map<string, ts.Symbol>()
   // Keep each namespace block intact until the checker identifies its declarations.
   const basicAnalysis = parseDeclarations(
     source,
     options,
     sourceFile
-      ? (nodes, node) => nodes.set(String(nodes.size), node)
+      ? (nodes, node) => {
+          if (node.kind === 'namespace') nodes.set(String(nodes.size), node)
+          else addDeclaration(nodes, node)
+        }
       : undefined,
+    computedNames,
   )
 
   // Map AST nodes to TypeScript symbols
@@ -1041,7 +1096,6 @@ export function parseModuleWithTypes(
       }
     }
     indexModule(basicAnalysis)
-    const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
       const moduleExports = getModuleExports(moduleSymbol, checker, tsModule)
       const publicNames = new Set(
