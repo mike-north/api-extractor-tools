@@ -30,6 +30,13 @@ export function getDeclarationIdentifier(node: TSESTree.Node) {
 function getDeclarationName(node: TSESTree.Node): string | undefined {
   const id = getDeclarationIdentifier(node)
   if (id) return id.name
+  if (
+    'id' in node &&
+    node.id?.type === AST_NODE_TYPES.Literal &&
+    typeof node.id.value === 'string'
+  ) {
+    return node.id.value
+  }
   if ('name' in node) {
     if (typeof node.name === 'string') {
       return node.name

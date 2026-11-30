@@ -155,7 +155,7 @@ function rebaseExport(
         child,
         child.name,
         path,
-        node.kind === 'namespace',
+        node.kind === 'namespace' || key.startsWith('\0namespace:'),
         ancestors,
       ),
     )

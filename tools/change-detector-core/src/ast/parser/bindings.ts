@@ -105,6 +105,37 @@ export function exportPath(name: string, parent?: string): string {
   return `${parent ?? ''}[${JSON.stringify(name)}]`
 }
 
+function rebaseNamespaceExport(
+  node: BoundNode,
+  name: string,
+  parent: string,
+  parentIsNamespace = true,
+  ancestors = new Set<AnalyzableNode['astNode']>(),
+): BoundNode {
+  const path = parentIsNamespace
+    ? exportPath(name, parent)
+    : `${parent}.${name}`
+  const children = new Map<string, AnalyzableNode>()
+  if (node.astNode && ancestors.has(node.astNode)) {
+    return { ...node, name, path, parent, children }
+  }
+  if (node.astNode) ancestors.add(node.astNode)
+  for (const [key, child] of node.children) {
+    children.set(
+      key,
+      rebaseNamespaceExport(
+        child,
+        child.name,
+        path,
+        node.kind === 'namespace',
+        ancestors,
+      ),
+    )
+  }
+  if (node.astNode) ancestors.delete(node.astNode)
+  return { ...node, name, path, parent, children }
+}
+
 export function getModuleExports(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,
@@ -237,8 +268,10 @@ export function bindDeclarations(
   const resolveType = createDeclarationTypeResolver(checker, tsModule)
   const containers = new Map<number, ts.Declaration>()
   const byName = new Map<number, BoundNode>()
+  const byPath = new Map<string, BoundNode>()
   const scopedDeclarations = new Set<BoundNode>()
   function index(node: AnalyzableNode, inScope: boolean): void {
+    byPath.set(node.path, node)
     const ast = node.astNode
     const name =
       ast &&
@@ -279,7 +312,7 @@ export function bindDeclarations(
   const declarations = new Map<ts.Symbol, ts.Node>()
   const boundSymbols = new Map<ts.Symbol, BoundNode>()
   const privateMembers = new Map<ts.Symbol, BoundNode[]>()
-  function visit(declaration: ts.Node): void {
+  function visit(declaration: ts.Node, namespacePath?: string): void {
     const name = (declaration as ts.NamedDeclaration).name
     if (
       name &&
@@ -291,7 +324,21 @@ export function bindDeclarations(
     ) {
       containers.set(name.getStart(sourceFile), declaration)
     }
-    const node = name && byName.get(name.getStart(sourceFile))
+    const moduleName =
+      tsModule.isModuleDeclaration(declaration) &&
+      (tsModule.isIdentifier(declaration.name) ||
+        tsModule.isStringLiteral(declaration.name))
+        ? declaration.name.text
+        : undefined
+    const modulePath = moduleName
+      ? namespacePath
+        ? `${namespacePath}.${moduleName}`
+        : moduleName
+      : undefined
+    const node =
+      name &&
+      (byName.get(name.getStart(sourceFile)) ||
+        (modulePath ? byPath.get(modulePath) : undefined))
     if (node) {
       const symbol = checker.getSymbolAtLocation(name)
       if (symbol) {
@@ -348,7 +395,9 @@ export function bindDeclarations(
         }
       }
     }
-    tsModule.forEachChild(declaration, visit)
+    tsModule.forEachChild(declaration, (child) =>
+      visit(child, modulePath ?? namespacePath),
+    )
   }
   visit(sourceFile)
 
@@ -550,6 +599,15 @@ export function bindDeclarations(
     }
   }
 
+  const namespaceExports: Array<{
+    node: BoundNode
+    key: string
+    name: string
+    local: BoundNode
+    target: ts.Symbol
+    modifiers: BoundNode['modifiers']
+    previouslyOmitted: boolean
+  }> = []
   for (const {
     node,
     symbol,
@@ -571,7 +629,17 @@ export function bindDeclarations(
         publicNode[previouslyOmitted] = true
       }
       bindDeclarationIdentity(publicNode, local.path, target, checker, tsModule)
-      node.children.set(childKey(name), publicNode)
+      const key = childKey(name)
+      node.children.set(key, publicNode)
+      namespaceExports.push({
+        node,
+        key,
+        name,
+        local,
+        target,
+        modifiers,
+        previouslyOmitted: publicNode[previouslyOmitted] === true,
+      })
     }
     const localCounts = new Map<string, number>()
     for (const local of locals) {
@@ -597,6 +665,23 @@ export function bindDeclarations(
         node.children.set(`\0${count}:${name}`, shadowed)
       }
     }
+  }
+  for (const {
+    node,
+    key,
+    name,
+    local,
+    target,
+    modifiers,
+    previouslyOmitted: omitted,
+  } of namespaceExports) {
+    const exported = {
+      ...rebaseNamespaceExport(local, name, node.path),
+      modifiers,
+    }
+    if (omitted) exported[previouslyOmitted] = true
+    bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
+    node.children.set(key, exported)
   }
   return (symbol: ts.Symbol) => canonical.get(symbol)
 }
