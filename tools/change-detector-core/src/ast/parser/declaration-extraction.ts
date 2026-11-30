@@ -108,8 +108,14 @@ function processMember(
       sigSource = member.value as unknown as TSESTree.TSMethodSignature
     }
     const sig = extractSignatureInfo(source, sigSource)
+    const signature =
+      member.kind === 'get'
+        ? sig.returnType
+        : member.kind === 'set'
+          ? `set ${sig.normalized}`
+          : sig.normalized
     typeInfo = {
-      signature: sig.normalized,
+      signature,
       raw: getNodeText(source, member),
       callSignatures: [sig],
     }
@@ -177,17 +183,22 @@ function processDeclaration(
     // Interfaces can only extend
     if (node.extends && node.extends.length > 0) {
       analyzableNode.extends = node.extends.map((ext) =>
-        getNodeText(source, ext.expression),
+        getNodeText(source, ext),
       )
     }
   } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
     // Classes can extend and implement
     if (node.superClass) {
-      analyzableNode.extends = [getNodeText(source, node.superClass)]
+      const typeArguments = node.superTypeArguments
+        ? getNodeText(source, node.superTypeArguments)
+        : ''
+      analyzableNode.extends = [
+        getNodeText(source, node.superClass) + typeArguments,
+      ]
     }
     if (node.implements && node.implements.length > 0) {
       analyzableNode.implements = node.implements.map((impl) =>
-        getNodeText(source, impl.expression),
+        getNodeText(source, impl),
       )
     }
   }
@@ -204,9 +215,7 @@ function processDeclaration(
           memberName,
           extractMetadataOpt,
         )
-        if (childNode) {
-          analyzableNode.children.set(memberName, childNode)
-        }
+        analyzableNode.children.set(memberName, childNode)
       }
     }
   } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
@@ -220,8 +229,55 @@ function processDeclaration(
           memberName,
           extractMetadataOpt,
         )
-        if (childNode) {
-          analyzableNode.children.set(memberName, childNode)
+        // Nested classes compare their members independently of the class body.
+        let key = memberName
+        if (parentPath) {
+          if (childNode.modifiers.has('static')) key = `static ${key}`
+          const existing = analyzableNode.children.get(key)
+          const previous = existing?.typeInfo.callSignatures
+          const current = childNode.typeInfo.callSignatures
+          if (previous && current) {
+            const callSignatures = [...previous, ...current]
+            childNode.typeInfo = {
+              ...childNode.typeInfo,
+              callSignatures,
+              signature: callSignatures
+                .map((signature) => signature.normalized)
+                .join('; '),
+            }
+          }
+        }
+        analyzableNode.children.set(key, childNode)
+      }
+      if (
+        member.type === AST_NODE_TYPES.MethodDefinition &&
+        member.kind === 'constructor'
+      ) {
+        for (const param of member.value.params) {
+          if (param.type !== AST_NODE_TYPES.TSParameterProperty) continue
+          const id =
+            param.parameter.type === AST_NODE_TYPES.AssignmentPattern
+              ? param.parameter.left
+              : param.parameter
+          if (id.type !== AST_NODE_TYPES.Identifier) continue
+          const modifiers = extractModifiers(param, false, false)
+          if (id.optional) modifiers.add('optional')
+          analyzableNode.children.set(id.name, {
+            path: `${path}.${id.name}`,
+            name: id.name,
+            kind: 'property',
+            parent: path,
+            location: toSourceRange(param),
+            typeInfo: {
+              raw: getNodeText(source, param),
+              signature: id.typeAnnotation
+                ? getNodeText(source, id.typeAnnotation.typeAnnotation)
+                : 'any',
+            },
+            modifiers,
+            children: new Map(),
+            astNode: id,
+          })
         }
       }
     }
@@ -352,7 +408,7 @@ export function processStatement(
         outputMap.set(node.name, node)
       }
     }
-  } else {
+  } else if (statement.type !== AST_NODE_TYPES.TSImportEqualsDeclaration) {
     const node = processDeclaration(
       source,
       statement,
@@ -361,7 +417,21 @@ export function processStatement(
       false,
       extractMetadataOpt,
     )
-    if (node) {
+    if (!node) return
+    const previous = outputMap.get(node.name)
+    const hasNamespaceMerge =
+      previous &&
+      previous.kind !== node.kind &&
+      (previous.kind === 'namespace' || node.kind === 'namespace')
+    if (hasNamespaceMerge) {
+      const primary = previous.kind === 'namespace' ? node : previous
+      const namespace = previous.kind === 'namespace' ? previous : node
+      for (const [name, member] of namespace.children)
+        primary.children.set(name, member)
+      for (const modifier of namespace.modifiers)
+        primary.modifiers.add(modifier)
+      outputMap.set(node.name, primary)
+    } else {
       outputMap.set(node.name, node)
     }
   }

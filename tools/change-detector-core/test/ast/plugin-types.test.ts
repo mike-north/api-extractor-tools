@@ -306,10 +306,5 @@ function getClassifiedChanges(
   })
 
   const policy = defaultASTPolicy.createPolicy()
-  const results = classifyChanges(changes, policy)
-
-  return results.map((result) => ({
-    ...result.change,
-    releaseType: result.releaseType,
-  }))
+  return classifyChanges(changes, policy)
 }

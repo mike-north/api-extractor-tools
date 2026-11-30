@@ -126,7 +126,7 @@ function calculateSignatureSimilarity(sig1: string, sig2: string): number {
 /**
  * Normalizes a signature for comparison.
  */
-export function normalizeSignature(sig: string): string {
+function normalizeSignature(sig: string): string {
   // Remove whitespace variations
   return sig.replace(/\s+/g, ' ').trim()
 }

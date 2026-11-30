@@ -14,6 +14,13 @@ import type {
   ParseOptions,
 } from '../types.js'
 import { processStatement } from './declaration-extraction.js'
+import {
+  bindDeclarationIdentity,
+  bindDeclarations,
+  exportPath,
+  isShadowedLocal,
+  resolveExport,
+} from './bindings.js'
 
 // Keep array syntax resolvable in the virtual program without loading libraries from disk.
 const virtualLib = `
@@ -99,12 +106,31 @@ function rebaseExport(
   node: AnalyzableNode,
   name: string,
   parent?: string,
+  parentIsNamespace = false,
+  ancestors = new Set<AnalyzableNode['astNode']>(),
 ): AnalyzableNode {
-  const path = parent === undefined ? name : `${parent}.${name}`
+  const suffix = isShadowedLocal(node) ? ' (local)' : ''
+  const path =
+    parent === undefined || parentIsNamespace
+      ? exportPath(name, parent) + suffix
+      : `${parent}.${name}`
   const children = new Map<string, AnalyzableNode>()
+  if (node.astNode && ancestors.has(node.astNode))
+    return { ...node, name, path, parent, children }
+  if (node.astNode) ancestors.add(node.astNode)
   for (const [key, child] of node.children) {
-    children.set(key, rebaseExport(child, child.name, path))
+    children.set(
+      key,
+      rebaseExport(
+        child,
+        child.name,
+        path,
+        node.kind === 'namespace',
+        ancestors,
+      ),
+    )
   }
+  if (node.astNode) ancestors.delete(node.astNode)
 
   return { ...node, name, path, parent, children }
 }
@@ -248,6 +274,17 @@ export function parseModuleWithTypes(
 
   // Map AST nodes to TypeScript symbols
   if (sourceFile) {
+    bindDeclarations(
+      basicAnalysis.nodes.values(),
+      sourceFile,
+      checker,
+      tsModule,
+    )
+    for (const [key, node] of basicAnalysis.nodes) {
+      if (!node.parent && node.kind === 'namespace') {
+        basicAnalysis.nodes.set(key, rebaseExport(node, node.name))
+      }
+    }
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
       const moduleExports = checker.getExportsOfModule(moduleSymbol)
@@ -256,18 +293,16 @@ export function parseModuleWithTypes(
       )
       for (const exportSymbol of moduleExports) {
         const name = exportSymbol.getName()
-        const resolvedSymbol =
-          exportSymbol.flags & tsModule.SymbolFlags.Alias
-            ? checker.getAliasedSymbol(exportSymbol)
-            : exportSymbol
+        const {
+          target: resolvedSymbol,
+          alias,
+          typeOnly,
+        } = resolveExport(exportSymbol, checker, tsModule)
         symbols.set(name, resolvedSymbol)
 
         const decl = resolvedSymbol.getDeclarations()?.[0]
         if (!decl || decl.getSourceFile() !== sourceFile) continue
 
-        const specifier = exportSymbol
-          .getDeclarations()
-          ?.find(tsModule.isExportSpecifier)
         const fromDefaultAssignment = exportSymbol
           .getDeclarations()
           ?.some(tsModule.isExportAssignment)
@@ -287,7 +322,7 @@ export function parseModuleWithTypes(
             (tsModule.getCombinedModifierFlags(decl) &
               tsModule.ModifierFlags.Default) !==
               0)
-        if (!specifier && !isDefault && !basicAnalysis.exports.has(name)) {
+        if (!alias && !isDefault && !basicAnalysis.exports.has(name)) {
           continue
         }
 
@@ -305,12 +340,12 @@ export function parseModuleWithTypes(
               tsModule.TypeFormatFlags.NoTruncation,
             )
         const signature =
-          (node.kind === 'class' ||
-            node.kind === 'namespace' ||
-            node.kind === 'enum') &&
-          renderedType === `typeof ${localIdentifier}`
-            ? `typeof ${name}`
-            : renderedType
+          node.kind === 'namespace' || node.kind === 'enum'
+            ? node.typeInfo.signature
+            : node.kind === 'class' &&
+                renderedType === `typeof ${localIdentifier}`
+              ? `typeof ${name}`
+              : renderedType
         const unionMembers =
           isTypeAlias && type.isUnion()
             ? type.types.map((member) =>
@@ -328,18 +363,19 @@ export function parseModuleWithTypes(
         if (isDefault && !publicNames.has(localNode.name)) {
           basicAnalysis.exports.delete(localNode.name)
         }
-        if (specifier || isDefault) {
+        bindDeclarationIdentity(
+          node,
+          localNode.path,
+          resolvedSymbol,
+          checker,
+          tsModule,
+        )
+        if (alias || isDefault) {
           node.modifiers = new Set([...node.modifiers, 'exported'])
           if (name === 'default') node.modifiers.add('default-export')
           else node.modifiers.delete('default-export')
           node.modifiers.delete('type-only-export')
-          if (
-            specifier &&
-            (specifier.isTypeOnly || specifier.parent.parent.isTypeOnly) &&
-            resolvedSymbol.flags & tsModule.SymbolFlags.Value
-          ) {
-            node.modifiers.add('type-only-export')
-          }
+          if (typeOnly) node.modifiers.add('type-only-export')
         }
         basicAnalysis.exports.set(name, node)
       }

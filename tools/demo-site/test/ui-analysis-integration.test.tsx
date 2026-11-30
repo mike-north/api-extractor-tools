@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, waitFor, within, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, within, cleanup, fireEvent } from '@testing-library/react'
 import * as ts from 'typescript'
 import {
   analyzeChanges,
@@ -30,9 +30,7 @@ function computeExpectedReport(
   policy: Policy = semverDefaultPolicy
 ): ASTComparisonReport {
   const result = analyzeChanges(oldSource, newSource, ts, { policy })
-  return createASTComparisonReport(
-    result.results.map((r) => ({ ...r.change, releaseType: r.releaseType }))
-  )
+  return createASTComparisonReport(result.results)
 }
 
 describe('UI/Analysis Integration', () => {
@@ -332,6 +330,42 @@ describe('UI/Analysis Integration', () => {
       cleanup()
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
+    })
+
+    it('shows a breaking member removal and includes it in the summary', async () => {
+      const { container } = render(<App />)
+      const [oldEditor, newEditor] = screen.getAllByTestId('monaco-editor')
+      fireEvent.change(oldEditor!, {
+        target: { value: 'export interface API { run(): void }' },
+      })
+      fireEvent.change(newEditor!, {
+        target: { value: 'export interface API {}' },
+      })
+
+      expect(await screen.findByText('API.run')).toBeInTheDocument()
+      expect(screen.getByText('Release Type: MAJOR')).toBeInTheDocument()
+      const breakingStat = Array.from(container.querySelectorAll('.stat-card')).find(
+        (card) => card.querySelector('.label')?.textContent === 'Breaking',
+      )
+      expect(breakingStat?.querySelector('.value')).toHaveTextContent('1')
+    })
+
+    it('counts additions without counting modifications in the summary', async () => {
+      const { container } = render(<App />)
+      const [oldEditor, newEditor] = screen.getAllByTestId('monaco-editor')
+      fireEvent.change(oldEditor!, {
+        target: { value: 'export declare class API { value: string }' },
+      })
+      fireEvent.change(newEditor!, {
+        target: { value: 'export declare class API { value: string | number; optional?: boolean }' },
+      })
+
+      expect(await screen.findByText('API.value')).toBeInTheDocument()
+      expect(screen.getByText('API.optional')).toBeInTheDocument()
+      const addedStat = Array.from(container.querySelectorAll('.stat-card')).find(
+        (card) => card.querySelector('.label')?.textContent === 'Added',
+      )
+      expect(addedStat?.querySelector('.value')).toHaveTextContent('1')
     })
 
     it('App renders analysis results that match engine output', async () => {

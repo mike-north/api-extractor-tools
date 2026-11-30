@@ -70,6 +70,33 @@ describe('Integration: Complete Plugin Lifecycle', () => {
     project.dispose()
   })
 
+  it('includes all changes below the nesting limit in release notes', async () => {
+    const source = (members: string) => `export declare namespace API {
+      ${Array.from({ length: 10 }, (_, i) => `namespace N${i} {`).join(' ')}
+      class Shape { ${members} }
+      ${'}'.repeat(10)}
+    }`
+    project.pkg.types = 'index.d.ts'
+    project.files = { 'index.d.ts': source('run(): void; stop(): void') }
+    await project.write()
+    initGitRepo(project.baseDir)
+    createGitTag(project.baseDir, 'v1.0.0')
+    fs.writeFileSync(
+      path.join(project.baseDir, 'index.d.ts'),
+      source('start?(): void'),
+    )
+
+    const context = createMockContext(project.baseDir)
+    const config = { baseRef: 'v1.0.0', mode: 'override' } as const
+    expect(analyzeCommits(config, context)).toBe('major')
+    const notes = generateNotes(config, context)
+    expect(notes).toContain('**Breaking**: 2')
+    expect(notes).toContain('**Added**: 1')
+    for (const member of ['run', 'stop', 'start']) {
+      expect(notes).toContain(`.Shape.${member}\``)
+    }
+  })
+
   it('keeps explicit baselines separate across hook calls in one process', async () => {
     project.pkg.types = 'index.d.ts'
     project.files = {
@@ -96,6 +123,40 @@ describe('Integration: Complete Plugin Lifecycle', () => {
   })
 
   describe('validate mode', () => {
+    it('reports nested additions as members after comparing with a prerelease tag', async () => {
+      project.files = {
+        'package.json': JSON.stringify({
+          name: '@test/pkg',
+          types: 'index.d.ts',
+        }),
+        'index.d.ts': 'export declare class API { run(): void }',
+      }
+      await project.write()
+      initGitRepo(project.baseDir)
+      createGitTag(project.baseDir, 'v2.0.0-beta.2')
+      fs.writeFileSync(
+        path.join(project.baseDir, 'index.d.ts'),
+        'export declare class API { stop?(): void }',
+      )
+
+      const config = { mode: 'override' } as const
+      const context = createMockContext(project.baseDir, {
+        lastRelease: {
+          version: '2.0.0-beta.2',
+          gitTag: 'v2.0.0-beta.2',
+          gitHead: 'abc123',
+        },
+      })
+
+      expect(analyzeCommits(config, context)).toBe('major')
+      const notes = generateNotes(config, context)
+      expect(notes).toContain('### Breaking Changes')
+      expect(notes.match(/`API\.run`/g)).toHaveLength(1)
+      expect(notes).toContain('### Added Members')
+      expect(notes).toContain('`API.stop`')
+      expect(notes).not.toContain('### Added Exports')
+    })
+
     it('completes full lifecycle with matching version bump', async () => {
       // Setup: Initial version with a function
       project.files = {

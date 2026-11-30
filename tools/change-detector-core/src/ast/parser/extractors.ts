@@ -302,22 +302,29 @@ export function extractBasicTypeInfo(
       }
     }
 
+    case AST_NODE_TYPES.ClassDeclaration:
+      return {
+        signature: raw,
+        raw,
+        typeParameters: node.typeParameters?.params.map((param, index) =>
+          extractTypeParameterInfo(source, param, index),
+        ),
+      }
+
     case AST_NODE_TYPES.TSEnumDeclaration: {
-      // Use body.members for newer typescript-eslint versions
       const enumMembers = node.body?.members ?? node.members ?? []
-      const members = enumMembers.map((m: TSESTree.TSEnumMember) => {
+      const members = enumMembers.map((member) => {
         const name =
-          m.id.type === AST_NODE_TYPES.Identifier
-            ? m.id.name
-            : getNodeText(source, m.id)
-        const value = m.initializer ? getNodeText(source, m.initializer) : name
+          member.id.type === AST_NODE_TYPES.Identifier
+            ? member.id.name
+            : getNodeText(source, member.id)
+        const value = member.initializer
+          ? getNodeText(source, member.initializer)
+          : name
         return `${name} = ${value}`
       })
       const constPrefix = node.const ? 'const ' : ''
-      return {
-        signature: `${constPrefix}enum { ${members.join(', ')} }`,
-        raw,
-      }
+      return { signature: `${constPrefix}enum { ${members.join(', ')} }`, raw }
     }
 
     case AST_NODE_TYPES.VariableDeclarator: {

@@ -6,7 +6,12 @@
  */
 
 import type { ReleaseType } from '../../types.js'
-import type { SourceRange, ClassifiedChange } from '../types.js'
+import { changesBelowLimit } from '../differ/depth.js'
+import {
+  determineOverallRelease,
+  walkClassifiedChanges,
+} from '../rule-builder.js'
+import type { ApiChange, SourceRange, ClassifiedChange } from '../types.js'
 
 // =============================================================================
 // Types
@@ -50,10 +55,10 @@ export interface ASTComparisonReport {
   /** The overall release type */
   releaseType: ReleaseType
 
-  /** All classified changes */
+  /** Root changes with their nested changes */
   changes: ClassifiedChange[]
 
-  /** Changes grouped by release type */
+  /** All classified changes, including descendants, grouped by release type */
   byReleaseType: Record<ReleaseType, ClassifiedChange[]>
 
   /** Summary statistics */
@@ -79,36 +84,15 @@ export interface ASTComparisonReport {
 export function createASTComparisonReport(
   changes: ClassifiedChange[],
 ): ASTComparisonReport {
-  const byReleaseType: Record<ReleaseType, ClassifiedChange[]> = {
-    forbidden: [],
-    major: [],
-    minor: [],
-    patch: [],
-    none: [],
-  }
-
-  for (const change of changes) {
-    byReleaseType[change.releaseType].push(change)
-  }
-
-  // Determine overall release type
-  let releaseType: ReleaseType = 'none'
-  if (byReleaseType.forbidden.length > 0) {
-    releaseType = 'forbidden'
-  } else if (byReleaseType.major.length > 0) {
-    releaseType = 'major'
-  } else if (byReleaseType.minor.length > 0) {
-    releaseType = 'minor'
-  } else if (byReleaseType.patch.length > 0) {
-    releaseType = 'patch'
-  }
+  const allChanges = [...walkClassifiedChanges(changes)]
+  const byReleaseType = groupChangesByReleaseType(allChanges)
 
   return {
-    releaseType,
+    releaseType: determineOverallRelease(changes),
     changes,
     byReleaseType,
     stats: {
-      total: changes.length,
+      total: allChanges.length,
       forbidden: byReleaseType.forbidden.length,
       major: byReleaseType.major.length,
       minor: byReleaseType.minor.length,
@@ -116,6 +100,123 @@ export function createASTComparisonReport(
       none: byReleaseType.none.length,
     },
   }
+}
+
+function groupChangesByReleaseType<T extends ClassifiedChange>(
+  changes: readonly T[],
+): Record<ReleaseType, T[]> {
+  const groups: Record<ReleaseType, T[]> = {
+    forbidden: [],
+    major: [],
+    minor: [],
+    patch: [],
+    none: [],
+  }
+  for (const change of changes) {
+    groups[change.releaseType].push(change)
+  }
+  return groups
+}
+
+export interface DisplayChange extends ClassifiedChange {
+  nestedChanges: DisplayChange[]
+}
+
+function changeKey(change: ApiChange): string {
+  const { target, action, aspect } = change.descriptor
+  return JSON.stringify([
+    change.context.ancestors,
+    change.path,
+    change.nodeKind,
+    target,
+    action,
+    aspect,
+    change.oldLocation?.start.offset,
+    change.newLocation?.start.offset,
+  ])
+}
+
+function getReportRoots(report: ASTComparisonReport): ClassifiedChange[] {
+  if (report.changes.length > 0) return report.changes
+
+  const grouped = Object.values(report.byReleaseType).flat()
+  const descendantKeys = new Set<string>()
+
+  function collectDescendants(change: ApiChange): void {
+    for (const child of [
+      ...change.nestedChanges,
+      ...changesBelowLimit(change),
+    ]) {
+      const key = changeKey(child)
+      if (descendantKeys.has(key)) continue
+      descendantKeys.add(key)
+      collectDescendants(child)
+    }
+  }
+  for (const change of grouped) collectDescendants(change)
+  return grouped.filter((change) => !descendantKeys.has(changeKey(change)))
+}
+
+/** Selects and groups the changes to render in every output format. */
+export function groupChangesForDisplay(
+  report: ASTComparisonReport,
+  options: ASTReporterOptions,
+) {
+  const groups = groupChangesByReleaseType<DisplayChange>([])
+  const counts = { forbidden: 0, major: 0, minor: 0, patch: 0, none: 0 }
+  const displayed = new Set<string>()
+  const maxDepth = options.maxDepth ?? Infinity
+
+  function addRow(
+    change: ApiChange,
+    parents: Partial<Record<ReleaseType, DisplayChange>>,
+  ): void {
+    if (change.context.depth > maxDepth) return
+    const key = changeKey(change)
+    if (displayed.has(key)) return
+    displayed.add(key)
+
+    let releaseType =
+      (change as Partial<ClassifiedChange>).releaseType ?? 'none'
+    let explanation = change.explanation
+    const below = changesBelowLimit(change)
+    if (below.length > 0) {
+      const classified = below.filter(
+        (child): child is ClassifiedChange => 'releaseType' in child,
+      )
+      const groupsBelow = groupChangesByReleaseType([
+        ...walkClassifiedChanges(classified),
+      ])
+      const summary = (['forbidden', 'major', 'minor', 'patch'] as const)
+        .filter((severity) => groupsBelow[severity].length > 0)
+        .map((severity) => `${groupsBelow[severity].length} ${severity}`)
+        .join(', ')
+      if (summary && releaseType === 'none') {
+        releaseType = determineOverallRelease(classified)
+        explanation = `Changes below the nesting limit (${summary})`
+      } else if (summary) {
+        explanation += `. Changes below the nesting limit (${summary})`
+      }
+    }
+
+    if (releaseType !== 'none' || options.includeUnchanged !== false) {
+      const row: DisplayChange = {
+        ...change,
+        explanation,
+        releaseType,
+        nestedChanges: [],
+      }
+      const parent = options.flattenNested ? undefined : parents[releaseType]
+      const siblings = parent?.nestedChanges ?? groups[releaseType]
+      siblings.push(row)
+      counts[releaseType]++
+      parents = { ...parents, [releaseType]: row }
+    }
+    for (const child of change.nestedChanges) addRow(child, parents)
+  }
+
+  for (const change of getReportRoots(report)) addRow(change, {})
+  return { groups, counts }
 }
 
 // =============================================================================

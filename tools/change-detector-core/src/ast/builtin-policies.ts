@@ -4,6 +4,7 @@
  * These policies provide semantic versioning guidance for API changes.
  */
 
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import { rule, createPolicy, type Policy } from './rule-builder.js'
 
 // =============================================================================
@@ -14,11 +15,13 @@ import { rule, createPolicy, type Policy } from './rule-builder.js'
  * Standard semver policy for general API compatibility.
  *
  * Rules:
- * - Removals are always breaking (major)
+ * - Removing exports or accessible members is breaking (major)
  * - Required parameter additions are breaking (major)
+ * - Required interface member additions are breaking (major)
  * - Type narrowing is breaking (major)
  * - Optionality changes are breaking (major)
- * - Optional additions are non-breaking (minor)
+ * - Optional interface members have no release impact
+ * - Other optional additions are non-breaking (minor)
  * - Type widening is non-breaking (minor)
  * - Deprecations are patch-level
  * - Equivalent changes have no impact
@@ -36,6 +39,14 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .action('removed')
       .rationale('Removing an export breaks consumers who depend on it')
       .returns('major'),
+  )
+  .addRule(
+    rule('private-member-removal')
+      .action('removed')
+      .nested(true)
+      .when(({ oldNode }) => oldNode?.modifiers.has('private') ?? false)
+      .rationale('Removing a private member preserves external member access')
+      .returns('none'),
   )
   .addRule(
     rule('member-removal')
@@ -81,13 +92,15 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('major'),
   )
 
-  // Required property addition - breaking for implementers
+  // Required interface member addition - breaking for implementers
   .addRule(
-    rule('required-property-addition')
-      .target('property')
+    rule('required-member-addition')
+      .nested(true)
       .action('added')
       .hasTag('now-required')
-      .rationale('Adding required properties breaks existing implementers')
+      .rationale(
+        'Adding required interface members breaks existing implementers',
+      )
       .returns('major'),
   )
 
@@ -158,6 +171,19 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .action('added')
       .rationale('Adding exports is backward compatible')
       .returns('minor'),
+  )
+
+  .addRule(
+    rule('optional-interface-member-addition')
+      .action('added')
+      .hasTag('now-optional')
+      .when(
+        ({ newNode }) =>
+          newNode?.astNode?.type === AST_NODE_TYPES.TSPropertySignature ||
+          newNode?.astNode?.type === AST_NODE_TYPES.TSMethodSignature,
+      )
+      .rationale('Adding an optional interface member has no release impact')
+      .returns('none'),
   )
 
   // Optional parameter/property addition - minor

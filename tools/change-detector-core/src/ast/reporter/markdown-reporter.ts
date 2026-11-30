@@ -6,9 +6,12 @@
  */
 
 import type { ReleaseType } from '../../types.js'
-import type { ClassifiedChange } from '../types.js'
-import type { ASTReporterOptions, ASTComparisonReport } from './types.js'
-import { formatReleaseType } from './types.js'
+import type {
+  ASTReporterOptions,
+  ASTComparisonReport,
+  DisplayChange,
+} from './types.js'
+import { formatReleaseType, groupChangesForDisplay } from './types.js'
 
 /**
  * Gets an emoji for a release type.
@@ -32,7 +35,7 @@ function getMarkdownEmoji(releaseType: ReleaseType): string {
  * Formats a single change as markdown.
  */
 function formatChangeAsMarkdown(
-  change: ClassifiedChange,
+  change: DisplayChange,
   options: ASTReporterOptions,
   depth: number = 0,
 ): string {
@@ -40,8 +43,7 @@ function formatChangeAsMarkdown(
   const indent = '  '.repeat(depth)
 
   // Header with emoji based on release type
-  // Handle nested changes that may not have releaseType set
-  const releaseType = change.releaseType ?? 'none'
+  const releaseType = change.releaseType
   const emoji = getMarkdownEmoji(releaseType)
   const releaseLabel = formatReleaseType(releaseType)
 
@@ -78,27 +80,8 @@ function formatChangeAsMarkdown(
     }
   }
 
-  // Nested changes
-  if (change.nestedChanges.length > 0 && !options.flattenNested) {
-    const maxDepth = options.maxDepth ?? 3
-    if (depth < maxDepth) {
-      for (const nested of change.nestedChanges) {
-        // Nested changes may not have releaseType - treat as 'none' if missing
-        const nestedWithRelease: ClassifiedChange = {
-          ...nested,
-          releaseType:
-            (nested as Partial<ClassifiedChange>).releaseType ?? 'none',
-        }
-        if (
-          nestedWithRelease.releaseType !== 'none' ||
-          options.includeUnchanged !== false
-        ) {
-          lines.push(
-            formatChangeAsMarkdown(nestedWithRelease, options, depth + 1),
-          )
-        }
-      }
-    }
+  for (const nested of change.nestedChanges) {
+    lines.push(formatChangeAsMarkdown(nested, options, depth + 1))
   }
 
   return lines.join('\n')
@@ -114,6 +97,7 @@ export function formatASTReportAsMarkdown(
   options: ASTReporterOptions = {},
 ): string {
   const lines: string[] = []
+  const { groups, counts } = groupChangesForDisplay(report, options)
 
   // Header
   lines.push('## API Change Report')
@@ -126,64 +110,54 @@ export function formatASTReportAsMarkdown(
   lines.push('')
 
   // Forbidden changes
-  if (report.byReleaseType.forbidden.length > 0) {
-    lines.push(
-      `### :no_entry: Forbidden Changes (${report.byReleaseType.forbidden.length})`,
-    )
+  if (groups.forbidden.length > 0) {
+    lines.push(`### :no_entry: Forbidden Changes (${counts.forbidden})`)
     lines.push('')
     lines.push(
       '> **These changes are not allowed and must be addressed before release.**',
     )
     lines.push('')
-    for (const change of report.byReleaseType.forbidden) {
+    for (const change of groups.forbidden) {
       lines.push(formatChangeAsMarkdown(change, options))
     }
     lines.push('')
   }
 
   // Breaking changes
-  if (report.byReleaseType.major.length > 0) {
-    lines.push(
-      `### :boom: Breaking Changes (${report.byReleaseType.major.length})`,
-    )
+  if (groups.major.length > 0) {
+    lines.push(`### :boom: Breaking Changes (${counts.major})`)
     lines.push('')
-    for (const change of report.byReleaseType.major) {
+    for (const change of groups.major) {
       lines.push(formatChangeAsMarkdown(change, options))
     }
     lines.push('')
   }
 
   // Minor changes
-  if (report.byReleaseType.minor.length > 0) {
-    lines.push(
-      `### :sparkles: Minor Changes (${report.byReleaseType.minor.length})`,
-    )
+  if (groups.minor.length > 0) {
+    lines.push(`### :sparkles: Minor Changes (${counts.minor})`)
     lines.push('')
-    for (const change of report.byReleaseType.minor) {
+    for (const change of groups.minor) {
       lines.push(formatChangeAsMarkdown(change, options))
     }
     lines.push('')
   }
 
   // Patch changes
-  if (report.byReleaseType.patch.length > 0) {
-    lines.push(
-      `### :wrench: Patch Changes (${report.byReleaseType.patch.length})`,
-    )
+  if (groups.patch.length > 0) {
+    lines.push(`### :wrench: Patch Changes (${counts.patch})`)
     lines.push('')
-    for (const change of report.byReleaseType.patch) {
+    for (const change of groups.patch) {
       lines.push(formatChangeAsMarkdown(change, options))
     }
     lines.push('')
   }
 
   // No-impact changes
-  if (options.includeUnchanged && report.byReleaseType.none.length > 0) {
-    lines.push(
-      `### :white_circle: No Impact (${report.byReleaseType.none.length})`,
-    )
+  if (options.includeUnchanged && groups.none.length > 0) {
+    lines.push(`### :white_circle: No Impact (${counts.none})`)
     lines.push('')
-    for (const change of report.byReleaseType.none) {
+    for (const change of groups.none) {
       lines.push(formatChangeAsMarkdown(change, options))
     }
     lines.push('')

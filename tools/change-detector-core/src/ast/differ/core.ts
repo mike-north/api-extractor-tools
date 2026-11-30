@@ -7,15 +7,38 @@ import type {
   ApiChange,
   ChangeDescriptor,
   DiffOptions,
-  DiffContext,
 } from '../types.js'
 import { matchNodes } from './matching.js'
 import { detectRenames } from './rename-detection.js'
 import {
   createSimpleDescriptor,
-  classifyChange,
+  describeChanges,
+  describeUnchanged,
 } from './change-classification.js'
+import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
+import { preferPublicPaths } from './duplicate-paths.js'
+import {
+  changesBelowLimit,
+  limitNestingDepth,
+  setChangesBelowLimit,
+} from './depth.js'
+
+function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
+  const roots = new Map(analysis.exports)
+  const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
+  for (const [name, node] of analysis.nodes) {
+    if (
+      !node.parent &&
+      node.kind === 'namespace' &&
+      !exported.has(node.astNode) &&
+      !roots.has(name)
+    ) {
+      roots.set(name, node)
+    }
+  }
+  return roots
+}
 
 /**
  * Default diff options.
@@ -50,18 +73,21 @@ export function diffModules(
   const changes: ApiChange[] = []
 
   // Create diff context with each module's TypeChecker for semantic analysis
-  const context: DiffContext = {
+  const context = {
     oldChecker: oldAnalysis.checker,
     newChecker: newAnalysis.checker,
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
+      /\.d\.(?:[cm]?ts)$/i.test(filename),
+    ),
   }
 
-  // Match exports (top-level comparison)
+  // Compare namespace declarations even if they have no public export.
   const { matched, removed, added } = matchNodes(
-    oldAnalysis.exports,
-    newAnalysis.exports,
+    comparisonRoots(oldAnalysis),
+    comparisonRoots(newAnalysis),
   )
 
   // Detect renames among removed/added
@@ -141,51 +167,58 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
-    const { descriptor, explanation } = classifyChange(
+    const [primary, ...otherDetails] = describeChanges(
       oldNode,
       newNode,
       context,
     )
+    const { descriptor, explanation } =
+      primary ?? describeUnchanged(oldNode.kind)
     const nestedChanges = opts.includeNestedChanges
       ? detectNestedChanges(oldNode, newNode, opts, 0, [], context)
       : []
 
-    const isEquivalent =
-      descriptor.aspect === 'type' && descriptor.impact === 'equivalent'
-
     // Only report if there's an actual change
-    if (!isEquivalent || nestedChanges.length > 0) {
+    if (primary || nestedChanges.length > 0) {
       if (nestedChanges.length > 0) {
         descriptor.tags.add('has-nested-changes')
       }
 
-      changes.push({
-        descriptor,
-        path: oldNode.path,
-        nodeKind: oldNode.kind,
-        oldLocation: oldNode.location,
-        newLocation: newNode.location,
-        oldNode,
-        newNode,
-        nestedChanges,
-        context: {
-          isNested: false,
-          depth: 0,
-          ancestors: [],
-          oldType: oldNode.typeInfo.signature,
-          newType: newNode.typeInfo.signature,
-        },
-        explanation,
-      })
+      changes.push(
+        withChangeDetails(
+          {
+            descriptor,
+            path: oldNode.path,
+            nodeKind: oldNode.kind,
+            oldLocation: oldNode.location,
+            newLocation: newNode.location,
+            oldNode,
+            newNode,
+            nestedChanges,
+            context: {
+              isNested: false,
+              depth: 0,
+              ancestors: [],
+              oldType: oldNode.typeInfo.signature,
+              newType: newNode.typeInfo.signature,
+            },
+            explanation,
+          },
+          otherDetails,
+        ),
+      )
     }
   }
 
-  return changes
+  const uniqueChanges = preferPublicPaths(changes)
+  limitNestingDepth(uniqueChanges, opts.maxNestingDepth)
+  return uniqueChanges
 }
 
 /**
  * Flattens nested changes into a single array.
  * Useful for reporting or counting total changes.
+ * Clears nestedChanges on entries in the flat array.
  * Adds 'is-nested-change' tag to nested changes.
  *
  * Note: This function does NOT mutate the input changes.
@@ -197,20 +230,24 @@ export function flattenChanges(changes: ApiChange[]): ApiChange[] {
   const result: ApiChange[] = []
 
   function flatten(change: ApiChange, isNested = false): void {
-    if (isNested) {
-      // Create a new change with the tag added (don't mutate input)
-      const flatChange: ApiChange = {
+    const descendants = [...change.nestedChanges, ...changesBelowLimit(change)]
+    if (isNested || descendants.length > 0) {
+      const entry: ApiChange = {
         ...change,
-        descriptor: {
-          ...change.descriptor,
-          tags: new Set([...change.descriptor.tags, 'is-nested-change']),
-        },
+        nestedChanges: [],
+        descriptor: isNested
+          ? {
+              ...change.descriptor,
+              tags: new Set([...change.descriptor.tags, 'is-nested-change']),
+            }
+          : change.descriptor,
       }
-      result.push(flatChange)
+      setChangesBelowLimit(entry, [])
+      result.push(entry)
     } else {
       result.push(change)
     }
-    for (const nested of change.nestedChanges) {
+    for (const nested of descendants) {
       flatten(nested, true)
     }
   }

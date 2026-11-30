@@ -5,6 +5,7 @@
 import type {
   AnalyzableNode,
   ApiChange,
+  ChangeTag,
   DiffOptions,
   DiffContext,
 } from '../types.js'
@@ -12,8 +13,10 @@ import { matchNodes } from './matching.js'
 import {
   nodeKindToTarget,
   createSimpleDescriptor,
-  classifyChange,
+  describeChanges,
+  describeUnchanged,
 } from './change-classification.js'
+import { withChangeDetails } from './change-details.js'
 
 /**
  * Detects changes in nested members (properties, methods, etc.).
@@ -33,10 +36,6 @@ export function detectNestedChanges(
   ancestors: string[],
   context?: DiffContext,
 ): ApiChange[] {
-  if (depth >= options.maxNestingDepth) {
-    return []
-  }
-
   const changes: ApiChange[] = []
   const newAncestors = [...ancestors, oldNode.path]
 
@@ -68,8 +67,14 @@ export function detectNestedChanges(
   // Process added members
   for (const child of added) {
     const target = nodeKindToTarget(child.kind)
+    const tags: ChangeTag[] = []
+    if (child.modifiers.has('optional')) {
+      tags.push('now-optional')
+    } else if (newNode.kind === 'interface') {
+      tags.push('now-required')
+    }
     changes.push({
-      descriptor: createSimpleDescriptor(target, 'added'),
+      descriptor: createSimpleDescriptor(target, 'added', tags),
       path: child.path,
       nodeKind: child.kind,
       newLocation: child.location,
@@ -86,34 +91,34 @@ export function detectNestedChanges(
 
   // Process modified members
   for (const { old: oldChild, new: newChild } of matched) {
-    const { descriptor, explanation } = classifyChange(
+    const [primary, ...otherDetails] = describeChanges(
       oldChild,
       newChild,
       context,
     )
-    const isEquivalent =
-      descriptor.aspect === 'type' && descriptor.impact === 'equivalent'
+    const { descriptor, explanation } =
+      primary ?? describeUnchanged(oldChild.kind)
+    const nestedChanges =
+      options.includeNestedChanges &&
+      (oldChild.children.size > 0 || newChild.children.size > 0)
+        ? detectNestedChanges(
+            oldChild,
+            newChild,
+            options,
+            depth + 1,
+            newAncestors,
+            context,
+          )
+        : []
 
-    if (!isEquivalent || oldChild.children.size > 0) {
-      const nestedChanges =
-        options.includeNestedChanges && oldChild.children.size > 0
-          ? detectNestedChanges(
-              oldChild,
-              newChild,
-              options,
-              depth + 1,
-              newAncestors,
-              context,
-            )
-          : []
+    if (!primary && nestedChanges.length === 0) continue
+    if (nestedChanges.length > 0) {
+      descriptor.tags.add('has-nested-changes')
+    }
 
-      if (!isEquivalent || nestedChanges.length > 0) {
-        // Add nested change tag if this change has nested changes
-        if (nestedChanges.length > 0) {
-          descriptor.tags.add('has-nested-changes')
-        }
-
-        changes.push({
+    changes.push(
+      withChangeDetails(
+        {
           descriptor,
           path: oldChild.path,
           nodeKind: oldChild.kind,
@@ -130,9 +135,10 @@ export function detectNestedChanges(
             newType: newChild.typeInfo.signature,
           },
           explanation,
-        })
-      }
-    }
+        },
+        otherDetails,
+      ),
+    )
   }
 
   return changes
