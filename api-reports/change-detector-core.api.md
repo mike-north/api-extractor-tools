@@ -1264,7 +1264,6 @@ export interface TypeParameterInfo {
     location: SourceRange;
     name: string;
     normalizedName: string;
-    resolvedDefault?: string;
     variance?: 'in' | 'out' | 'in-out';
 }
 

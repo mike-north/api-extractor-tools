@@ -83,6 +83,18 @@ function genericConsumer(
 }
 
 const breakingGenericFixtures: Fixture[] = [
+  [
+    'type parameter default changes between distinct interface types',
+    [
+      n(
+        'interface Internal { x: string } interface Other { y: number } interface Shape<T = Internal> { readonly value: T }',
+      ),
+      n(
+        'interface Internal { x: string } interface Other { y: number } interface Shape<T = Other> { readonly value: T }',
+      ),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value.x'),
+  ],
   ...genericDeclarationKinds.map(
     (kind): Fixture => [
       `${kind} type parameter default changes`,
@@ -1594,6 +1606,34 @@ const compatibleFixtures: Fixture[] = [
 const ratingPreservationFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  [
+    'an interface default gains an equivalent object intersection',
+    [
+      n(
+        'interface Internal { x: string } interface Shape<T = Internal> { readonly value: T }',
+      ),
+      n(
+        'interface Internal { x: string } interface Shape<T = Internal & object> { readonly value: T }',
+      ),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value.x'),
+    'minor',
+  ],
+  [
+    'a merged interface default gains an equivalent object intersection',
+    [
+      n(
+        'interface Internal { x: string } interface Internal { y: number } interface Shape<T = Internal> { readonly value: T }',
+      ),
+      n(
+        'interface Internal { x: string } interface Internal { y: number } interface Shape<T = Internal & object> { readonly value: T }',
+      ),
+    ],
+    take(
+      'declare const shape: API.Shape; const x: string = shape.value.x; const y: number = shape.value.y',
+    ),
+    'minor',
+  ],
   [
     'a default is respelled from a direct alias',
     [

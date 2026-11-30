@@ -111,8 +111,6 @@ export interface TypeParameterInfo {
   constraint?: string
   /** Default type, if any */
   default?: string
-  /** Default type after resolving aliases, if any */
-  resolvedDefault?: string
   /** Source location of the type parameter */
   location: SourceRange
 }

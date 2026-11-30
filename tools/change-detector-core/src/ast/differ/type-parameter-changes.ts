@@ -10,6 +10,7 @@ import type {
   ChangeTag,
 } from '../types.js'
 import type { ChangeDetail } from './change-details.js'
+import { compareTypeParameterDefault } from '../parser/core.js'
 import { sameTokens } from './syntax.js'
 
 function sameType(before?: string, after?: string): boolean {
@@ -140,16 +141,16 @@ function detectTypeParameterChanges(
 
     // Default change
     if (!sameType(oldTp.default, newTp.default)) {
-      const resolvedDefaultsMatch =
-        oldTp.resolvedDefault !== undefined &&
-        newTp.resolvedDefault !== undefined &&
-        sameType(oldTp.resolvedDefault, newTp.resolvedDefault)
+      const defaultsMatch =
+        oldTp.default !== undefined && newTp.default !== undefined
+          ? compareTypeParameterDefault(newTp, oldTp.default)
+          : false
       changes.push({
         kind: 'default-changed',
         name: oldTp.name,
         oldValue: oldTp.default,
         newValue: newTp.default,
-        impact: resolvedDefaultsMatch ? 'equivalent' : undefined,
+        impact: defaultsMatch === false ? undefined : 'equivalent',
       })
     }
   }
