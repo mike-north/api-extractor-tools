@@ -51,6 +51,110 @@ const aliasMemberTypes = [
 
 const fixtures: Fixture[] = [
   [
+    'a private rename rebinds a public typeof reference',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget }; export declare const factory: typeof Internal;',
+      'declare class Renamed { private brand; } declare class Internal { private brand; } export { Renamed as Widget }; export declare const factory: typeof Internal;',
+    ],
+    'import { Widget, factory } from "./api"; const C: typeof Widget = factory',
+  ],
+  [
+    'a generic indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: A; // @ts-ignore -- exercise a declaration accepted from upstream\n get<K extends "value">(): Box[K]; }',
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: B; // @ts-ignore -- exercise a declaration accepted from upstream\n get<K extends "value">(): Box[K]; }',
+    ],
+    'import { A, Box } from "./api"; const x: A = new Box().get()',
+  ],
+  [
+    'an import type indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: A; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").Box["value"];',
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: B; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").Box["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'a qualified import type exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare namespace API { namespace Models { class Box { private value: A; } } } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Models.Box["value"];',
+      'export declare class A { private x; } export declare class B { private y; } export declare namespace API { namespace Models { class Box { private value: B; } } } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Models.Box["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'a typeof import indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: A; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = (typeof import("./api").Box)["prototype"]["value"];',
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: B; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = (typeof import("./api").Box)["prototype"]["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'an import type through a namespace re-export exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: A; } } export { Internal as API }; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Box["value"];',
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: B; } } export { Internal as API }; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Box["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'an export import class alias indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: A; } } export import PublicBox = Internal.Box; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = PublicBox["value"];',
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: B; } } export import PublicBox = Internal.Box; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = PublicBox["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'an export assignment rename rebinds a public static return type',
+    [
+      'declare class Local { private x; static make(): Local; } export = Local;',
+      'declare class Renamed { private x; static make(): Local; } declare class Local { private x; } export = Renamed;',
+    ],
+    'import Widget = require("./api"); const x: Widget = Widget.make()',
+  ],
+  [
+    'renaming swaps two private classes behind public aliases',
+    [
+      'declare class First { private first; } declare class Second { private second; } declare function make(): First; export { First as Widget, Second as Peer, make };',
+      'declare class Second { private first; } declare class First { private second; } declare function make(): First; export { Second as Widget, First as Peer, make };',
+    ],
+    'import { Widget, make } from "./api"; const value: Widget = make()',
+  ],
+  [
+    'a private rename rebinds a public reference to a same-shaped declaration',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget }; export declare function make(): Internal;',
+      'declare class Renamed { private brand; } declare class Internal { private brand; } export { Renamed as Widget }; export declare function make(): Internal;',
+    ],
+    'import { Widget, make } from "./api"; const value: Widget = make()',
+  ],
+  [
+    'a private field type change is exposed through a public member',
+    [
+      'export declare class First { private first; } export declare class Second { private second; } export declare class Box { private value: First; get(): typeof this.value; }',
+      'export declare class First { private first; } export declare class Second { private second; } export declare class Box { private value: Second; get(): typeof this.value; }',
+    ],
+    'import { Box, First } from "./api"; const value: First = new Box().get()',
+  ],
+  [
+    'an export list alias retargets a private class',
+    [
+      'declare class First { private first; } declare class Second { private second; } export { First as Widget, First as Peer };',
+      'declare class First { private first; } declare class Second { private second; } export { Second as Widget, First as Peer };',
+    ],
+    'import { Widget, Peer } from "./api"; const value: Widget = new Peer()',
+  ],
+  [
+    'an export assignment namespace alias retargets a private class',
+    [
+      'declare class First { private first; } declare class Second { private second; } declare namespace API { export { First as Widget, First as Peer }; } export = API;',
+      'declare class First { private first; } declare class Second { private second; } declare namespace API { export { Second as Widget, First as Peer }; } export = API;',
+    ],
+    'import API = require("./api"); const value: API.Widget = new API.Peer()',
+  ],
+  [
     'abstract class with a changed generic default',
     pair(
       (declaration) => `export declare ${declaration} { get(): T }`,
@@ -1068,6 +1172,42 @@ const equivalentFixtures: Fixture[] = [
   ],
 ]
 
+const compatibleFixtures: Fixture[] = [
+  [
+    'an export assignment target is privately renamed with its self reference',
+    [
+      'declare class Local { private x; static make(): Local; } export = Local;',
+      'declare class Renamed { private x; static make(): Renamed; } export = Renamed;',
+    ],
+    'import Widget = require("./api"); const x: Widget = Widget.make()',
+  ],
+  [
+    'a private class binding is renamed behind a stable export',
+    [
+      'declare class Local { private brand; clone(): Local; run(): void; } export { Local as Widget };',
+      'declare class Renamed { private brand; clone(): Renamed; public run(): void; } export { Renamed as Widget };',
+    ],
+    'import { Widget } from "./api"; const value: Widget = new Widget().clone(); value.run()',
+  ],
+  [
+    'an exported class private field changes type',
+    [
+      'export declare class Widget { private value: string; run(): void; }',
+      'export declare class Widget { private value: number; run(): void; }',
+    ],
+    'import { Widget } from "./api"; new Widget().run()',
+  ],
+  [
+    'an unreachable namespace const changes with identical declarations',
+    [
+      'export namespace API { const hidden = "before"; export interface Widget { run(): void } }',
+      'export namespace API { const hidden = 123; export interface Widget { run(): void } }',
+    ],
+    'import { API } from "./api"; declare const value: API.Widget; value.run()',
+    'index.ts',
+  ],
+]
+
 const compilerOptions: ts.CompilerOptions = {
   strict: true,
   target: ts.ScriptTarget.ESNext,
@@ -1301,6 +1441,18 @@ it('prints the removed quoted alias as a copyable public path', () => {
     ),
   ).toEqual([])
 })
+
+it.each(compatibleFixtures)(
+  '%s recommends no release when consumers compile against both versions',
+  (_, [before, after], consumer, filename = 'index.d.ts') => {
+    expect(consumerErrors(before!, consumer, filename)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename)).toEqual([])
+    const result = analyzeChanges(before!, after!, ts, {
+      parseOptions: { filename },
+    })
+    expect(result.releaseType).toBe('none')
+  },
+)
 
 it.each(equivalentFixtures)(
   '%s recommends no release when the consumer still compiles',
