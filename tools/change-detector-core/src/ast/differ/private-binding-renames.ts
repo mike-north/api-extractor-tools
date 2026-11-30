@@ -14,6 +14,22 @@ export function onlyPrivateBindingRenames(
   const newMarkers = exportMarkers(after)
   let renamed = false
 
+  const oldAssignment = exportAssignmentBinding(before)
+  const newAssignment = exportAssignmentBinding(after)
+  if (
+    oldAssignment &&
+    newAssignment &&
+    oldAssignment.node.path !== newAssignment.node.path
+  ) {
+    if (
+      before.nodes.has(newAssignment.node.path) ||
+      after.nodes.has(oldAssignment.node.path)
+    ) {
+      return false
+    }
+    renamed = true
+  }
+
   for (const [name, oldNode] of before.exports) {
     const newNode = after.exports.get(name)
     const oldIdentity = declarationIdentity(oldNode)
@@ -46,12 +62,29 @@ function exportMarkers(
     paths.push(name)
     names.set(symbol, paths)
   }
+  const assignment = exportAssignmentBinding(analysis)
+  if (assignment) names.set(assignment.symbol, ['export='])
   return new Map(
     [...names].map(([symbol, paths]) => [
       symbol,
       `public:${paths.sort().join(',')}`,
     ]),
   )
+}
+
+export function exportAssignmentBinding(analysis: ModuleAnalysisWithTypes) {
+  if (typeof analysis.program?.getSourceFile !== 'function') return undefined
+  const sourceFile = analysis.program.getSourceFile(analysis.filename)
+  const assignment = sourceFile?.statements.find(
+    (statement): statement is ts.ExportAssignment =>
+      statement.kind === SyntaxKind.ExportAssignment &&
+      (statement as ts.ExportAssignment).isExportEquals === true,
+  )
+  if (!assignment) return undefined
+  const symbol = analysis.checker.getSymbolAtLocation(assignment.expression)
+  if (!symbol) return undefined
+  const node = analysis.nodes.get(assignment.expression.getText(sourceFile))
+  return node ? { node, symbol } : undefined
 }
 
 function normalizedTokens(

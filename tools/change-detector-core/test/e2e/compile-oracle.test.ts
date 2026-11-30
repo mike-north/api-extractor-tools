@@ -57,6 +57,22 @@ const fixtures: Fixture[] = [
     'import { Widget, factory } from "./api"; const C: typeof Widget = factory',
   ],
   [
+    'a generic indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: A; // @ts-ignore -- exercise a declaration accepted from upstream\n get<K extends "value">(): Box[K]; }',
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: B; // @ts-ignore -- exercise a declaration accepted from upstream\n get<K extends "value">(): Box[K]; }',
+    ],
+    'import { A, Box } from "./api"; const x: A = new Box().get()',
+  ],
+  [
+    'an export assignment rename rebinds a public static return type',
+    [
+      'declare class Local { private x; static make(): Local; } export = Local;',
+      'declare class Renamed { private x; static make(): Local; } declare class Local { private x; } export = Renamed;',
+    ],
+    'import Widget = require("./api"); const x: Widget = Widget.make()',
+  ],
+  [
     'renaming swaps two private classes behind public aliases',
     [
       'declare class First { private first; } declare class Second { private second; } declare function make(): First; export { First as Widget, Second as Peer, make };',
@@ -1115,6 +1131,14 @@ const equivalentFixtures: Fixture[] = [
 ]
 
 const compatibleFixtures: Fixture[] = [
+  [
+    'an export assignment target is privately renamed with its self reference',
+    [
+      'declare class Local { private x; static make(): Local; } export = Local;',
+      'declare class Renamed { private x; static make(): Renamed; } export = Renamed;',
+    ],
+    'import Widget = require("./api"); const x: Widget = Widget.make()',
+  ],
   [
     'a private class binding is renamed behind a stable export',
     [

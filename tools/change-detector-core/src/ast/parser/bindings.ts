@@ -166,6 +166,7 @@ export function bindDeclarations(
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
   const declarations = new Map<ts.Symbol, ts.Node>()
   const boundSymbols = new Map<ts.Symbol, BoundNode>()
+  const privateMembers = new Map<ts.Symbol, BoundNode[]>()
   function visit(declaration: ts.Node): void {
     const name = (declaration as ts.NamedDeclaration).name
     if (
@@ -184,6 +185,14 @@ export function bindDeclarations(
       if (symbol) {
         declarations.set(symbol, name)
         boundSymbols.set(symbol, node)
+        if (tsModule.isClassDeclaration(declaration)) {
+          privateMembers.set(
+            symbol,
+            [...node.children.values()].filter((child) =>
+              child.modifiers.has('private'),
+            ),
+          )
+        }
       }
       const flags = tsModule.TypeFormatFlags.NoTruncation
       if (tsModule.isEnumMember(declaration)) {
@@ -237,14 +246,36 @@ export function bindDeclarations(
   }
   visit(sourceFile)
 
-  function recordReferences(current: ts.Node): void {
+  function markPrivateMembers(symbol: ts.Symbol | undefined): void {
+    if (!symbol) return
+    for (const member of privateMembers.get(symbol) ?? []) {
+      member[referencedOutsideDeclaration] = true
+    }
+  }
+
+  function recordReferences(
+    current: ts.Node,
+    insideType = false,
+    containingClass?: ts.Symbol,
+  ): void {
+    insideType ||= tsModule.isTypeNode(current)
+    if (tsModule.isClassDeclaration(current) && current.name) {
+      containingClass = checker.getSymbolAtLocation(current.name)
+    }
     const symbol = checker.getSymbolAtLocation(current)
     const declaration = symbol && declarations.get(symbol)
     if (symbol && declaration && current !== declaration) {
       const node = boundSymbols.get(symbol)
       if (node) node[referencedOutsideDeclaration] = true
     }
-    tsModule.forEachChild(current, recordReferences)
+    if (insideType) {
+      markPrivateMembers(symbol)
+      if (current.kind === tsModule.SyntaxKind.ThisType)
+        markPrivateMembers(containingClass)
+    }
+    tsModule.forEachChild(current, (child) =>
+      recordReferences(child, insideType, containingClass),
+    )
   }
   recordReferences(sourceFile)
 
