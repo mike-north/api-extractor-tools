@@ -6,6 +6,7 @@
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import { rule, createPolicy, type Policy } from './rule-builder.js'
+import { breaksOutputAssignment } from './differ/output-compatibility.js'
 
 // =============================================================================
 // Semver Default Policy
@@ -214,7 +215,26 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Type widening - minor
+  // Widening values that consumers read is breaking
+  .addRule(
+    rule('output-type-widening')
+      .aspect('type')
+      .when(({ descriptor, nodeKind, oldNode }) => {
+        const astNode = oldNode?.astNode
+        const getter =
+          (astNode?.type === AST_NODE_TYPES.MethodDefinition ||
+            astNode?.type === AST_NODE_TYPES.TSAbstractMethodDefinition) &&
+          astNode.kind === 'get'
+        return (
+          breaksOutputAssignment(descriptor) &&
+          (getter || ['variable', 'property'].includes(nodeKind))
+        )
+      })
+      .rationale('Consumers reading the value may not handle the wider type')
+      .returns('major'),
+  )
+
+  // Other type widening - minor
   .addRule(
     rule('type-widening')
       .aspect('type')
@@ -223,13 +243,13 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Readonly addition - minor (more restrictive is safe)
+  // Readonly addition - breaking for consumers that assign properties
   .addRule(
     rule('readonly-added')
       .aspect('readonly')
       .impact('narrowing')
-      .rationale('Adding readonly is backward compatible for consumers')
-      .returns('minor'),
+      .rationale('Adding readonly breaks consumers that assign the property')
+      .returns('major'),
   )
 
   // Undeprecation - minor
