@@ -694,6 +694,76 @@ const nestedRemovalFixtures: Fixture[] = [
     'import API = require("./api.cjs"); new API().run(); const value: string = API.stable;',
     'index.d.cts',
   ],
+  [
+    'public interface loses a method also declared in a private namespace from an earlier block',
+    pair(
+      (m) =>
+        `${n('namespace Shape { function run(): void } export {};')} ${n(`export ${shape(m)}`)}`,
+    ),
+    take('declare const x: API.Shape; x.run()'),
+  ],
+  [
+    'public class loses a method also declared in a private namespace from an earlier block',
+    pair(
+      (m) =>
+        `${s('namespace Shape { export function run() {} }')} ${s(`export class Shape { ${m} }`)}`,
+      'run() {}',
+    ),
+    take('new API.Shape().run()'),
+    'index.ts',
+  ],
+  [
+    'interface loses a method that shares a name with an export of its merged namespace',
+    pair(
+      (m) =>
+        `${n('namespace Shape { export function run(): void } export const stable: 1;')} ${n(`export ${shape(m)}`)}`,
+    ),
+    take('declare const x: API.Shape; x.run()'),
+  ],
+  [
+    'namespace loses an export that shares a name with a method of its merged interface',
+    pair(
+      (m) =>
+        `${n(`namespace Shape { ${m} } export const stable: 1;`)} ${n(`export ${shape('run(): void')}`)}`,
+      'export function run(): void',
+    ),
+    take('API.Shape.run()'),
+  ],
+  [
+    'public interface loses a method when a later block declares a private interface of the same name',
+    pair((m) => `${s(`export ${shape(m)}`)} ${s(shape(''))}`),
+    take('declare const x: API.Shape; x.run()'),
+    'index.ts',
+  ],
+  [
+    'public factory exposes a private class distinct from a later block’s class of the same name',
+    pair(
+      (m) =>
+        `${s(`class Local { ${m} } export function make() { return new Local() }`)} ${s('class Local {}')}`,
+      'run() {}',
+    ),
+    take('API.make().run()'),
+    'index.ts',
+  ],
+  [
+    'recursive generic return type exposes a private interface from an earlier block',
+    pair(
+      (m) =>
+        `${n(`interface Local { ${m} } type Recursive<T> = { value: T; next: Recursive<{ wrap: T }> }; function get(): Recursive<Local>; export { get };`)} ${n('const stable: 1')}`,
+    ),
+    take('API.get().value.run()'),
+  ],
+  [
+    'public alias on a CommonJS assignment is renamed',
+    pair(
+      (alias) =>
+        `declare class API {} declare namespace API { class Local { run(): void } export { Local as ${alias} }; } export = API;`,
+      'Public',
+      'Other',
+    ),
+    'import API = require("./api.cjs"); new API.Public().run()',
+    'index.d.cts',
+  ],
 ]
 
 const compilerOptions: ts.CompilerOptions = {
@@ -768,7 +838,7 @@ function consumerErrors(source: string, consumer: string, filename: string) {
     .map(({ code }) => code)
 }
 
-function consumerBreakReleaseType(
+function analyzeConsumerBreak(
   before: string,
   after: string,
   consumer: string,
@@ -778,14 +848,14 @@ function consumerBreakReleaseType(
   expect(consumerErrors(after, consumer, filename)).not.toEqual([])
   return analyzeChanges(before, after, ts, {
     parseOptions: { filename },
-  }).releaseType
+  })
 }
 
 it.each(fixtures)(
   '%s recommends a major release when the consumer stops compiling',
   (_, [before, after], consumer, filename) => {
     expect(['major', 'forbidden']).toContain(
-      consumerBreakReleaseType(before!, after!, consumer, filename),
+      analyzeConsumerBreak(before!, after!, consumer, filename).releaseType,
     )
   },
 )
@@ -793,9 +863,93 @@ it.each(fixtures)(
 it.each(nestedRemovalFixtures)(
   '%s recommends a major release when the consumer stops compiling',
   (_, [before, after], consumer, filename) => {
-    expect(consumerBreakReleaseType(before!, after!, consumer, filename)).toBe(
-      'major',
+    expect(
+      analyzeConsumerBreak(before!, after!, consumer, filename).releaseType,
+    ).toBe('major')
+  },
+)
+
+it.each(['interface', 'namespace'])(
+  'ignores removal from an inaccessible %s in an earlier namespace block',
+  (kind) => {
+    const [before, after] = pair(
+      (m) =>
+        `${n(`${kind} Hidden { ${m} } export {};`)} ${n('const stable: 1')}`,
+      kind === 'namespace' ? 'function run(): void' : 'run(): void',
     )
+    const filename = 'index.d.ts'
+    const consumer = take('const stable: 1 = API.stable')
+    for (const source of [before!, after!]) {
+      expect(consumerErrors(source, consumer, filename)).toEqual([])
+      expect(
+        consumerErrors(source, take('declare const x: API.Hidden'), filename),
+      ).toEqual([2694])
+    }
+    expect(analyzeChanges(before!, after!, ts).releaseType).toBe('none')
+  },
+)
+
+it('reports the removed method under its public alias on a CommonJS assignment', () => {
+  const [before, after] = pair(
+    (m) =>
+      `declare class API {} declare namespace API { class Local { ${m} } export { Local as Public }; } export = API;`,
+  )
+  const analysis = analyzeConsumerBreak(
+    before!,
+    after!,
+    'import API = require("./api.cjs"); new API.Public().run()',
+    'index.d.cts',
+  )
+  expect(analysis.releaseType).toBe('major')
+  expect(
+    createASTComparisonReport(analysis.results).byReleaseType.major.map(
+      ({ path }) => path,
+    ),
+  ).toEqual(['["export="].Public.run'])
+})
+
+it.each([
+  {
+    name: 'using braces in a dotted namespace',
+    before: `export declare namespace API.Inner { ${shape('run(): void')} }`,
+    after: n(`namespace Inner { ${shape('run(): void')} }`),
+    consumer: take('declare const x: API.Inner.Shape; x.run()'),
+    release: 'minor',
+  },
+  {
+    name: 'consolidating merged namespace blocks',
+    before: `${n(shape('run(): void'))} ${n('const stable: 1')}`,
+    after: n(`${shape('run(): void')} const stable: 1`),
+    consumer: take('declare const x: API.Shape; x.run()'),
+    release: 'minor',
+  },
+  {
+    name: 'naming a previously anonymous default class',
+    before: 'export default class { run(): void }',
+    after: 'export default class Client { run(): void }',
+    consumer: 'import Client from "./api"; new Client().run()',
+    release: 'minor',
+  },
+  {
+    name: 'renaming a namespace exposed through export assignment',
+    before:
+      'declare namespace A { interface Shape { run(): void } } export = A;',
+    after:
+      'declare namespace B { interface Shape { run(): void } } export = B;',
+    consumer:
+      'import API = require("./api.cjs"); declare const x: API.Shape; x.run()',
+    release: 'major',
+    filename: 'index.d.cts',
+  },
+])(
+  'retains the release recommendation when $name',
+  ({ before, after, consumer, release, filename = 'index.d.ts' }) => {
+    expect(consumerErrors(before, consumer, filename)).toEqual([])
+    expect(consumerErrors(after, consumer, filename)).toEqual([])
+    expect(
+      analyzeChanges(before, after, ts, { parseOptions: { filename } })
+        .releaseType,
+    ).toBe(release)
   },
 )
 

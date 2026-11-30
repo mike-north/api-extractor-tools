@@ -13,12 +13,17 @@ import type {
   ModuleAnalysisWithTypes,
   ParseOptions,
 } from '../types.js'
-import { processStatement } from './declaration-extraction.js'
+import {
+  processStatement,
+  type InsertDeclaration,
+} from './declaration-extraction.js'
 import {
   bindDeclarationIdentity,
   bindDeclarations,
   exportPath,
-  isShadowedLocal,
+  getModuleExports,
+  hasNamespaceValue,
+  localPathSuffix,
   resolveExport,
 } from './bindings.js'
 
@@ -51,6 +56,14 @@ export function parseModule(
   source: string,
   options: ParseOptions = {},
 ): ModuleAnalysis {
+  return indexModule(parseDeclarations(source, options))
+}
+
+function parseDeclarations(
+  source: string,
+  options: ParseOptions,
+  insert?: InsertDeclaration,
+): ModuleAnalysis {
   const { filename = 'input.d.ts', extractMetadata = true } = options
 
   const nodes = new Map<string, AnalyzableNode>()
@@ -71,34 +84,40 @@ export function parseModule(
 
     // Process all top-level statements
     for (const statement of ast.body) {
-      processStatement(source, statement, undefined, extractMetadata, nodes)
-    }
-
-    // Identify exports
-    for (const [name, node] of nodes) {
-      if (
-        node.modifiers.has('exported') ||
-        node.modifiers.has('default-export')
-      ) {
-        exports.set(name, node)
-      }
-    }
-
-    // Also recursively add nested nodes to the flat map
-    function addNestedNodes(node: AnalyzableNode): void {
-      for (const [, child] of node.children) {
-        nodes.set(child.path, child)
-        addNestedNodes(child)
-      }
-    }
-    for (const [, node] of nodes) {
-      addNestedNodes(node)
+      processStatement(
+        source,
+        statement,
+        undefined,
+        extractMetadata,
+        nodes,
+        insert,
+      )
     }
   } catch (e) {
     errors.push(`Parse error: ${e instanceof Error ? e.message : String(e)}`)
   }
 
   return { filename, source, nodes, exports, errors }
+}
+
+function indexModule(analysis: ModuleAnalysis): ModuleAnalysis {
+  const { nodes, exports } = analysis
+  function addNestedNodes(node: AnalyzableNode): void {
+    for (const child of node.children.values()) {
+      nodes.set(child.path, child)
+      addNestedNodes(child)
+    }
+  }
+  for (const [name, node] of [...nodes]) {
+    if (
+      node.modifiers.has('exported') ||
+      node.modifiers.has('default-export')
+    ) {
+      exports.set(name, node)
+    }
+    addNestedNodes(node)
+  }
+  return analysis
 }
 
 /** Copies a declaration under its public path, including its nested members. */
@@ -109,11 +128,10 @@ function rebaseExport(
   parentIsNamespace = false,
   ancestors = new Set<AnalyzableNode['astNode']>(),
 ): AnalyzableNode {
-  const suffix = isShadowedLocal(node) ? ' (local)' : ''
   const path =
-    parent === undefined || parentIsNamespace
-      ? exportPath(name, parent) + suffix
-      : `${parent}.${name}`
+    (parent === undefined || parentIsNamespace
+      ? exportPath(name, parent)
+      : `${parent}.${name}`) + localPathSuffix(node)
   const children = new Map<string, AnalyzableNode>()
   if (node.astNode && ancestors.has(node.astNode))
     return { ...node, name, path, parent, children }
@@ -218,9 +236,6 @@ export function parseModuleWithTypes(
 ): ModuleAnalysisWithTypes {
   const { filename = 'input.d.ts' } = options
 
-  // First, get the basic AST analysis
-  const basicAnalysis = parseModule(source, options)
-
   // Create a TypeScript program for type resolution
   const toVirtualPath = (path: string) =>
     tsModule.resolveTripleslashReference(path, '/input.d.ts')
@@ -271,29 +286,32 @@ export function parseModuleWithTypes(
   const checker = program.getTypeChecker()
   const sourceFile = program.getSourceFile(filename)
   const symbols = new Map<string, ts.Symbol>()
+  // Keep each namespace block intact until the checker identifies its declarations.
+  const basicAnalysis = parseDeclarations(
+    source,
+    options,
+    sourceFile
+      ? (nodes, node) => nodes.set(String(nodes.size), node)
+      : undefined,
+  )
 
   // Map AST nodes to TypeScript symbols
   if (sourceFile) {
     const findLocalDeclaration = bindDeclarations(
-      basicAnalysis.nodes.values(),
+      basicAnalysis.nodes,
       sourceFile,
       checker,
       tsModule,
     )
     for (const [key, node] of basicAnalysis.nodes) {
-      if (!node.parent && node.kind === 'namespace') {
+      if (node.kind === 'namespace' || hasNamespaceValue(node) !== undefined) {
         basicAnalysis.nodes.set(key, rebaseExport(node, node.name))
       }
     }
+    indexModule(basicAnalysis)
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
-      // The checker lists the assigned value's exports, omitting the value itself.
-      const exportAssignment = moduleSymbol.exports?.get(
-        tsModule.InternalSymbolName.ExportEquals,
-      )
-      const moduleExports = exportAssignment
-        ? [exportAssignment]
-        : checker.getExportsOfModule(moduleSymbol)
+      const moduleExports = getModuleExports(moduleSymbol, checker, tsModule)
       const publicNames = new Set(
         moduleExports.map((symbol) => symbol.getName()),
       )
@@ -319,7 +337,7 @@ export function parseModuleWithTypes(
             ? localName.text
             : undefined
         const localNode =
-          exportSymbol === exportAssignment
+          name === String(tsModule.InternalSymbolName.ExportEquals)
             ? findLocalDeclaration(resolvedSymbol)
             : localIdentifier
               ? basicAnalysis.nodes.get(localIdentifier)
@@ -389,6 +407,8 @@ export function parseModuleWithTypes(
         basicAnalysis.exports.set(name, node)
       }
     }
+  } else {
+    indexModule(basicAnalysis)
   }
 
   return {

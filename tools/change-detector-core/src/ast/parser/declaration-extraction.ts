@@ -12,6 +12,11 @@ import { extractModifiers } from './modifiers.js'
 import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
 
+export type InsertDeclaration = (
+  output: Map<string, AnalyzableNode>,
+  node: AnalyzableNode,
+) => void
+
 export function getDeclarationIdentifier(node: TSESTree.Node) {
   if (!('id' in node)) return undefined
   let id: TSESTree.Node | null = node.id
@@ -155,6 +160,7 @@ function processDeclaration(
   isExported: boolean,
   isDefaultExport: boolean,
   extractMetadataOpt: boolean,
+  insert: InsertDeclaration,
 ): AnalyzableNode | undefined {
   const name =
     getDeclarationName(node) ??
@@ -352,6 +358,7 @@ function processDeclaration(
         namespace.path,
         extractMetadataOpt,
         namespace.children,
+        insert,
       )
     }
   }
@@ -368,6 +375,8 @@ export function processStatement(
   parentPath: string | undefined,
   extractMetadataOpt: boolean,
   outputMap: Map<string, AnalyzableNode>,
+  insert: InsertDeclaration = addDeclaration,
+  isExported = false,
 ): void {
   if (statement.type === AST_NODE_TYPES.ExportNamedDeclaration) {
     if (statement.declaration) {
@@ -377,28 +386,9 @@ export function processStatement(
         parentPath,
         extractMetadataOpt,
         outputMap,
+        insert,
+        true,
       )
-      // Mark the processed node(s) as exported
-      // VariableDeclaration can have multiple declarators, so handle it specially
-      if (statement.declaration.type === AST_NODE_TYPES.VariableDeclaration) {
-        for (const declarator of statement.declaration.declarations) {
-          const name = getDeclarationName(declarator)
-          if (name) {
-            const node = outputMap.get(name)
-            if (node) {
-              node.modifiers.add('exported')
-            }
-          }
-        }
-      } else {
-        const name = getDeclarationName(statement.declaration)
-        if (name) {
-          const node = outputMap.get(name)
-          if (node) {
-            node.modifiers.add('exported')
-          }
-        }
-      }
     }
   } else if (statement.type === AST_NODE_TYPES.ExportDefaultDeclaration) {
     if (statement.declaration.type === AST_NODE_TYPES.Identifier) {
@@ -417,9 +407,10 @@ export function processStatement(
         true,
         true,
         extractMetadataOpt,
+        insert,
       )
       if (node) {
-        outputMap.set(node.name, node)
+        insert(outputMap, node)
       }
     }
   } else if (statement.type === AST_NODE_TYPES.VariableDeclaration) {
@@ -428,16 +419,17 @@ export function processStatement(
         source,
         declarator,
         parentPath,
-        false,
+        isExported,
         false,
         extractMetadataOpt,
+        insert,
       )
       if (node) {
         // Check if the variable declaration has declare modifier
         if (statement.declare) {
           node.modifiers.add('declare')
         }
-        outputMap.set(node.name, node)
+        insert(outputMap, node)
       }
     }
   } else if (statement.type !== AST_NODE_TYPES.TSImportEqualsDeclaration) {
@@ -445,11 +437,12 @@ export function processStatement(
       source,
       statement,
       parentPath,
-      false,
+      isExported,
       false,
       extractMetadataOpt,
+      insert,
     )
-    if (node) addDeclaration(outputMap, node)
+    if (node) insert(outputMap, node)
   }
 }
 
@@ -459,9 +452,20 @@ function addDeclaration(
 ): void {
   const previous = outputMap.get(node.name)
   if (previous?.kind === 'namespace' && node.kind === 'namespace') {
-    const children = new Map(previous.children)
-    for (const child of node.children.values()) addDeclaration(children, child)
-    node.children = children
+    for (const [name, child] of node.children) {
+      const earlier = previous.children.get(name)
+      if (
+        earlier?.kind === 'namespace' &&
+        child.kind === 'namespace' &&
+        earlier.modifiers.has('exported') &&
+        child.modifiers.has('exported')
+      ) {
+        addDeclaration(previous.children, child)
+      } else {
+        previous.children.set(name, child)
+      }
+    }
+    node.children = previous.children
     if (previous.modifiers.has('exported')) node.modifiers.add('exported')
   } else if (
     previous &&

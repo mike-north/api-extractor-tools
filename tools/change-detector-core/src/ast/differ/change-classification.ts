@@ -17,7 +17,11 @@ import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChanges } from './type-parameter-changes.js'
 import type { ChangeDetail } from './change-details.js'
 import { sameTokens } from './syntax.js'
-import { declarationIdentity, hasNamespaceValue } from '../parser/bindings.js'
+import {
+  declarationIdentity,
+  hasNamespaceValue,
+  wasPreviouslyOmitted,
+} from '../parser/bindings.js'
 
 const containerKinds = new Set<NodeKind>([
   'interface',
@@ -120,6 +124,18 @@ export function* describeChanges(
       explanation: `Export '${oldNode.path}' removed`,
     }
     return
+  }
+
+  // Preserve release recommendations for edits crossing a declaration form
+  // that was previously omitted from comparison.
+  if (wasPreviouslyOmitted(oldNode) !== wasPreviouslyOmitted(newNode)) {
+    const added = wasPreviouslyOmitted(oldNode)
+    yield {
+      descriptor: createSimpleDescriptor(target, added ? 'added' : 'removed'),
+      explanation: added
+        ? `Declaration '${newNode.path}' added to a previously supported form`
+        : `Declaration '${oldNode.path}' removed from a previously supported form`,
+    }
   }
 
   const kinds = [oldNode.kind, newNode.kind]

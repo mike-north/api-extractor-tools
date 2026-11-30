@@ -27,11 +27,13 @@ import {
 function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
   const roots = new Map(analysis.exports)
   const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
+  const assignment = roots.get('export=')
   for (const [name, node] of analysis.nodes) {
     if (
       !node.parent &&
       node.kind === 'namespace' &&
-      !exported.has(node.astNode) &&
+      (!exported.has(node.astNode) ||
+        (node.astNode && assignment?.astNode === node.astNode)) &&
       !roots.has(name)
     ) {
       roots.set(name, node)

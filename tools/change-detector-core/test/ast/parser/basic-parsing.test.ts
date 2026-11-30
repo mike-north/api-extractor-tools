@@ -5,7 +5,7 @@
  * and parseModuleWithTypes.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { parseModule, parseModuleWithTypes } from '../../../src/ast/parser'
 import * as ts from 'typescript'
 
@@ -16,6 +16,32 @@ describe('AST Parser - Basic Parsing', () => {
       expect(result.nodes.size).toBe(0)
       expect(result.exports.size).toBe(0)
       expect(result.errors).toHaveLength(0)
+    })
+
+    it('merges namespace blocks with work proportional to the number of declarations', () => {
+      const blockCount = 128
+      const source = Array.from(
+        { length: blockCount },
+        (_, i) => `export declare namespace API { interface I${i} {} }`,
+      ).join('\n')
+      let visitedEntries = 0
+      const entries = Map.prototype[Symbol.iterator]
+      const iterator = vi
+        .spyOn(Map.prototype, Symbol.iterator)
+        .mockImplementation(function (this: Map<unknown, unknown>) {
+          visitedEntries += this.size
+          return entries.call(this)
+        })
+      let result: ReturnType<typeof parseModule>
+      try {
+        result = parseModule(source)
+      } finally {
+        iterator.mockRestore()
+      }
+
+      expect(result.errors).toEqual([])
+      expect(result.exports.get('API')?.children.size).toBe(blockCount)
+      expect(visitedEntries).toBeLessThan(blockCount * 10)
     })
 
     it('parses a simple function declaration', () => {
