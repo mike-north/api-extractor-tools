@@ -494,7 +494,7 @@ export interface Product { sku: string; }`,
         [
           '--max-old-space-size=128',
           fileURLToPath(
-            new URL('../fixtures/markdown-memory-stress.ts', import.meta.url),
+            new URL('../fixtures/markdown-memory-stress.mjs', import.meta.url),
           ),
         ],
         { encoding: 'utf8', timeout: 120_000 },
@@ -518,7 +518,10 @@ export interface Product { sku: string; }`,
           [
             '--max-old-space-size=128',
             fileURLToPath(
-              new URL('../fixtures/markdown-memory-stress.ts', import.meta.url),
+              new URL(
+                '../fixtures/markdown-memory-stress.mjs',
+                import.meta.url,
+              ),
             ),
             scenario,
           ],

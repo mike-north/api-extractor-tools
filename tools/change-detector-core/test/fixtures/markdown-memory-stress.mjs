@@ -11,9 +11,9 @@ const names = {
   entities: 'a' + '&amp;'.repeat(1_100_000) + '&',
   lines: 'a' + 'x\n'.repeat(200_000) + '&',
 }
-const name = names[scenario as keyof typeof names]
+const name = names[scenario]
 if (name === undefined) throw new Error(`Unknown scenario: ${scenario}`)
-const declaration = (member: string) =>
+const declaration = (member) =>
   `export declare namespace API { class C { ${member} } export { C as ${JSON.stringify(name)} }; }`
 const analysis = analyzeChanges(
   declaration('run(): void;'),

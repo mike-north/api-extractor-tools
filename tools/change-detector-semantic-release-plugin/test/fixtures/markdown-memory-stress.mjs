@@ -6,8 +6,7 @@ import {
 import * as ts from '../../../change-detector-core/node_modules/typescript/lib/typescript.js'
 
 const require = createRequire(import.meta.url)
-const { formatAPIChangesAsMarkdown } =
-  require('../../dist/notes-generator.js') as typeof import('../../src/notes-generator.js')
+const { formatAPIChangesAsMarkdown } = require('../../dist/notes-generator.js')
 
 const scenario = process.argv[2] ?? 'backticks'
 const names = {
@@ -15,9 +14,9 @@ const names = {
   entities: 'a' + '&amp;'.repeat(1_100_000) + '&',
   lines: 'a' + 'x\n'.repeat(200_000) + '&',
 }
-const name = names[scenario as keyof typeof names]
+const name = names[scenario]
 if (name === undefined) throw new Error(`Unknown scenario: ${scenario}`)
-const declaration = (member: string) =>
+const declaration = (member) =>
   `export declare namespace API { class C { ${member} } export { C as ${JSON.stringify(name)} }; }`
 const analysis = analyzeChanges(
   declaration('run(): void;'),
