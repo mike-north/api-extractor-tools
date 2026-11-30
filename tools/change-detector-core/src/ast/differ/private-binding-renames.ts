@@ -36,6 +36,7 @@ export function onlyPrivateBindingRenames(
     const newIdentity = newNode && declarationIdentity(newNode)
     if (!oldIdentity || !newIdentity || oldIdentity.path === newIdentity.path)
       continue
+    if (oldNode.kind === 'enum' || newNode.kind === 'enum') return false
     if (
       before.nodes.has(newIdentity.path) ||
       after.nodes.has(oldIdentity.path) ||

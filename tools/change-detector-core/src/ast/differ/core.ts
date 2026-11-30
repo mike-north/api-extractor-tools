@@ -66,7 +66,12 @@ function publicNodes(analysis: ModuleAnalysisWithTypes) {
   function visit(node: AnalyzableNode): void {
     if (nodes.has(node.path)) return
     nodes.set(node.path, node)
-    for (const child of node.children.values()) visit(child)
+    if (node.kind === 'enum') return
+    for (const child of node.children.values()) {
+      if (node.kind !== 'namespace' || child.modifiers.has('exported')) {
+        visit(child)
+      }
+    }
   }
   for (const node of analysis.exports.values()) visit(node)
   return nodes
@@ -96,13 +101,20 @@ function enumPartitionChanges(
   const newNodes = publicNodes(newAnalysis)
   const targetShapes = (nodes: Iterable<AnalyzableNode>) => {
     const shapes = new Map<string, string | undefined>()
+    const declarations = new Map<string, AnalyzableNode['astNode']>()
     for (const node of nodes) {
       const identity = declarationIdentity(node)
+      if (!identity || node.kind !== 'enum') continue
+      const previousDeclaration = declarations.get(identity.path)
+      if (node.astNode && previousDeclaration === node.astNode) continue
       const shape = enumShape(node)
-      if (!identity || shape === undefined) continue
-      if (!shapes.has(identity.path)) shapes.set(identity.path, shape)
-      else if (shapes.get(identity.path) !== shape)
+      if (shape === undefined) continue
+      if (!shapes.has(identity.path)) {
+        shapes.set(identity.path, shape)
+        declarations.set(identity.path, node.astNode)
+      } else if (shapes.get(identity.path) !== shape) {
         shapes.set(identity.path, undefined)
+      }
     }
     return shapes
   }
@@ -113,39 +125,49 @@ function enumPartitionChanges(
       shape !== undefined && shape === newShapes.get(path) ? [path] : [],
     ),
   )
-  const identities = [...oldNodes].flatMap(([path, oldNode]) => {
+  const identities: Array<{ path: string; old: string; new: string }> = []
+  for (const [path, oldNode] of oldNodes) {
     const newNode = newNodes.get(path)
     const oldIdentity = declarationIdentity(oldNode)
     const newIdentity = newNode && declarationIdentity(newNode)
-    return oldNode.kind === 'enum' &&
+    if (
+      oldNode.kind === 'enum' &&
       newNode?.kind === 'enum' &&
       oldIdentity &&
       newIdentity &&
       stableTargets.has(oldIdentity.path) &&
       stableTargets.has(newIdentity.path)
-      ? [{ path, old: oldIdentity.path, new: newIdentity.path }]
-      : []
-  })
-  const groupSignatures = (version: 'old' | 'new') => {
-    const groups = new Map<string, string[]>()
-    for (const identity of identities) {
-      const target = identity[version]
-      const paths = groups.get(target) ?? []
-      paths.push(identity.path)
-      groups.set(target, paths)
+    ) {
+      identities.push({
+        path,
+        old: oldIdentity.path,
+        new: newIdentity.path,
+      })
     }
-    return new Map(
-      [...groups].map(([target, paths]) => [
-        target,
-        JSON.stringify(paths.sort()),
-      ]),
-    )
   }
-  const oldGroups = groupSignatures('old')
-  const newGroups = groupSignatures('new')
+  const oldToNew = new Map<string, string>()
+  const newToOld = new Map<string, string>()
+  const changedOld = new Set<string>()
+  const changedNew = new Set<string>()
+  for (const identity of identities) {
+    const previousNew = oldToNew.get(identity.old)
+    const previousOld = newToOld.get(identity.new)
+    if (previousNew !== undefined && previousNew !== identity.new) {
+      changedOld.add(identity.old)
+      changedNew.add(previousNew)
+      changedNew.add(identity.new)
+    }
+    if (previousOld !== undefined && previousOld !== identity.old) {
+      changedNew.add(identity.new)
+      changedOld.add(previousOld)
+      changedOld.add(identity.old)
+    }
+    oldToNew.set(identity.old, identity.new)
+    newToOld.set(identity.new, identity.old)
+  }
   const changed = new Set<string>()
   for (const identity of identities) {
-    if (oldGroups.get(identity.old) !== newGroups.get(identity.new)) {
+    if (changedOld.has(identity.old) || changedNew.has(identity.new)) {
       changed.add(identity.path)
     }
   }

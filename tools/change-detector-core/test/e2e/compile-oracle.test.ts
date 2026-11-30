@@ -301,6 +301,30 @@ const fixtures: Fixture[] = [
     take('const value: API.N.A = API.N.Key.Value'),
   ],
   [
+    'private enum rename changes a public function return',
+    [
+      'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export declare function get(): E;',
+      'declare enum F { X } export { F as Key }; export declare namespace Peer { enum E { X } } export declare function get(): F;',
+    ],
+    'import { get, Peer } from "./api"; const value: Peer.E = get()',
+  ],
+  [
+    'private enum rename changes a public interface property',
+    [
+      'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export interface Box { value: E }',
+      'declare enum F { X } export { F as Key }; export declare namespace Peer { enum E { X } } export interface Box { value: F }',
+    ],
+    'import { Box, Peer } from "./api"; declare const box: Box; const value: Peer.E = box.value',
+  ],
+  [
+    'private enum rename changes a public type alias',
+    [
+      'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export type Read = E;',
+      'declare enum F { X } export { F as Key }; export declare namespace Peer { enum E { X } } export type Read = F;',
+    ],
+    'import { Read, Peer } from "./api"; declare const read: Read; const value: Peer.E = read',
+  ],
+  [
     'namespace export list alias',
     pair((m) =>
       n(`namespace Local { export ${shape(m)} } export { Local as Public };`),
@@ -1611,6 +1635,15 @@ const policyFixtures: PolicyFixture[] = [
       'declare enum A { Value } declare enum B { Value } export { B as Left, B as AlsoLeft, A as Right, A as AlsoRight };',
     ],
     'import { Left, AlsoLeft, Right, AlsoRight } from "./api"; const left: Left = AlsoLeft.Value; const right: Right = AlsoRight.Value',
+    'none',
+  ],
+  [
+    'enum retargeting inside an inaccessible namespace',
+    [
+      'export declare namespace API { const ok: 0; namespace Hidden { enum A { X } enum B { X } export { A, B, A as Key }; } export { ok }; }',
+      'export declare namespace API { const ok: 0; namespace Hidden { enum A { X } enum B { X } export { A, B, B as Key }; } export { ok }; }',
+    ],
+    'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Hidden is private\nAPI.Hidden.Key.X',
     'none',
   ],
 ]
