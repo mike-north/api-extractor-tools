@@ -18,7 +18,11 @@ import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChanges } from './type-parameter-changes.js'
 import type { ChangeDetail } from './change-details.js'
 import { sameTokens, tokenKey } from './syntax.js'
-import { declarationIdentity, hasNamespaceValue } from '../parser/bindings.js'
+import {
+  declarationIdentity,
+  hasNamespaceValue,
+  isReferencedOutsideDeclaration,
+} from '../parser/bindings.js'
 import {
   computedSymbolIdentity,
   declarationForComparison,
@@ -268,6 +272,25 @@ function* describeDeclarationChanges(
     }
     return
   }
+
+  const unreferenced =
+    !isReferencedOutsideDeclaration(oldNode) &&
+    !isReferencedOutsideDeclaration(newNode)
+  const privateMember =
+    oldNode.modifiers.has('private') && newNode.modifiers.has('private')
+  // A direct local of a source namespace is omitted from its emitted declaration.
+  // Nested namespaces remain comparison roots so their internal edits are reported.
+  const nonEmittedNamespaceVariable =
+    !context?.bothDeclarationFiles &&
+    oldNode.kind === 'variable' &&
+    newNode.kind === 'variable' &&
+    oldNode.parent !== undefined &&
+    newNode.parent !== undefined &&
+    !oldNode.parent.includes('.') &&
+    !newNode.parent.includes('.') &&
+    !oldNode.modifiers.has('exported') &&
+    !newNode.modifiers.has('exported')
+  if (unreferenced && (privateMember || nonEmittedNamespaceVariable)) return
 
   const kinds = [oldNode.kind, newNode.kind]
   if (
