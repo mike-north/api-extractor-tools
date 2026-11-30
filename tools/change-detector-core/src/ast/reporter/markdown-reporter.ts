@@ -13,25 +13,44 @@ import type {
 } from './types.js'
 import { formatReleaseType, groupChangesForDisplay } from './types.js'
 
-function formatPathAsMarkdown(path: string): string {
-  // Markdown turns line endings in code spans into spaces. Escape literal
-  // backslashes too so they cannot be confused with escaped line endings.
-  const value = path
-    .replace(/\\/g, '\\\\')
-    .replace(/\r/g, '\\r')
-    .replace(/\n/g, '\\n')
-  let delimiterLength = 1
-  for (const [run] of value.matchAll(/`+/g)) {
-    delimiterLength = Math.max(delimiterLength, run.length + 1)
+function escapeMarkdownText(value: string): string {
+  // Character references keep ASCII punctuation and line endings on one line.
+  return value.replace(
+    /[\r\n\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,
+    (character) => {
+      if (character === '\r') return '&#92;r'
+      if (character === '\n') return '&#92;n'
+      return `&#${character.charCodeAt(0)};`
+    },
+  )
+}
+
+function formatInlineCode(value: string): string {
+  // Quote multiline values so the escaped line endings cannot be mistaken
+  // for literal backslashes in an ordinary label. Reserve the opening quote.
+  const label =
+    /[\r\n]/.test(value) || value.startsWith('"')
+      ? JSON.stringify(value)
+      : value
+
+  // cmark-gfm accepts at most 80 backticks in a code span delimiter.
+  const maxDelimiterLength = 80
+  const runLengths = new Set<number>()
+  for (const [run] of label.matchAll(/`+/g)) {
+    if (run.length <= maxDelimiterLength) runLengths.add(run.length)
   }
+  let delimiterLength = 1
+  while (runLengths.has(delimiterLength)) delimiterLength++
+  if (delimiterLength > maxDelimiterLength) return escapeMarkdownText(label)
+
   const delimiter = '`'.repeat(delimiterLength)
   const pad =
-    value.startsWith('`') ||
-    value.endsWith('`') ||
-    (value.startsWith(' ') && value.endsWith(' ') && /[^ ]/.test(value))
+    label.startsWith('`') ||
+    label.endsWith('`') ||
+    (label.startsWith(' ') && label.endsWith(' ') && /[^ ]/.test(label))
       ? ' '
       : ''
-  return delimiter + pad + value + pad + delimiter
+  return delimiter + pad + label + pad + delimiter
 }
 
 /**
@@ -69,7 +88,7 @@ function formatChangeAsMarkdown(
   const releaseLabel = formatReleaseType(releaseType)
 
   lines.push(
-    `${indent}- ${emoji} **[${releaseLabel}]** ${formatPathAsMarkdown(change.path)} (${change.nodeKind})`,
+    `${indent}- ${emoji} **[${releaseLabel}]** ${formatInlineCode(change.path)} (${change.nodeKind})`,
   )
 
   // Source location as link
@@ -84,7 +103,9 @@ function formatChangeAsMarkdown(
   }
 
   // Explanation
-  lines.push(`${indent}  - ${change.explanation}`)
+  lines.push(
+    `${indent}  - ${escapeMarkdownText(change.explanation.trimStart())}`,
+  )
 
   // Code diff
   if (options.showDiff) {
@@ -92,12 +113,12 @@ function formatChangeAsMarkdown(
     const newSig = change.newNode?.typeInfo.signature
 
     if (oldSig && newSig && oldSig !== newSig) {
-      lines.push(`${indent}  - Before: \`${oldSig}\``)
-      lines.push(`${indent}  - After: \`${newSig}\``)
+      lines.push(`${indent}  - Before: ${formatInlineCode(oldSig)}`)
+      lines.push(`${indent}  - After: ${formatInlineCode(newSig)}`)
     } else if (oldSig && !newSig) {
-      lines.push(`${indent}  - Removed: \`${oldSig}\``)
+      lines.push(`${indent}  - Removed: ${formatInlineCode(oldSig)}`)
     } else if (newSig && !oldSig) {
-      lines.push(`${indent}  - Added: \`${newSig}\``)
+      lines.push(`${indent}  - Added: ${formatInlineCode(newSig)}`)
     }
   }
 

@@ -486,7 +486,8 @@ export interface Product { sku: string; }`,
 
   describe('formatASTReportAsMarkdown', () => {
     it.each([
-      ['a long backtick run', '`'.repeat(200_000), 200_001],
+      ['a long backtick run', '`'.repeat(200_000), 1],
+      ['a backtick run at the Markdown delimiter limit', '`'.repeat(80), 1],
       ['many separate backtick runs', '`x'.repeat(200_000), 2],
     ] as const)('formats a public path with %s', (_, name, delimiterLength) => {
       const changes = createClassifiedChanges(
@@ -502,6 +503,38 @@ export interface Product { sku: string; }`,
           `**[MAJOR]** ${delimiter}["${name}"]${delimiter} (function)`,
         ),
       ).toBe(true)
+    })
+
+    it('escapes inline Markdown when every supported delimiter occurs in a path', () => {
+      const runs = Array.from({ length: 80 }, (_, i) => '`'.repeat(i + 1)).join(
+        'x',
+      )
+      const report = createASTComparisonReport(
+        createClassifiedChanges(
+          `declare function run(): void; export { run as "${runs}&amp;" };`,
+          'export {};',
+        ),
+      )
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(markdown).toContain(
+        `**[MAJOR]** &#91;&#34;${runs.replace(/`/g, '&#96;')}&#38;amp&#59;&#34;&#93; (function)`,
+      )
+    })
+
+    it('keeps a multiline signature inside its change when showing the diff', () => {
+      const changes = createClassifiedChanges(
+        'export declare function run(value: string): void;',
+        'export {};',
+      )
+      changes[0]!.oldNode!.typeInfo.signature =
+        'function run(value: `a\n~~~\nb`): void'
+      const report = createASTComparisonReport(changes)
+
+      const markdown = formatASTReportAsMarkdown(report, { showDiff: true })
+      expect(markdown).not.toMatch(/^\s*(?:~{3,}|`{3,})/m)
+      expect(markdown).toMatch(/Removed: .*a.*~~~.*b/)
+      expect(markdown).toContain('### Summary')
     })
 
     it('formats report with breaking changes', () => {

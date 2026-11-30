@@ -90,8 +90,10 @@ describe('formatAPIChangesAsMarkdown', () => {
     ['API["a`x&"].run', '``API["a`x&"].run``'],
     ['API["a`x&amp;"].run', '``API["a`x&amp;"].run``'],
     ['API["a`x&amp;amp;"].run', '``API["a`x&amp;amp;"].run``'],
-    ['C.`a\nb`', '`` C.`a\\nb` ``'],
-    ['C.`a\\nb`', '`` C.`a\\\\nb` ``'],
+    ['C.`a\nb`', '``"C.`a\\nb`"``'],
+    ['C.`a\\nb`', '`` C.`a\\nb` ``'],
+    ['API["a``x&\\nb"]', '`API["a``x&\\nb"]`'],
+    ['API["a``x&\\\\nb"]', '`API["a``x&\\\\nb"]`'],
     ['C.`a b`', '`` C.`a b` ``'],
   ])('renders the full path %j in a single code span', (path, span) => {
     const report = createEmptyReport()
@@ -105,7 +107,8 @@ describe('formatAPIChangesAsMarkdown', () => {
   })
 
   it.each([
-    ['a long backtick run', '`'.repeat(200_000), 200_001],
+    ['a long backtick run', '`'.repeat(200_000), 1],
+    ['a backtick run above the Markdown delimiter limit', '`'.repeat(81), 1],
     ['many separate backtick runs', '`x'.repeat(200_000), 2],
   ] as const)('formats a public path with %s', (_, name, delimiterLength) => {
     const path = `["${name}"]`
@@ -121,6 +124,47 @@ describe('formatAPIChangesAsMarkdown', () => {
         `**function** ${delimiter}${path}${delimiter}: Removed`,
       ),
     ).toBe(true)
+  })
+
+  it('escapes inline Markdown when every supported delimiter occurs in a path', () => {
+    const runs = Array.from({ length: 80 }, (_, i) => '`'.repeat(i + 1)).join(
+      'x',
+    )
+    const report = createEmptyReport()
+    report.byReleaseType.major.push(
+      createChange(`["${runs}&amp;"]`, 'major', 'removed', 'Removed'),
+    )
+
+    const markdown = formatAPIChangesAsMarkdown(report)
+    expect(markdown).toContain(
+      `**function** &#91;&#34;${runs.replace(/`/g, '&#96;')}&#38;amp&#59;&#34;&#93;: Removed`,
+    )
+  })
+
+  it('keeps multiline explanations inside their own change rows', () => {
+    const report = createEmptyReport()
+    report.byReleaseType.major.push(
+      createChange(
+        'C.`a\n~~~\nb`',
+        'major',
+        'removed',
+        'Removed `a\r\n~~~\rb\n```\n### More`',
+      ),
+      createChange(
+        'C.`a ~~~ b`',
+        'major',
+        'removed',
+        'Removed matching member',
+      ),
+    )
+
+    const markdown = formatAPIChangesAsMarkdown(report)
+    expect(markdown).not.toMatch(/^\s*(?:~{3,}|`{3,}|### More)/m)
+    expect(markdown).toMatch(/\*\*function\*\* .*Removed .*More/)
+    expect(markdown).toContain(
+      '**function** `` C.`a ~~~ b` ``: Removed matching member',
+    )
+    expect(markdown).toContain('### Summary')
   })
 
   it('shows the separate public paths of added exports with the same signature', () => {
