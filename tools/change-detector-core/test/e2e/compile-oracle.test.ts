@@ -7,6 +7,7 @@ import {
   formatASTReportAsJSON,
   formatASTReportAsMarkdown,
   formatASTReportAsText,
+  semverWriteOnlyPolicy,
 } from '../../src'
 
 vi.mock('@typescript-eslint/typescript-estree', async (importOriginal) => {
@@ -581,6 +582,144 @@ const fixtures: Fixture[] = [
     'first required interface property',
     pair((m) => n(shape(m)), '', 'value: string'),
     take('const shape: API.Shape = {}'),
+  ],
+  [
+    'required class property addition',
+    pair((m) => n(`class Shape { id: string; ${m} }`), '', 'name: string'),
+    take('const shape: API.Shape = { id: "shape" }'),
+  ],
+  [
+    'named subclass adds a new required member',
+    pair(
+      (m) =>
+        `export declare class Parent { p: string } export declare class Base extends Parent { ${m} }`,
+      '',
+      'q: string',
+    ),
+    'import { Base, Parent } from "./api"; const value: Base = new Parent()',
+  ],
+  ...[
+    [
+      'resolved mixin base',
+      'declare class Parent { p: string } declare function mix<T extends typeof Parent>(base: T): T; export declare class Base extends mix(Parent)',
+    ],
+    [
+      'resolved intersection base',
+      'declare const Parent: new () => { p: string } & { r: number }; export declare class Base extends Parent',
+    ],
+    [
+      'resolved merged interface base',
+      'interface Parent { p: string } export interface Base extends Parent {} export declare class Base',
+    ],
+  ].map(
+    ([name, declaration]): Fixture => [
+      `a new required member with a ${name}`,
+      pair((m) => `${declaration} { ${m} }`, '', 'q: string'),
+      'import { Base } from "./api"; const existing = { p: "", r: 0 }; const value: Base = existing',
+    ],
+  ),
+  ...['export declare', 'export default'].map(
+    (exportClass): Fixture => [
+      `${exportClass === 'export default' ? 'default' : 'named'} subclass makes an inherited optional field required`,
+      pair(
+        (m) =>
+          `declare class Parent { p?: string } ${exportClass} class Base extends Parent { ${m} }`,
+        '',
+        'p: string',
+      ),
+      `import ${exportClass === 'export default' ? 'Base' : '{ Base }'} from "./api"; const value: Base = {}`,
+    ],
+  ),
+  [
+    'named subclass makes an inherited optional field abstract',
+    pair(
+      (m) =>
+        `declare class Parent { p?: string } export declare abstract class Base extends Parent { ${m} }`,
+      '',
+      'abstract p?: string',
+    ),
+    'import { Base } from "./api"; class Existing extends Base {}',
+  ],
+  [
+    'abstract class method addition',
+    pair((m) => n(`abstract class Base { ${m} }`), '', 'abstract run(): void'),
+    take('class Existing extends API.Base {}'),
+  ],
+  ...[
+    ['optional abstract method', 'abstract run?(): void'],
+    ['abstract property', 'abstract value: string'],
+    ['optional abstract property', 'abstract value?: string'],
+    ['abstract accessor', 'abstract get value(): string'],
+  ].map(
+    ([kind, member]): Fixture => [
+      `${kind} addition`,
+      pair((m) => n(`abstract class Base { ${m} }`), '', member),
+      take('class Existing extends API.Base {}'),
+    ],
+  ),
+  [
+    'abstract property becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract value: string }',
+      'export declare abstract class Base { abstract value: string }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected value = "" }',
+  ],
+  [
+    'abstract property in a namespace becomes implicitly public',
+    [
+      'export declare namespace API { abstract class Base { protected abstract value: string } }',
+      'export declare namespace API { abstract class Base { abstract value: string } }',
+    ],
+    'import { API } from "./api"; class Existing extends API.Base { protected value = "" }',
+  ],
+  [
+    'readonly abstract property becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract readonly value: string }',
+      'export declare abstract class Base { abstract readonly value: string }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected readonly value = "" }',
+  ],
+  [
+    'optional abstract property becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract value?: string }',
+      'export declare abstract class Base { abstract value?: string }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected value?: string }',
+  ],
+  [
+    'abstract property including undefined becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract value: string | undefined }',
+      'export declare abstract class Base { abstract value: string | undefined }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected value: string | undefined }',
+  ],
+  [
+    'private enum rename changes a public function return',
+    [
+      'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export declare function get(): E;',
+      'declare enum F { X } export { F as Key }; export declare namespace Peer { enum E { X } } export declare function get(): F;',
+    ],
+    'import { get, Peer } from "./api"; const value: Peer.E = get()',
+  ],
+  [
+    'private enum rename changes a public interface property',
+    [
+      'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export interface Box { value: E }',
+      'declare enum F { X } export { F as Key }; export declare namespace Peer { enum E { X } } export interface Box { value: F }',
+    ],
+    'import { Box, Peer } from "./api"; declare const box: Box; const value: Peer.E = box.value',
+  ],
+  [
+    'private enum rename changes a public type alias',
+    [
+      'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export type Read = E;',
+      'declare enum F { X } export { F as Key }; export declare namespace Peer { enum E { X } } export type Read = F;',
+    ],
+    'import { Read, Peer } from "./api"; declare const read: Read; const value: Peer.E = read',
   ],
   [
     'namespace export list alias',
@@ -1819,7 +1958,689 @@ const unchangedFixtures: Array<
   ],
 ]
 
+type PolicyFixture = [
+  name: string,
+  declarations: string[],
+  consumer: string,
+  expectedRelease: string,
+  expectedDiagnostics?: number[],
+  filename?: string,
+  extraFiles?: Record<string, string>,
+]
+
+const inaccessibleClassConsumer =
+  'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Hidden is private\nAPI.Hidden'
+const inaccessibleNestedClassConsumer =
+  'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Internal is private\nAPI.Internal.Hidden'
+
+const inaccessibleClassFixtures: PolicyFixture[] = [
+  [
+    'required property added to a private source namespace class',
+    [
+      'export namespace API { const ok = 0 as const; class Hidden {} export { ok }; }',
+      'export namespace API { const ok = 0 as const; class Hidden { name!: string } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'abstract method added to a private source namespace class',
+    [
+      'export namespace API { const ok = 0 as const; abstract class Hidden {} export { ok }; }',
+      'export namespace API { const ok = 0 as const; abstract class Hidden { abstract run(): void } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'required property added below a private source namespace',
+    [
+      'export namespace API { const ok = 0 as const; namespace Internal { export class Hidden {} } export { ok }; }',
+      'export namespace API { const ok = 0 as const; namespace Internal { export class Hidden { name!: string } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'abstract method added below a private source namespace',
+    [
+      'export namespace API { const ok = 0 as const; namespace Internal { export abstract class Hidden {} } export { ok }; }',
+      'export namespace API { const ok = 0 as const; namespace Internal { export abstract class Hidden { abstract run(): void } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'required property added to a private ambient namespace class',
+    [
+      'export declare namespace API { const ok: 0; class Hidden {} export { ok }; }',
+      'export declare namespace API { const ok: 0; class Hidden { name: string } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+  ],
+  [
+    'abstract method added to a private ambient namespace class',
+    [
+      'export declare namespace API { const ok: 0; abstract class Hidden {} export { ok }; }',
+      'export declare namespace API { const ok: 0; abstract class Hidden { abstract run(): void } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+  ],
+  [
+    'required property added below a private ambient namespace',
+    [
+      'export declare namespace API { const ok: 0; namespace Internal { export class Hidden {} } export { ok }; }',
+      'export declare namespace API { const ok: 0; namespace Internal { export class Hidden { name: string } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+  ],
+  [
+    'abstract method added below a private ambient namespace',
+    [
+      'export declare namespace API { const ok: 0; namespace Internal { export abstract class Hidden {} } export { ok }; }',
+      'export declare namespace API { const ok: 0; namespace Internal { export abstract class Hidden { abstract run(): void } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+  ],
+]
+
+const exportedSubclassForms = [
+  {
+    name: 'named subclass',
+    type: 'Base',
+    imports: '{ Base, Parent }',
+    declaration: (body: string, ambient: string) => `export ${ambient}${body}`,
+  },
+  {
+    name: 'namespace subclass',
+    type: 'API.Base',
+    imports: '{ API, Parent }',
+    declaration: (body: string, ambient: string) =>
+      `export ${ambient}namespace API { export ${body} }`,
+  },
+  {
+    name: 'aliased subclass',
+    type: 'Widget',
+    imports: '{ Widget, Parent }',
+    declaration: (body: string, ambient: string) =>
+      `${ambient}${body} export { Base as Widget }`,
+  },
+]
+
+const subclassRedeclarationFixtures: PolicyFixture[] =
+  exportedSubclassForms.flatMap(({ name, type, imports, declaration }) => {
+    const use = `import ${imports} from './api';`
+    const concreteConsumer = `${use} const literal: ${type} = { p: '' }; const parent: ${type} = new Parent(); class Existing extends ${type} {}; const value: string = new Existing().p`
+    const abstractConsumer = `${use} class Existing extends ${type} { p = ''; run() {} }; const parent: Parent = new Existing(); const child: ${type} = parent; const literal: ${type} = { p: '', run() {} }`
+    return (['index.d.ts', 'index.ts'] as const).flatMap((filename) => {
+      const ambient = filename === 'index.d.ts' ? 'declare ' : ''
+      const concrete = (m: string) =>
+        `export ${ambient}class Parent { ${ambient ? 'p: string' : 'p = ""'} } ` +
+        declaration(`class Base extends Parent { ${m} }`, ambient)
+      const abstract = (m: string) =>
+        `export ${ambient}abstract class Parent { abstract p: string; abstract run(): void } ` +
+        declaration(`abstract class Base extends Parent { ${m} }`, ambient)
+      return [
+        ...(ambient
+          ? ['p: string']
+          : ['declare p: string', 'override p = ""']
+        ).map(
+          (member): PolicyFixture => [
+            `${name} redeclares an inherited concrete field as ${member}`,
+            pair(concrete, '', member),
+            concreteConsumer,
+            'minor',
+            [],
+            filename,
+          ],
+        ),
+        ...['abstract p: string', 'abstract run(): void'].map(
+          (member): PolicyFixture => [
+            `${name} restates ${member} in ${filename}`,
+            pair(abstract, '', member),
+            abstractConsumer,
+            'minor',
+            [],
+            filename,
+          ],
+        ),
+      ]
+    })
+  })
+
+const unresolvedBaseFixtures: PolicyFixture[] = [
+  ...(
+    [
+      ['name', '"XError"'],
+      ['message', '"failure"'],
+    ] as const
+  ).flatMap(([field, value]) =>
+    (['index.d.ts', 'index.ts'] as const).map(
+      (filename): PolicyFixture => [
+        `unresolved Error base redeclares ${field} in ${filename}`,
+        pair(
+          (m) =>
+            `export ${filename === 'index.d.ts' ? 'declare ' : ''}class XError extends Error { ${m} }`,
+          '',
+          filename === 'index.d.ts'
+            ? `${field}: string`
+            : `${field} = ${value}`,
+        ),
+        `import { XError } from "./api"; const value: XError = new Error(); const field: string = new XError().${field}`,
+        'minor',
+        [],
+        filename,
+      ],
+    ),
+  ),
+  ...[
+    ['TypeError', 'name: string', 'new TypeError()'],
+    ['RangeError', 'message: string', 'new RangeError()'],
+    ['Array<string>', 'length: number', '[]'],
+  ].map(
+    ([base, member, value]): PolicyFixture => [
+      `unresolved ${base} base redeclares ${member}`,
+      pair(
+        (m) => `export declare class Derived extends ${base} { ${m} }`,
+        '',
+        member,
+      ),
+      `import { Derived } from "./api"; const value: Derived = ${value}`,
+      'minor',
+    ],
+  ),
+  ...[
+    [
+      'a relative import',
+      'import { Parent } from "./base"; export declare class Base extends Parent',
+      'base.d.ts',
+      'export declare class Parent { p: string }',
+    ],
+    [
+      'a missing package',
+      'import { Parent } from "missing-pkg"; export declare class Base extends Parent',
+      'missing-pkg.d.ts',
+      'declare module "missing-pkg" { export class Parent { p: string } }',
+    ],
+    [
+      'an indirect class base',
+      'import { Parent } from "./base"; declare class Middle extends Parent {} export declare class Base extends Middle',
+      'base.d.ts',
+      'export declare class Parent { p: string }',
+    ],
+    [
+      'an indirect merged interface base',
+      'import { Parent } from "./base"; interface Middle extends Parent {} export interface Base extends Middle {} export declare class Base',
+      'base.d.ts',
+      'export interface Parent { p: string }',
+    ],
+    [
+      'a relative import beside a resolved merged interface',
+      'import { Parent } from "./base"; interface Local { r?: string } export interface Base extends Local {} export declare class Base extends Parent',
+      'base.d.ts',
+      'export declare class Parent { p: string }',
+    ],
+  ].map(
+    ([name, declaration, dependency, support]): PolicyFixture => [
+      `unresolved base from ${name} redeclares a field`,
+      pair((m) => `${declaration} { ${m} }`, '', 'p: string'),
+      'import { Base } from "./api"; const value: Base = { p: "" }',
+      'minor',
+      [],
+      'index.d.ts',
+      { [dependency]: support },
+    ],
+  ),
+  [
+    'unresolved package base gains a new required field',
+    pair(
+      (m) =>
+        `import { Parent } from "missing-pkg"; export declare class Base extends Parent { ${m} }`,
+      '',
+      'q: string',
+    ),
+    'import { Base } from "./api"; const value: Base = { p: "" }',
+    'minor',
+    [2741],
+    'index.d.ts',
+    {
+      'missing-pkg.d.ts':
+        'declare module "missing-pkg" { export class Parent { p: string } }',
+    },
+  ],
+  [
+    'unresolved Error base gains an abstract field',
+    pair(
+      (m) => `export declare abstract class XError extends Error { ${m} }`,
+      '',
+      'abstract name: string',
+    ),
+    'import { XError } from "./api"; class Existing extends XError {}',
+    'minor',
+    [2515],
+  ],
+  [
+    'unresolved any base gains a new required field',
+    pair(
+      (m) =>
+        `declare const Parent: new () => any; export declare class Base extends Parent { ${m} }`,
+      '',
+      'q: string',
+    ),
+    'import { Base } from "./api"; const value: Base = {}',
+    'minor',
+    [2741],
+  ],
+]
+
+const policyFixtures: PolicyFixture[] = [
+  ...unresolvedBaseFixtures,
+  ...subclassRedeclarationFixtures,
+  [
+    'named subclass restates an inherited optional abstract field',
+    pair(
+      (m) =>
+        `declare abstract class Parent { abstract p?: string } export declare abstract class Base extends Parent { ${m} }`,
+      '',
+      'abstract p?: string',
+    ),
+    'import { Base } from "./api"; class Existing extends Base { p = "" }; const value: Base = {}',
+    'minor',
+  ],
+  ...(['index.d.ts', 'index.ts'] as const).map(
+    (filename): PolicyFixture => [
+      `class redeclares a merged interface field in ${filename}`,
+      pair(
+        (m) =>
+          `export interface Client { p: string } export ${filename === 'index.d.ts' ? 'declare ' : ''}class Client { ${m} }`,
+        '',
+        filename === 'index.d.ts' ? 'p: string' : 'declare p: string',
+      ),
+      'import { Client } from "./api"; const value: Client = { p: "" }; function write(client: Client) { client.p = "new" }',
+      'minor',
+      [],
+      filename,
+    ],
+  ),
+  [
+    'enum member addition',
+    pair((member) => n(`enum Result { Stable ${member} }`), '', ', Added'),
+    take(
+      'function assertNever(value: never): never { throw value } function read(value: API.Result) { switch (value) { case API.Result.Stable: return; default: return assertNever(value) } }',
+    ),
+    'minor',
+    [2345],
+  ],
+  [
+    'optional interface property addition',
+    pair((member) => n(shape(member)), '', 'label?: string'),
+    take('const shape: API.Shape = {}'),
+    'none',
+  ],
+  [
+    'namespace member addition',
+    pair(
+      (member) => n(`interface Shape {} const stable: string; ${member}`),
+      '',
+      'const key: string',
+    ),
+    take('const shape: API.Shape = {}'),
+    'minor',
+  ],
+  [
+    'runtime export added to a type-only export',
+    pair(
+      (modifier) =>
+        `declare class Shape { id: string } export ${modifier}{ Shape };`,
+      'type ',
+      '',
+    ),
+    'import type { Shape } from "./api"; const shape: Shape = { id: "shape" }',
+    'minor',
+  ],
+  [
+    'optional class property addition',
+    pair((member) => n(`class Shape { ${member} }`), '', 'label?: string'),
+    take('const shape: API.Shape = {}'),
+    'minor',
+  ],
+  [
+    'concrete class method addition',
+    pair((member) => n(`class Shape { ${member} }`), '', 'run(): void'),
+    take('const shape: API.Shape = {}'),
+    'minor',
+    [2741],
+  ],
+  [
+    'unchanged public alias target',
+    [
+      n('enum A { Value } enum B { Value } export { A, B, A as Key };'),
+      n('enum A { Value } enum B { Value } export { B, A, A as Key };'),
+    ],
+    take('const value: API.A = API.Key.Value'),
+    'none',
+  ],
+  [
+    'enum alias retargeting without another public target path',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Key };',
+      'declare enum A { Value } declare enum B { Value } export { B as Key };',
+    ],
+    'import { Key } from "./api"; const value: Key = Key.Value',
+    'none',
+  ],
+  [
+    'all public enum aliases retarget together',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Left, A as Right };',
+      'declare enum A { Value } declare enum B { Value } export { B as Left, B as Right };',
+    ],
+    'import { Left, Right } from "./api"; const value: Left = Right.Value',
+    'none',
+  ],
+  [
+    'private enum targets swap between public aliases',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Left, B as Right };',
+      'declare enum A { Value } declare enum B { Value } export { B as Left, A as Right };',
+    ],
+    'import { Left, Right } from "./api"; const left: Left = Left.Value; const right: Right = Right.Value',
+    'none',
+  ],
+  [
+    'nested private enum targets swap between public aliases',
+    [
+      'export declare namespace API { enum A { Value } enum B { Value } export { A as Left, B as Right }; }',
+      'export declare namespace API { enum A { Value } enum B { Value } export { B as Left, A as Right }; }',
+    ],
+    'import { API } from "./api"; const left: API.Left = API.Left.Value; const right: API.Right = API.Right.Value',
+    'none',
+  ],
+  [
+    'private enum targets cycle across three public aliases',
+    [
+      'declare enum A { Value } declare enum B { Value } declare enum C { Value } export { A as One, B as Two, C as Three };',
+      'declare enum A { Value } declare enum B { Value } declare enum C { Value } export { B as One, C as Two, A as Three };',
+    ],
+    'import { One, Two, Three } from "./api"; const one: One = One.Value; const two: Two = Two.Value; const three: Three = Three.Value',
+    'none',
+  ],
+  [
+    'two public enum alias groups swap private targets',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Left, A as AlsoLeft, B as Right, B as AlsoRight };',
+      'declare enum A { Value } declare enum B { Value } export { B as Left, B as AlsoLeft, A as Right, A as AlsoRight };',
+    ],
+    'import { Left, AlsoLeft, Right, AlsoRight } from "./api"; const left: Left = AlsoLeft.Value; const right: Right = AlsoRight.Value',
+    'none',
+  ],
+  [
+    'enum retargeting inside an inaccessible namespace',
+    [
+      'export declare namespace API { const ok: 0; namespace Hidden { enum A { X } enum B { X } export { A, B, A as Key }; } export { ok }; }',
+      'export declare namespace API { const ok: 0; namespace Hidden { enum A { X } enum B { X } export { A, B, B as Key }; } export { ok }; }',
+    ],
+    'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Hidden is private\nAPI.Hidden.Key.X',
+    'none',
+  ],
+  [
+    'private class and enum bindings rename together',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key };',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key };',
+    ],
+    'import { Widget, Key } from "./api"; const widget: Widget = new Widget(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'self-referencing private class and enum bindings rename together',
+    [
+      'declare class C { private brand; clone(): C } declare const enum E { X } export { C as Widget, E as Key };',
+      'declare class D { private brand; clone(): D } declare const enum F { X } export { D as Widget, F as Key };',
+    ],
+    'import { Widget, Key } from "./api"; const widget = new Widget(); const clone: Widget = widget.clone(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'private unique symbol and enum bindings rename together',
+    [
+      'declare const a: unique symbol; declare const enum E { X } export { a as token, E as Key };',
+      'declare const b: unique symbol; declare const enum F { X } export { b as token, F as Key };',
+    ],
+    'import { token, Key } from "./api"; const value: typeof token = token; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'private enum rename with stable public aliases',
+    [
+      'declare enum E { X } export { E as One, E as Two, E as Three, E as Four };',
+      'declare enum F { X } export { F as One, F as Two, F as Three, F as Four };',
+    ],
+    'import { One, Two, Three, Four } from "./api"; const one: One = Two.X; const three: Three = Four.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable factory return',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key }; export declare function make(): C;',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key }; export declare function make(): D;',
+    ],
+    'import { Widget, Key, make } from "./api"; const widget: Widget = make(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable interface property',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key }; export interface Shape { p: C }',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key }; export interface Shape { p: D }',
+    ],
+    'import { Widget, Key, Shape } from "./api"; const shape: Shape = { p: new Widget() }; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable derived class',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key }; export declare class Child extends C {}',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key }; export declare class Child extends D {}',
+    ],
+    'import { Widget, Key, Child } from "./api"; const widget: Widget = new Child(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a renamed function alias',
+    [
+      'declare class C { private brand } declare const enum E { X } declare function f(): C; export { C as Widget, E as Key, f as make };',
+      'declare class D { private brand } declare const enum F { X } declare function g(): D; export { D as Widget, F as Key, g as make };',
+    ],
+    'import { Widget, Key, make } from "./api"; const widget: Widget = make(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a renamed namespace alias',
+    [
+      'declare class C { private brand } declare const enum E { X } declare namespace N { function make(): C } export { C as Widget, E as Key, N as API };',
+      'declare class D { private brand } declare const enum F { X } declare namespace M { function make(): D } export { D as Widget, F as Key, M as API };',
+    ],
+    'import { Widget, Key, API } from "./api"; const widget: Widget = API.make(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed unique symbol rename preserves a stable exported value',
+    [
+      'declare const a: unique symbol; declare const enum E { X } export { a as token, E as Key }; export declare const value: typeof a;',
+      'declare const b: unique symbol; declare const enum F { X } export { b as token, F as Key }; export declare const value: typeof b;',
+    ],
+    'import { token, Key, value } from "./api"; const result: typeof token = value; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed unique symbol rename preserves a computed property',
+    [
+      'declare const a: unique symbol; declare const enum E { X } export { a as token, E as Key }; export interface Box { [a]: string }',
+      'declare const b: unique symbol; declare const enum F { X } export { b as token, F as Key }; export interface Box { [b]: string }',
+    ],
+    'import { token, Key, Box } from "./api"; const result: Box = { [token]: "ok" }; const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'mixed private renames preserve a stable enum return',
+    [
+      'declare class C { private brand } declare enum E { X } export { C as Widget, E as Key }; export declare function get(): E;',
+      'declare class D { private brand } declare enum F { X } export { D as Widget, F as Key }; export declare function get(): F;',
+    ],
+    'import { Widget, Key, get } from "./api"; const widget: Widget = new Widget(); const value: Key = get()',
+    'none',
+  ],
+  [
+    'nested private class binding rename',
+    [
+      'export declare namespace API { export namespace Outer { class C { private brand } export { C as Widget } } }',
+      'export declare namespace API { export namespace Outer { class D { private brand } export { D as Widget } } }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Widget = new API.Outer.Widget()',
+    'none',
+  ],
+  [
+    'nested private class binding rename below an aliased namespace',
+    [
+      'export declare namespace API { namespace N { class C { private brand } export { C as Widget } } export { N as Outer } }',
+      'export declare namespace API { namespace N { class D { private brand } export { D as Widget } } export { N as Outer } }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Widget = new API.Outer.Widget()',
+    'none',
+  ],
+  [
+    'nested private class binding rename below an import-equals namespace',
+    [
+      'export declare namespace API { namespace N { class C { private brand } export { C as Widget } } export import Outer = N }',
+      'export declare namespace API { namespace N { class D { private brand } export { D as Widget } } export import Outer = N }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Widget = new API.Outer.Widget()',
+    'none',
+  ],
+  [
+    'nested private unique symbol binding rename',
+    [
+      'export declare namespace API { export namespace Outer { const a: unique symbol; export { a as token } } }',
+      'export declare namespace API { export namespace Outer { const b: unique symbol; export { b as token } } }',
+    ],
+    'import { API } from "./api"; const value: typeof API.Outer.token = API.Outer.token',
+    'none',
+  ],
+  ...inaccessibleClassFixtures,
+  [
+    'default class redeclares an inherited property with the same type',
+    [
+      'declare class Parent { p: string } export default class Child extends Parent {}',
+      'declare class Parent { p: string } export default class Child extends Parent { p: string }',
+    ],
+    'import Child from "./api"; const shape: Child = { p: "x" }; const value: string = new Child().p; class Existing extends Child { p = "x" }',
+    'minor',
+  ],
+  [
+    'default abstract class redeclares an inherited abstract method',
+    [
+      'declare abstract class Parent { abstract run(): void } export default abstract class Child extends Parent {}',
+      'declare abstract class Parent { abstract run(): void } export default abstract class Child extends Parent { abstract run(): void }',
+    ],
+    'import Child from "./api"; class Existing extends Child { run() {} }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited equivalent union alias',
+    [
+      "type A = 'x' | 'y'; type B = 'x' | 'y'; declare class Parent { p: A } export default class Child extends Parent {}",
+      "type A = 'x' | 'y'; type B = 'x' | 'y'; declare class Parent { p: A } export default class Child extends Parent { p: B }",
+    ],
+    'import Child from "./api"; const shape: Child = { p: "x" }; new Child().p = "y"; class Existing extends Child { p: "x" | "y" = "x" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited equivalent intersection alias',
+    [
+      'type A = { x: string } & { y: number }; type B = { x: string } & { y: number }; declare class Parent { p: A } export default class Child extends Parent {}',
+      'type A = { x: string } & { y: number }; type B = { x: string } & { y: number }; declare class Parent { p: A } export default class Child extends Parent { p: B }',
+    ],
+    'import Child from "./api"; const shape: Child = { p: { x: "x", y: 1 } }; const x: string = new Child().p.x; const y: number = new Child().p.y',
+    'minor',
+  ],
+  [
+    'default abstract class redeclares a method with a renamed parameter',
+    [
+      'declare abstract class Parent { abstract run(x: string): void } export default abstract class Child extends Parent {}',
+      'declare abstract class Parent { abstract run(x: string): void } export default abstract class Child extends Parent { abstract run(y: string): void }',
+    ],
+    'import Child from "./api"; class Existing extends Child { run(x: string) {} } declare const child: Child; child.run("")',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited hyphenated property',
+    [
+      "declare class Parent { 'x-y': string } export default class Child extends Parent {}",
+      "declare class Parent { 'x-y': string } export default class Child extends Parent { 'x-y': string }",
+    ],
+    'import Child from "./api"; const value: Child = { "x-y": "" }; class Existing extends Child { "x-y" = "" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited quoted property',
+    [
+      'declare class Parent { "key": string } export default class Child extends Parent {}',
+      'declare class Parent { "key": string } export default class Child extends Parent { "key": string }',
+    ],
+    'import Child from "./api"; const value: Child = { key: "" }; class Existing extends Child { key = "" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited computed numeric property',
+    [
+      'declare class Parent { [1]: string } export default class Child extends Parent {}',
+      'declare class Parent { [1]: string } export default class Child extends Parent { [1]: string }',
+    ],
+    'import Child from "./api"; const value: Child = { 1: "" }; class Existing extends Child { 1 = "" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited unique symbol property',
+    [
+      'export declare const key: unique symbol; declare class Parent { [key]: string } export default class Child extends Parent {}',
+      'export declare const key: unique symbol; declare class Parent { [key]: string } export default class Child extends Parent { [key]: string }',
+    ],
+    'import Child, { key } from "./api"; const value: Child = { [key]: "" }; class Existing extends Child { [key] = "" }',
+    'minor',
+  ],
+]
+
 const compatibleFixtures: Fixture[] = [
+  ...[
+    ['a trailing semicolon', 'string', 'string;', 'string', '""'],
+    ['an inline comment', 'string', '/* UTF-8 */ string', 'string', '""'],
+    ['a parenthesized type', 'string', '(string)', 'string', '""'],
+    ['generic array syntax', 'string[]', 'Array<string>', 'string[]', '[]'],
+  ].map(
+    ([edit, before, after, type, initializer]): Fixture => [
+      `an abstract property uses ${edit}`,
+      pair(
+        (m) => `export abstract class Base { abstract p: ${m} }`,
+        before,
+        after,
+      ),
+      `import { Base } from './api'; class Existing extends Base { p: ${type} = ${initializer} }; export const value: ${type} = new Existing().p`,
+      'index.ts',
+    ],
+  ),
   [
     'an export assignment target is privately renamed with its self reference',
     [
@@ -2276,17 +3097,26 @@ function compile(sources: Record<string, string>, emitDeclaration = false) {
   return program
 }
 
-function consumerErrors(source: string, consumer: string, filename: string) {
+function consumerErrors(
+  source: string,
+  consumer: string,
+  filename: string,
+  extraFiles: Record<string, string> = {},
+) {
   let declarations = source
   if (filename === 'index.ts') {
-    const program = compile({ 'api.ts': source }, true)
+    const program = compile({ ...extraFiles, 'api.ts': source }, true)
     const emit = program.emit(undefined, (_, text) => {
       declarations = text
     })
     expect(emit.emitSkipped).toBe(false)
     expect(declarations).not.toBe(source)
   }
-  const program = compile({ 'api.d.ts': declarations, 'consumer.ts': consumer })
+  const program = compile({
+    ...extraFiles,
+    'api.d.ts': declarations,
+    'consumer.ts': consumer,
+  })
   const consumerFile = program.getSourceFile('/fixtures/consumer.ts')!
   const diagnostics = ts.getPreEmitDiagnostics(program)
   expect(
@@ -2311,6 +3141,76 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+it.each([
+  {
+    name: 'a named class',
+    declarations: pair(
+      (m) => `export declare abstract class Base { ${m} }`,
+      'abstract p: string',
+    ),
+    consumer:
+      'import { Base } from "./api"; export function write(x: Base) { x.p = "" }',
+  },
+  {
+    name: 'an optional property',
+    declarations: pair(
+      (m) => `export declare abstract class Base { ${m} }`,
+      'abstract p?: string',
+    ),
+    consumer:
+      'import { Base } from "./api"; export function write(x: Base) { x.p = "" }',
+  },
+  {
+    name: 'a default-exported class',
+    declarations: pair(
+      (m) => `export default abstract class Base { ${m} }`,
+      'abstract p: string',
+    ),
+    consumer:
+      'import Base from "./api"; export function write(x: Base) { x.p = "" }',
+  },
+  {
+    name: 'a class in a namespace',
+    declarations: pair(
+      (m) => n(`abstract class Base { ${m} }`),
+      'abstract p: string',
+    ),
+    consumer: take('export function write(x: API.Base) { x.p = "" }'),
+  },
+])(
+  'the write-only policy rates abstract property removal as major for $name',
+  ({ declarations: [before, after], consumer }) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([2339])
+    const result = analyzeChanges(before!, after!, ts, {
+      policy: semverWriteOnlyPolicy,
+    })
+    expect(result.releaseType).toBe('major')
+  },
+)
+
+it.each(policyFixtures)(
+  '%s keeps the established release recommendation',
+  (
+    _,
+    [before, after],
+    consumer,
+    expectedRelease,
+    expectedDiagnostics = [],
+    filename = 'index.d.ts',
+    extraFiles,
+  ) => {
+    expect(consumerErrors(before!, consumer, filename, extraFiles)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename, extraFiles)).toEqual(
+      expectedDiagnostics,
+    )
+    const result = analyzeChanges(before!, after!, ts, {
+      parseOptions: { filename },
+    })
+    expect(result.releaseType).toBe(expectedRelease)
   },
 )
 

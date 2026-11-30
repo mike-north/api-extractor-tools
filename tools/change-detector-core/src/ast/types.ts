@@ -653,4 +653,7 @@ export interface DiffContext {
 
   /** Map from node paths to ts.Symbol for type lookups */
   newSymbols: Map<string, import('typescript').Symbol>
+
+  /** Paths reachable through the new module's public exports. */
+  newPublicPaths?: ReadonlySet<string>
 }

@@ -102,14 +102,14 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('major'),
   )
 
-  // Required interface member addition - breaking for implementers
+  // Required structural or abstract member addition - breaking for consumers
   .addRule(
     rule('required-member-addition')
       .nested(true)
       .action('added')
       .hasTag('now-required')
       .rationale(
-        'Adding required interface members breaks existing implementers',
+        'Adding required structural or abstract members breaks existing consumers',
       )
       .returns('major'),
   )
