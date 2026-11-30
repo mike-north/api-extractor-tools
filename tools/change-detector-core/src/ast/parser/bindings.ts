@@ -2,6 +2,17 @@ import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
 import { getDeclarationIdentifier } from './declaration-extraction.js'
+import { createDeclarationTypeResolver } from './member-types.js'
+
+type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
+const declarationTypes = new WeakMap<
+  DeclarationNode,
+  () => string | undefined
+>()
+
+export function declarationType(node: DeclarationNode): string | undefined {
+  return declarationTypes.get(node)?.()
+}
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
@@ -217,6 +228,8 @@ export function bindDeclarations(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ) {
+  const resolveType = createDeclarationTypeResolver(checker, tsModule)
+  const containers = new Map<number, ts.Declaration>()
   const byName = new Map<number, BoundNode>()
   const scopedDeclarations = new Set<BoundNode>()
   function index(node: AnalyzableNode, inScope: boolean): void {
@@ -225,7 +238,28 @@ export function bindDeclarations(
       ast &&
       (getDeclarationIdentifier(ast) ??
         ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast))
-    if (name) byName.set(name.range[0], node)
+    if (name) {
+      const offset = name.range[0]
+      byName.set(offset, node)
+      if (
+        ast &&
+        (node.kind === 'class' ||
+          node.kind === 'interface' ||
+          node.kind === 'enum' ||
+          node.kind === 'namespace' ||
+          node.kind === 'type-alias')
+      ) {
+        declarationTypes.set(ast, () => {
+          const declaration = containers.get(offset)
+          if (!declaration) return undefined
+          try {
+            return resolveType(declaration)
+          } catch {
+            return undefined
+          }
+        })
+      }
+    }
     if (inScope) scopedDeclarations.add(node)
     for (const child of node.children.values()) {
       index(child, node.kind === 'namespace')
@@ -238,6 +272,16 @@ export function bindDeclarations(
   const symbols = new Map<BoundNode, ts.Symbol>()
   function visit(declaration: ts.Node): void {
     const name = (declaration as ts.NamedDeclaration).name
+    if (
+      name &&
+      (tsModule.isClassDeclaration(declaration) ||
+        tsModule.isInterfaceDeclaration(declaration) ||
+        tsModule.isModuleDeclaration(declaration) ||
+        tsModule.isEnumDeclaration(declaration) ||
+        tsModule.isTypeAliasDeclaration(declaration))
+    ) {
+      containers.set(name.getStart(sourceFile), declaration)
+    }
     const node = name && byName.get(name.getStart(sourceFile))
     if (node) {
       if (scopedDeclarations.has(node)) {

@@ -17,6 +17,7 @@ import {
   processStatement,
   type InsertDeclaration,
 } from './declaration-extraction.js'
+import { rememberSourceTokens } from './source-location.js'
 import {
   bindDeclarationIdentity,
   bindDeclarations,
@@ -78,6 +79,7 @@ function parseDeclarations(
     const ast = parse(source, {
       loc: true,
       range: true,
+      tokens: true,
       // Don't throw on recoverable errors
       errorOnUnknownASTType: false,
     })
@@ -93,6 +95,16 @@ function parseDeclarations(
         insert,
       )
     }
+
+    // Retain source tokens for every declaration before typed analysis composes
+    // repeated namespace blocks and rebases their nested declarations.
+    const sourceTokens = { source, tokens: ast.tokens }
+    function rememberNestedSourceTokens(node: AnalyzableNode): void {
+      if (node.astNode) rememberSourceTokens(node.astNode, sourceTokens)
+      for (const child of node.children.values())
+        rememberNestedSourceTokens(child)
+    }
+    for (const node of nodes.values()) rememberNestedSourceTokens(node)
   } catch (e) {
     errors.push(`Parse error: ${e instanceof Error ? e.message : String(e)}`)
   }
