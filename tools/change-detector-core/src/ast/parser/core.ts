@@ -13,14 +13,17 @@ import type {
   ModuleAnalysisWithTypes,
   ParseOptions,
 } from '../types.js'
-import { processStatement } from './declaration-extraction.js'
+import {
+  finalizeOverloads,
+  processStatement,
+} from './declaration-extraction.js'
 import {
   bindDeclarationIdentity,
   bindDeclarations,
-  exportPath,
   isShadowedLocal,
   resolveExport,
 } from './bindings.js'
+import { exportPath, memberDisplayPath } from './source-location.js'
 
 // Keep array syntax resolvable in the virtual program without loading libraries from disk.
 const virtualLib = `
@@ -51,6 +54,14 @@ export function parseModule(
   source: string,
   options: ParseOptions = {},
 ): ModuleAnalysis {
+  return parseDeclarations(source, options)
+}
+
+function parseDeclarations(
+  source: string,
+  options: ParseOptions,
+  computedNames?: ReadonlyMap<number, string>,
+): ModuleAnalysis {
   const { filename = 'input.d.ts', extractMetadata = true } = options
 
   const nodes = new Map<string, AnalyzableNode>()
@@ -71,7 +82,14 @@ export function parseModule(
 
     // Process all top-level statements
     for (const statement of ast.body) {
-      processStatement(source, statement, undefined, extractMetadata, nodes)
+      processStatement(
+        source,
+        statement,
+        undefined,
+        extractMetadata,
+        nodes,
+        computedNames,
+      )
     }
 
     // Identify exports
@@ -86,18 +104,13 @@ export function parseModule(
 
     // Also recursively add nested nodes to the flat map
     function addNestedNodes(node: AnalyzableNode): void {
-      for (const [key, child] of node.children) {
-        const path =
-          child.modifiers.has('static') &&
-          node.children.has(child.name) &&
-          key !== child.name
-            ? `${node.path}.${key}`
-            : child.path
-        nodes.set(path, child)
+      finalizeOverloads(node)
+      for (const child of node.children.values()) {
+        nodes.set(memberDisplayPath(child), child)
         addNestedNodes(child)
       }
     }
-    for (const [, node] of nodes) {
+    for (const node of [...nodes.values()]) {
       addNestedNodes(node)
     }
   } catch (e) {
@@ -119,7 +132,8 @@ function rebaseExport(
   const path =
     parent === undefined || parentIsNamespace
       ? exportPath(name, parent) + suffix
-      : `${parent}.${name}`
+      : parent +
+        (node.parent ? node.path.slice(node.parent.length) : `.${name}`)
   const children = new Map<string, AnalyzableNode>()
   if (node.astNode && ancestors.has(node.astNode))
     return { ...node, name, path, parent, children }
@@ -224,9 +238,6 @@ export function parseModuleWithTypes(
 ): ModuleAnalysisWithTypes {
   const { filename = 'input.d.ts' } = options
 
-  // First, get the basic AST analysis
-  const basicAnalysis = parseModule(source, options)
-
   // Create a TypeScript program for type resolution
   const toVirtualPath = (path: string) =>
     tsModule.resolveTripleslashReference(path, '/input.d.ts')
@@ -276,6 +287,21 @@ export function parseModuleWithTypes(
 
   const checker = program.getTypeChecker()
   const sourceFile = program.getSourceFile(filename)
+  const computedNames = new Map<number, string>()
+  function collectComputedNames(node: ts.Node): void {
+    if (tsModule.isComputedPropertyName(node)) {
+      const type = checker.getTypeAtLocation(node.expression)
+      if (type.isStringLiteral() || type.isNumberLiteral()) {
+        computedNames.set(
+          node.expression.getStart(sourceFile),
+          String(type.value),
+        )
+      }
+    }
+    tsModule.forEachChild(node, collectComputedNames)
+  }
+  if (sourceFile && source.includes('[')) collectComputedNames(sourceFile)
+  const basicAnalysis = parseDeclarations(source, options, computedNames)
   const symbols = new Map<string, ts.Symbol>()
 
   // Map AST nodes to TypeScript symbols

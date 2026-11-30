@@ -69,13 +69,6 @@ export function bindDeclarationIdentity(
   node[identity] = { path, nominal }
 }
 
-export function exportPath(name: string, parent?: string): string {
-  if (/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) {
-    return parent ? `${parent}.${name}` : name
-  }
-  return `${parent ?? ''}[${JSON.stringify(name)}]`
-}
-
 export function resolveExport(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,

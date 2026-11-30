@@ -9,7 +9,7 @@ import type {
   DiffOptions,
   DiffContext,
 } from '../types.js'
-import { matchNodes } from './matching.js'
+import { classMemberKey, indexClassMembers, matchNodes } from './matching.js'
 import {
   nodeKindToTarget,
   createSimpleDescriptor,
@@ -17,6 +17,7 @@ import {
   describeUnchanged,
 } from './change-classification.js'
 import { withChangeDetails } from './change-details.js'
+import { memberDisplayPath } from '../parser/source-location.js'
 
 /**
  * Detects changes in nested members (properties, methods, etc.).
@@ -38,17 +39,27 @@ export function detectNestedChanges(
 ): ApiChange[] {
   const changes: ApiChange[] = []
   const newAncestors = [...ancestors, oldNode.path]
+  const classMembers = oldNode.kind === 'class' && newNode.kind === 'class'
 
   // Match children
   const { matched, removed, added } = matchNodes(
     oldNode.children,
     newNode.children,
-    oldNode.kind === 'class' && newNode.kind === 'class',
+    classMembers,
   )
 
   // Process removed members
   for (const child of removed) {
     const target = nodeKindToTarget(child.kind)
+    const hasInstanceCounterpart =
+      classMembers &&
+      child.modifiers.has('static') &&
+      oldNode.children.get(child.name)?.modifiers.has('static') === false
+    const label = hasInstanceCounterpart
+      ? 'Static member'
+      : memberDisplayPath(child) !== child.path
+        ? 'Instance member'
+        : 'Member'
     changes.push({
       descriptor: createSimpleDescriptor(target, 'removed'),
       path: child.path,
@@ -61,7 +72,7 @@ export function detectNestedChanges(
         depth: depth + 1,
         ancestors: newAncestors,
       },
-      explanation: `Member '${child.name}' removed from ${oldNode.kind} '${oldNode.name}'`,
+      explanation: `${label} '${child.name}' removed from ${oldNode.kind} '${oldNode.name}'`,
     })
   }
 
@@ -88,6 +99,75 @@ export function detectNestedChanges(
       },
       explanation: `Member '${child.name}' added to ${newNode.kind} '${newNode.name}'`,
     })
+  }
+
+  if (classMembers && (added.length || removed.length)) {
+    const oldSides = indexClassMembers(oldNode.children)
+    const newSides = indexClassMembers(newNode.children)
+    const additions = new Set(added)
+    const oppositeSide = (member: AnalyzableNode) =>
+      classMemberKey(member.name, !member.modifiers.has('static'))
+    const describeSideChange = (
+      before: AnalyzableNode,
+      after: AnalyzableNode,
+      explanation: string,
+    ) => {
+      // Top-level class members previously shared a single lookup by name.
+      const sameNameDetails = oldNode.parent
+        ? []
+        : [...describeChanges(before, after, context)]
+      changes.push(
+        withChangeDetails(
+          {
+            descriptor: {
+              target: nodeKindToTarget(before.kind),
+              action: 'modified',
+              aspect: 'staticness',
+              impact: 'unrelated',
+              tags: new Set(),
+            },
+            path: before.path,
+            nodeKind: before.kind,
+            oldNode: before,
+            newNode: after,
+            oldLocation: before.location,
+            newLocation: after.location,
+            nestedChanges: [],
+            context: {
+              isNested: true,
+              depth: depth + 1,
+              ancestors: newAncestors,
+            },
+            explanation,
+          },
+          sameNameDetails,
+        ),
+      )
+    }
+
+    // A same-name member on the other class side affects compatibility with subclasses.
+    for (const after of added) {
+      const before = oldSides.get(oppositeSide(after))
+      if (before) {
+        const side = after.modifiers.has('static') ? 'static' : 'instance'
+        describeSideChange(
+          before,
+          after,
+          `Added ${side} member '${after.path}' with the same name as '${before.path}'`,
+        )
+      }
+    }
+    for (const before of removed) {
+      const after = newSides.get(oppositeSide(before))
+      if (after && !additions.has(after)) {
+        const side = before.modifiers.has('static') ? 'static' : 'instance'
+        describeSideChange(
+          before,
+          after,
+          `Removed ${side} member '${before.path}' with the same name as '${after.path}'`,
+        )
+      }
+    }
   }
 
   // Process modified members

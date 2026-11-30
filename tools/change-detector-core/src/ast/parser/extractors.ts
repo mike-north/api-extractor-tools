@@ -107,9 +107,25 @@ export function extractSignatureInfo(
   }
 
   // Extract return type
-  let returnType = 'void'
-  if ('returnType' in node && node.returnType?.typeAnnotation) {
-    returnType = getNodeText(source, node.returnType.typeAnnotation)
+  const annotation =
+    'returnType' in node ? node.returnType?.typeAnnotation : undefined
+  const returnType = annotation ? getNodeText(source, annotation) : 'any'
+  let normalizedReturnType = returnType
+  if (
+    annotation?.type === AST_NODE_TYPES.TSTypePredicate &&
+    annotation.parameterName.type === AST_NODE_TYPES.Identifier
+  ) {
+    const name = annotation.parameterName
+    const parameter = parameters.find(
+      (parameter) => parameter.name === name.name,
+    )
+    if (parameter) {
+      const start = annotation.range[0]
+      normalizedReturnType =
+        returnType.slice(0, name.range[0] - start) +
+        parameter.normalizedName +
+        returnType.slice(name.range[1] - start)
+    }
   }
 
   // Build normalized signature
@@ -135,7 +151,7 @@ export function extractSignatureInfo(
     })
     .join(', ')
 
-  const normalized = `${typeParamStr}(${paramStr}): ${returnType}`
+  const normalized = `${typeParamStr}(${paramStr}): ${normalizedReturnType}`
 
   return {
     typeParameters,

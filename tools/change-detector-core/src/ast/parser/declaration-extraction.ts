@@ -6,22 +6,86 @@
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type { TSESTree } from '@typescript-eslint/typescript-estree'
 import type { AnalyzableNode, TypeInfo } from '../types.js'
-import { toSourceRange, getNodeText } from './source-location.js'
+import {
+  toSourceRange,
+  getNodeText,
+  exportPath,
+  markStaticCounterpart,
+} from './source-location.js'
 import { getNodeKind } from './node-kind.js'
 import { extractModifiers } from './modifiers.js'
 import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
 
 const implementation = Symbol('overload implementation')
+const lastCallable = Symbol('last callable declaration')
+const memberSpelling = Symbol('member key spelling')
 
 type CallableNode = AnalyzableNode & {
   [implementation]?: AnalyzableNode
+  [lastCallable]?: { node: AnalyzableNode; compareTogether: boolean }
+  [memberSpelling]?: Set<string>
 }
 
 export function overloadImplementation(
   node: CallableNode,
 ): AnalyzableNode | undefined {
   return node[implementation]
+}
+
+export function memberSpellings(
+  node: CallableNode,
+): ReadonlySet<string> | undefined {
+  return node[memberSpelling]
+}
+
+/** Provides the callable declaration used by the ordinary declaration comparison. */
+export function declarationForComparison(
+  node: CallableNode,
+  resolvedExport: boolean,
+): AnalyzableNode {
+  const last = node[lastCallable]
+  if (!last) return node
+  const modifiers = new Set(last.node.modifiers)
+  for (const modifier of [
+    'exported',
+    'default-export',
+    'type-only-export',
+  ] as const) {
+    if (node.modifiers.has(modifier)) modifiers.add(modifier)
+    else modifiers.delete(modifier)
+  }
+  const { typeInfo } = last.node
+  const body = overloadImplementation(node)
+  const signature =
+    last.compareTogether && body
+      ? `${node.typeInfo.signature}; ${body.typeInfo.signature}`
+      : node.typeInfo.signature
+  return {
+    ...node,
+    metadata: last.node.metadata,
+    modifiers,
+    astNode: last.node.astNode,
+    typeInfo: {
+      ...typeInfo,
+      signature:
+        resolvedExport || last.compareTogether ? signature : typeInfo.signature,
+      callSignatures: last.compareTogether
+        ? node.typeInfo.callSignatures
+        : typeInfo.callSignatures,
+    },
+  }
+}
+
+export function finalizeOverloads(node: CallableNode): void {
+  if (!node[lastCallable]) return
+  const signatures =
+    node.typeInfo.callSignatures ?? node.typeInfo.constructSignatures
+  if (signatures) {
+    node.typeInfo.signature = signatures
+      .map(({ normalized }) => normalized)
+      .join('; ')
+  }
 }
 
 /**
@@ -47,7 +111,7 @@ function getDeclarationName(node: TSESTree.Node): string | undefined {
 /**
  * Gets the name of an interface/class member.
  */
-function getMemberName(
+function getMemberSpelling(
   source: string,
   member: TSESTree.TypeElement | TSESTree.ClassElement,
 ): string | undefined {
@@ -70,11 +134,43 @@ function getMemberName(
   return undefined
 }
 
+function getMemberName(
+  source: string,
+  member: TSESTree.TypeElement | TSESTree.ClassElement,
+  spelling: string,
+  computedNames?: ReadonlyMap<number, string>,
+): string {
+  if (!('key' in member) || !member.key) return spelling
+  const { key } = member
+  if (
+    key.type === AST_NODE_TYPES.Literal &&
+    (typeof key.value === 'string' || typeof key.value === 'number')
+  ) {
+    return exportPath(String(key.value))
+  }
+  if (!member.computed) return spelling
+  if (
+    key.type === AST_NODE_TYPES.TemplateLiteral &&
+    key.expressions.length === 0
+  ) {
+    return exportPath(key.quasis[0]!.value.cooked ?? key.quasis[0]!.value.raw)
+  }
+  const name = computedNames?.get(key.range[0])
+  return name === undefined ? `[${getNodeText(source, key)}]` : exportPath(name)
+}
+
+function memberPath(parent: string, name: string): string {
+  return name.startsWith('[') && name !== '[index]'
+    ? `${parent}${name}`
+    : `${parent}.${name}`
+}
+
 /** Keeps all overload declarations on the callable node used for name lookup. */
 function setCallable(
   nodes: Map<string, AnalyzableNode>,
   key: string,
   node: AnalyzableNode,
+  compareTogether = false,
 ): void {
   const previous = nodes.get(key)
   const signatureKey =
@@ -97,21 +193,21 @@ function setCallable(
     ) &&
     !(ast && 'kind' in ast && (ast.kind === 'get' || ast.kind === 'set'))
   ) {
+    const callable: CallableNode = previous
+    callable[lastCallable] = { node, compareTogether }
+    for (const spelling of memberSpellings(node) ?? []) {
+      callable[memberSpelling]?.add(spelling)
+    }
     // A source implementation provides the body for the preceding overloads.
     if (
       ast?.type === AST_NODE_TYPES.FunctionDeclaration ||
       (ast?.type === AST_NODE_TYPES.MethodDefinition && ast.value.body)
     ) {
-      const callable: CallableNode = previous
       callable[implementation] = node
       return
     }
-    const callSignatures = [...oldSignatures, ...newSignatures]
-    previous.typeInfo = {
-      ...previous.typeInfo,
-      [signatureKey]: callSignatures,
-      signature: callSignatures.map(({ normalized }) => normalized).join('; '),
-    }
+    // Signature text is built once after all declarations have been collected.
+    oldSignatures.push(...newSignatures)
   } else {
     nodes.set(key, node)
   }
@@ -125,9 +221,10 @@ function processMember(
   member: TSESTree.TypeElement | TSESTree.ClassElement,
   parentPath: string,
   name: string,
+  spelling: string,
   extractMetadataOpt: boolean,
-): AnalyzableNode {
-  const path = `${parentPath}.${name}`
+): CallableNode {
+  const path = memberPath(parentPath, name)
   const kind = getNodeKind(member)
   const modifiers = extractModifiers(member, false, false)
   const metadata = extractMetadataOpt
@@ -205,6 +302,7 @@ function processMember(
     metadata,
     children: new Map(),
     astNode: member,
+    [memberSpelling]: new Set([spelling]),
   }
 }
 
@@ -218,6 +316,7 @@ function processDeclaration(
   isExported: boolean,
   isDefaultExport: boolean,
   extractMetadataOpt: boolean,
+  computedNames?: ReadonlyMap<number, string>,
 ): AnalyzableNode | undefined {
   const name = getDeclarationName(node)
   if (!name) {
@@ -271,35 +370,29 @@ function processDeclaration(
   }
 
   // Process children for container types
-  if (node.type === AST_NODE_TYPES.TSInterfaceDeclaration) {
+  if (
+    node.type === AST_NODE_TYPES.TSInterfaceDeclaration ||
+    node.type === AST_NODE_TYPES.ClassDeclaration
+  ) {
     for (const member of node.body.body) {
-      const memberName = getMemberName(source, member)
-      if (memberName) {
+      const spelling = getMemberSpelling(source, member)
+      if (spelling) {
+        const name = getMemberName(source, member, spelling, computedNames)
         const childNode = processMember(
           source,
           member,
           path,
-          memberName,
+          name,
+          spelling,
           extractMetadataOpt,
         )
-        setCallable(analyzableNode.children, memberName, childNode)
-      }
-    }
-  } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
-    for (const member of node.body.body) {
-      const memberName = getMemberName(source, member)
-      if (memberName) {
-        const childNode = processMember(
-          source,
-          member,
-          path,
-          memberName,
-          extractMetadataOpt,
+        const key = childNode.modifiers.has('static') ? `static ${name}` : name
+        setCallable(
+          analyzableNode.children,
+          key,
+          childNode,
+          node.type === AST_NODE_TYPES.ClassDeclaration && Boolean(parentPath),
         )
-        const key = childNode.modifiers.has('static')
-          ? `static ${memberName}`
-          : memberName
-        setCallable(analyzableNode.children, key, childNode)
       }
       if (
         member.type === AST_NODE_TYPES.MethodDefinition &&
@@ -333,16 +426,15 @@ function processDeclaration(
         }
       }
     }
-    if (!parentPath) {
-      // Keep name lookup for top-level static members with no instance counterpart.
-      for (const [key, member] of analyzableNode.children) {
-        if (
-          member.modifiers.has('static') &&
-          !analyzableNode.children.has(member.name)
-        ) {
-          analyzableNode.children.delete(key)
-          analyzableNode.children.set(member.name, member)
-        }
+    for (const [key, member] of analyzableNode.children) {
+      if (key === member.name || !member.modifiers.has('static')) continue
+      const instance = analyzableNode.children.get(member.name)
+      if (instance) {
+        markStaticCounterpart(instance)
+      } else if (!parentPath) {
+        // Preserve lookup by name when the static member has no instance counterpart.
+        analyzableNode.children.delete(key)
+        analyzableNode.children.set(member.name, member)
       }
     }
   } else if (node.type === AST_NODE_TYPES.TSEnumDeclaration) {
@@ -382,6 +474,7 @@ function processDeclaration(
             path,
             extractMetadataOpt,
             analyzableNode.children,
+            computedNames,
           )
         }
       }
@@ -400,6 +493,7 @@ export function processStatement(
   parentPath: string | undefined,
   extractMetadataOpt: boolean,
   outputMap: Map<string, AnalyzableNode>,
+  computedNames?: ReadonlyMap<number, string>,
 ): void {
   if (statement.type === AST_NODE_TYPES.ExportNamedDeclaration) {
     if (statement.declaration) {
@@ -409,6 +503,7 @@ export function processStatement(
         parentPath,
         extractMetadataOpt,
         outputMap,
+        computedNames,
       )
       // Mark the processed node(s) as exported
       // VariableDeclaration can have multiple declarators, so handle it specially
@@ -449,6 +544,7 @@ export function processStatement(
         true,
         true,
         extractMetadataOpt,
+        computedNames,
       )
       if (node?.kind === 'function') {
         setCallable(outputMap, node.name, node)
@@ -465,6 +561,7 @@ export function processStatement(
         false,
         false,
         extractMetadataOpt,
+        computedNames,
       )
       if (node) {
         // Check if the variable declaration has declare modifier
@@ -482,6 +579,7 @@ export function processStatement(
       false,
       false,
       extractMetadataOpt,
+      computedNames,
     )
     if (!node) return
     const previous = outputMap.get(node.name)
