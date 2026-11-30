@@ -30,7 +30,7 @@ import { sameDeclarationSpelling } from './member-syntax.js'
 import {
   prepareTypeParameterDefaultComparisons,
   prepareTypeParameterVarianceComparisons,
-  typeParameterDefaultsEquivalent,
+  typeParameterDefaultsIdentical,
 } from '../parser/core.js'
 import {
   changesBelowLimit,
@@ -143,7 +143,7 @@ function equivalentOldDefaultNodes(
         oldParameter.default === undefined ||
         newParameter?.default === undefined ||
         oldParameter.default === newParameter.default ||
-        typeParameterDefaultsEquivalent(newParameter) !== true
+        typeParameterDefaultsIdentical(newParameter) !== true
       ) {
         continue
       }

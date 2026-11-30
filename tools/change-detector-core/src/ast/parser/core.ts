@@ -45,12 +45,18 @@ const defaultComparisonResults = new WeakMap<
   TypeParameterInfo,
   boolean | undefined
 >()
+const defaultIdentityResults = new WeakMap<
+  TypeParameterInfo,
+  boolean | undefined
+>()
 const programTypeScriptModules = new WeakMap<ts.Program, typeof ts>()
 
 interface DefaultComparison {
   newTypeParameter: TypeParameterInfo
-  oldRendering?: RenderedType
+  oldRendering: RenderedType
   oldProbeText: string
+  fallbackProbeName?: string
+  fallbackProbeText?: string
   newDeclaration: ts.TypeParameterDeclaration
   probeName: string
 }
@@ -80,59 +86,6 @@ interface RenderedType {
   parts?: readonly (string | RenderedType)[] | null
   work: number
   complete?: boolean
-}
-
-/** Emits a self-contained structural probe for simple object types. */
-function simpleObjectProbeType(
-  type: ts.Type,
-  checker: ts.TypeChecker,
-  tsModule: typeof ts,
-): string | undefined {
-  if (
-    !(type.flags & tsModule.TypeFlags.Object) ||
-    type.getCallSignatures().length ||
-    type.getConstructSignatures().length ||
-    checker.getIndexInfosOfType(type).length
-  ) {
-    return undefined
-  }
-  const allowedNames = new Set([
-    'any',
-    'bigint',
-    'boolean',
-    'false',
-    'never',
-    'null',
-    'number',
-    'object',
-    'string',
-    'symbol',
-    'true',
-    'undefined',
-    'unknown',
-    'void',
-  ])
-  const members: string[] = []
-  for (const property of type.getProperties()) {
-    const declaration = property.valueDeclaration ?? property.declarations?.[0]
-    if (!declaration) return undefined
-    const propertyType = checker.typeToString(
-      checker.getTypeOfSymbolAtLocation(property, declaration),
-      declaration,
-      tsModule.TypeFormatFlags.NoTruncation |
-        tsModule.TypeFormatFlags.InTypeAlias,
-    )
-    const names = propertyType.match(/[A-Za-z_$][\w$]*/g) ?? []
-    if (names.some((name) => !allowedNames.has(name))) return undefined
-    const readonly =
-      tsModule.getCombinedModifierFlags(declaration) &
-      tsModule.ModifierFlags.Readonly
-    const optional = property.flags & tsModule.SymbolFlags.Optional ? '?' : ''
-    members.push(
-      `${readonly ? 'readonly ' : ''}${JSON.stringify(property.getName())}${optional}: ${propertyType};`,
-    )
-  }
-  return members.length ? `{ ${members.sort().join(' ')} }` : undefined
 }
 
 const maxRenderingWork = 16_384
@@ -197,12 +150,22 @@ function resolvedTypeRenderer(
       for (const constituent of type.types) parts.push(entryFor(constituent))
     } else if (type.flags & tsModule.TypeFlags.Object) {
       for (const member of members) {
+        const declaration = member.valueDeclaration ?? member.declarations?.[0]
+        const memberKind = declaration
+          ? tsModule.isMethodDeclaration(declaration) ||
+            tsModule.isMethodSignature(declaration)
+            ? 'method'
+            : tsModule.isPropertyDeclaration(declaration) ||
+                tsModule.isPropertySignature(declaration)
+              ? 'property'
+              : String(declaration.kind)
+          : undefined
         parts.push(
           JSON.stringify([
             member.getName(),
             member.flags & tsModule.SymbolFlags.Optional,
-            member.valueDeclaration &&
-              tsModule.getCombinedModifierFlags(member.valueDeclaration),
+            declaration && tsModule.getCombinedModifierFlags(declaration),
+            memberKind,
           ]),
           entryFor(checker.getTypeOfSymbol(member)),
         )
@@ -297,15 +260,26 @@ function resolvedTypeRenderer(
 }
 
 /** Compares complete renderings and reuses matching subgraphs across probes. */
-function renderingComparator() {
+function renderingComparator(tsModule: typeof ts) {
   const matched = new WeakMap<RenderedType, WeakSet<RenderedType>>()
-  return (left: RenderedType, right: RenderedType): boolean | undefined => {
+  return (
+    left: RenderedType,
+    right: RenderedType,
+    ignoreRootSyntax = false,
+  ): boolean | undefined => {
     const visited = new Map<RenderedType, Set<RenderedType>>()
-    const pending: [RenderedType, RenderedType][] = [[left, right]]
+    const pending: [RenderedType, RenderedType, boolean][] = [
+      [left, right, true],
+    ]
     let remaining = maxRenderingWork
     while (pending.length) {
-      const [a, b] = pending.pop()!
-      if (a === b || matched.get(a)?.has(b) || visited.get(a)?.has(b)) continue
+      const [a, b, root] = pending.pop()!
+      if (
+        a === b ||
+        (!ignoreRootSyntax && matched.get(a)?.has(b)) ||
+        visited.get(a)?.has(b)
+      )
+        continue
       const aParts = a.parts!
       const bParts = b.parts!
       if (aParts.length !== bParts.length) return false
@@ -314,21 +288,33 @@ function renderingComparator() {
       let partners = visited.get(a)
       if (!partners) visited.set(a, (partners = new Set()))
       partners.add(b)
-      for (const [index, part] of aParts.entries()) {
+      const firstIndex =
+        root &&
+        ignoreRootSyntax &&
+        aParts.length > 1 &&
+        bParts.length > 1 &&
+        a.type.flags & tsModule.TypeFlags.Object &&
+        b.type.flags & tsModule.TypeFlags.Object
+          ? 1
+          : 0
+      for (let index = firstIndex; index < aParts.length; index++) {
+        const part = aParts[index]!
         const other = bParts[index]!
         if (typeof part === 'string' || typeof other === 'string') {
           if (part !== other) return false
         } else {
-          pending.push([part, other])
+          pending.push([part, other, false])
         }
       }
     }
 
     // Pairs reached through back edges are only proven after all edges match.
-    for (const [entry, partners] of visited) {
-      let confirmed = matched.get(entry)
-      if (!confirmed) matched.set(entry, (confirmed = new WeakSet()))
-      for (const partner of partners) confirmed.add(partner)
+    if (!ignoreRootSyntax) {
+      for (const [entry, partners] of visited) {
+        let confirmed = matched.get(entry)
+        if (!confirmed) matched.set(entry, (confirmed = new WeakSet()))
+        for (const partner of partners) confirmed.add(partner)
+      }
     }
     return true
   }
@@ -362,7 +348,7 @@ export function prepareTypeParameterDefaultComparisons(
     newSource,
     tsModule,
   )
-  const renderingsMatch = renderingComparator()
+  const renderingsMatch = renderingComparator(tsModule)
   const pending: DefaultComparison[] = []
   const seen = new Set<TypeParameterInfo>()
   const usedNames = new Set<string>()
@@ -395,6 +381,7 @@ export function prepareTypeParameterDefaultComparisons(
       }
       seen.add(newTypeParameter)
       defaultComparisonResults.delete(newTypeParameter)
+      defaultIdentityResults.delete(newTypeParameter)
       const oldDeclaration = oldDeclarations.get(
         oldTypeParameter.location.start.offset,
       )
@@ -406,22 +393,13 @@ export function prepareTypeParameterDefaultComparisons(
         oldDeclaration.default,
       )
       const oldRendering = renderOld(oldType)
-      const structuralProbe = simpleObjectProbeType(
+      if (oldRendering === undefined) continue
+      const oldProbeText = formatAliasType(
         oldType,
         oldAnalysis.checker,
         tsModule,
+        oldTypeParameter.default,
       )
-      const oldProbeText =
-        structuralProbe ??
-        (oldRendering === undefined
-          ? undefined
-          : formatAliasType(
-              oldType,
-              oldAnalysis.checker,
-              tsModule,
-              oldTypeParameter.default,
-            ))
-      if (oldProbeText === undefined) continue
       const newRendering = renderNew(
         newAnalysis.checker.getTypeFromTypeNode(newDeclaration.default),
       )
@@ -431,16 +409,27 @@ export function prepareTypeParameterDefaultComparisons(
         renderingsMatch(oldRendering, newRendering) === true
       ) {
         defaultComparisonResults.set(newTypeParameter, true)
+        defaultIdentityResults.set(newTypeParameter, true)
         continue
       }
 
       let probeName = `__ApiExtractorToolsPreviousDefault${probeIndex++}`
       while (usedNames.has(probeName)) probeName += '_'
       usedNames.add(probeName)
+      let fallbackProbeName: string | undefined
+      const fallbackProbeText = oldTypeParameter.default
+      if (fallbackProbeText !== oldProbeText) {
+        fallbackProbeName = `${probeName}Spelling`
+        while (usedNames.has(fallbackProbeName)) fallbackProbeName += '_'
+        usedNames.add(fallbackProbeName)
+      }
       pending.push({
         newTypeParameter,
-        oldRendering: structuralProbe === undefined ? oldRendering : undefined,
+        oldRendering,
         oldProbeText,
+        fallbackProbeName,
+        fallbackProbeText:
+          fallbackProbeName === undefined ? undefined : fallbackProbeText,
         newDeclaration,
         probeName,
       })
@@ -470,7 +459,19 @@ export function prepareTypeParameterDefaultComparisons(
     ([offset, { parameters, comparisons }]) => ({
       offset,
       text: `${parameters.hasTrailingComma ? ' ' : ', '}${comparisons
-        .map(({ probeName, oldProbeText }) => `${probeName} = ${oldProbeText}`)
+        .flatMap(
+          ({
+            probeName,
+            oldProbeText,
+            fallbackProbeName,
+            fallbackProbeText,
+          }) => [
+            `${probeName} = ${oldProbeText}`,
+            ...(fallbackProbeName && fallbackProbeText
+              ? [`${fallbackProbeName} = ${fallbackProbeText}`]
+              : []),
+          ],
+        )
         .join(', ')}`,
     }),
   )
@@ -537,34 +538,50 @@ export function prepareTypeParameterDefaultComparisons(
         comparison.newDeclaration.getStart() + shift,
       )
       const previousDeclaration = probes.get(comparison.probeName)
+      const fallbackDeclaration = comparison.fallbackProbeName
+        ? probes.get(comparison.fallbackProbeName)
+        : undefined
       if (!currentDeclaration?.default || !previousDeclaration?.default) {
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        defaultIdentityResults.set(comparison.newTypeParameter, undefined)
         continue
       }
       const currentType = checker.getTypeFromTypeNode(
         currentDeclaration.default,
       )
-      const previousType = checker.getTypeFromTypeNode(
-        previousDeclaration.default,
+      const candidates = [previousDeclaration, fallbackDeclaration].flatMap(
+        (declaration) => {
+          if (!declaration?.default) return []
+          const type = checker.getTypeFromTypeNode(declaration.default)
+          const rendering = renderProbe(type)
+          return rendering ? [{ type, rendering }] : []
+        },
       )
-      const previousRendering = renderProbe(previousType)
-      if (
-        !previousRendering ||
-        (comparison.oldRendering &&
-          !renderingsMatch(comparison.oldRendering, previousRendering))
-      ) {
+      const currentRendering = renderProbe(currentType)
+      const preserved = candidates.find(
+        ({ rendering }) =>
+          renderingsMatch(comparison.oldRendering, rendering) === true ||
+          renderingsMatch(comparison.oldRendering, rendering, true) === true,
+      )
+      if (!currentRendering || !preserved) {
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        defaultIdentityResults.set(comparison.newTypeParameter, undefined)
         continue
       }
+      defaultIdentityResults.set(
+        comparison.newTypeParameter,
+        renderingsMatch(preserved.rendering, currentRendering, true),
+      )
       defaultComparisonResults.set(
         comparison.newTypeParameter,
-        checker.isTypeAssignableTo(currentType, previousType) &&
-          checker.isTypeAssignableTo(previousType, currentType),
+        checker.isTypeAssignableTo(currentType, preserved.type) &&
+          checker.isTypeAssignableTo(preserved.type, currentType),
       )
     }
   } catch {
     for (const { newTypeParameter } of pending) {
       defaultComparisonResults.set(newTypeParameter, undefined)
+      defaultIdentityResults.set(newTypeParameter, undefined)
     }
   }
 }
@@ -574,6 +591,13 @@ export function typeParameterDefaultsEquivalent(
   typeParameter: TypeParameterInfo,
 ): boolean | undefined {
   return defaultComparisonResults.get(typeParameter)
+}
+
+/** Returns whether a prepared type parameter default is rendering-identical. */
+export function typeParameterDefaultsIdentical(
+  typeParameter: TypeParameterInfo,
+): boolean | undefined {
+  return defaultIdentityResults.get(typeParameter)
 }
 
 function prepareEffectiveVariances(

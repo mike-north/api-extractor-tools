@@ -170,6 +170,38 @@ function genericConsumer(
 
 const breakingGenericFixtures: Fixture[] = [
   [
+    'an old private default gains a readonly property',
+    [
+      'declare namespace Hidden { export interface V { value: string } } export interface Shape<T = Hidden.V> { value: T }',
+      'export interface Shape<T = { readonly value: string }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; shape.value.value = "x"',
+  ],
+  [
+    'an any property in an old private default narrows to string',
+    [
+      'declare namespace Hidden { export interface V { value: any } } export interface Shape<T = Hidden.V> { value: T }',
+      'export interface Shape<T = { value: string }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; shape.value.value.run()',
+  ],
+  [
+    'an any property in an old private default narrows to unknown',
+    [
+      'declare namespace Hidden { export interface V { value: any } } export interface Shape<T = Hidden.V> { value: T }',
+      'export interface Shape<T = { value: unknown }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; shape.value.value.run()',
+  ],
+  [
+    'a required property in an old private default becomes optional',
+    [
+      'declare namespace Hidden { export interface V { value: string } } export interface Shape<T = Hidden.V> { value: T }',
+      'export interface Shape<T = { value?: string }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const length: number = shape.value.value.length',
+  ],
+  [
     'an incompatible default removes its old private namespace',
     [
       'declare namespace Hidden { export interface V { run(): void } } export interface Shape<T = Hidden.V> { value: T }',
