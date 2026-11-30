@@ -12,6 +12,18 @@ import { extractModifiers } from './modifiers.js'
 import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
 
+const implementation = Symbol('overload implementation')
+
+type CallableNode = AnalyzableNode & {
+  [implementation]?: AnalyzableNode
+}
+
+export function overloadImplementation(
+  node: CallableNode,
+): AnalyzableNode | undefined {
+  return node[implementation]
+}
+
 /**
  * Gets the name from a declaration node.
  */
@@ -58,6 +70,53 @@ function getMemberName(
   return undefined
 }
 
+/** Keeps all overload declarations on the callable node used for name lookup. */
+function setCallable(
+  nodes: Map<string, AnalyzableNode>,
+  key: string,
+  node: AnalyzableNode,
+): void {
+  const previous = nodes.get(key)
+  const signatureKey =
+    node.kind === 'construct-signature'
+      ? 'constructSignatures'
+      : 'callSignatures'
+  const oldSignatures = previous?.typeInfo[signatureKey]
+  const newSignatures = node.typeInfo[signatureKey]
+  const ast = node.astNode
+  const previousAst = previous?.astNode
+  if (
+    previous &&
+    previous.kind === node.kind &&
+    oldSignatures &&
+    newSignatures &&
+    !(
+      previousAst &&
+      'kind' in previousAst &&
+      (previousAst.kind === 'get' || previousAst.kind === 'set')
+    ) &&
+    !(ast && 'kind' in ast && (ast.kind === 'get' || ast.kind === 'set'))
+  ) {
+    // A source implementation provides the body for the preceding overloads.
+    if (
+      ast?.type === AST_NODE_TYPES.FunctionDeclaration ||
+      (ast?.type === AST_NODE_TYPES.MethodDefinition && ast.value.body)
+    ) {
+      const callable: CallableNode = previous
+      callable[implementation] = node
+      return
+    }
+    const callSignatures = [...oldSignatures, ...newSignatures]
+    previous.typeInfo = {
+      ...previous.typeInfo,
+      [signatureKey]: callSignatures,
+      signature: callSignatures.map(({ normalized }) => normalized).join('; '),
+    }
+  } else {
+    nodes.set(key, node)
+  }
+}
+
 /**
  * Processes an interface/class member into an AnalyzableNode.
  */
@@ -99,15 +158,10 @@ function processMember(
     member.type === AST_NODE_TYPES.MethodDefinition ||
     member.type === AST_NODE_TYPES.TSAbstractMethodDefinition
   ) {
-    // For MethodDefinition and TSAbstractMethodDefinition, the signature info
-    // is on the nested 'value' function expression
-    let sigSource = member as
-      | TSESTree.TSMethodSignature
-      | TSESTree.MethodDefinition
-    if ('value' in member && member.value) {
-      sigSource = member.value as unknown as TSESTree.TSMethodSignature
-    }
-    const sig = extractSignatureInfo(source, sigSource)
+    const sig = extractSignatureInfo(
+      source,
+      'value' in member ? member.value : member,
+    )
     const signature =
       member.kind === 'get'
         ? sig.returnType
@@ -122,6 +176,19 @@ function processMember(
     // Check for abstract modifier on TSAbstractMethodDefinition
     if (member.type === AST_NODE_TYPES.TSAbstractMethodDefinition) {
       modifiers.add('abstract')
+    }
+  } else if (
+    member.type === AST_NODE_TYPES.TSCallSignatureDeclaration ||
+    member.type === AST_NODE_TYPES.TSConstructSignatureDeclaration
+  ) {
+    const sig = extractSignatureInfo(source, member)
+    const raw = getNodeText(source, member)
+    typeInfo = {
+      signature: raw,
+      raw,
+      ...(member.type === AST_NODE_TYPES.TSConstructSignatureDeclaration
+        ? { constructSignatures: [sig] }
+        : { callSignatures: [sig] }),
     }
   } else {
     typeInfo = extractBasicTypeInfo(source, member)
@@ -215,7 +282,7 @@ function processDeclaration(
           memberName,
           extractMetadataOpt,
         )
-        analyzableNode.children.set(memberName, childNode)
+        setCallable(analyzableNode.children, memberName, childNode)
       }
     }
   } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
@@ -229,25 +296,10 @@ function processDeclaration(
           memberName,
           extractMetadataOpt,
         )
-        // Nested classes compare their members independently of the class body.
-        let key = memberName
-        if (parentPath) {
-          if (childNode.modifiers.has('static')) key = `static ${key}`
-          const existing = analyzableNode.children.get(key)
-          const previous = existing?.typeInfo.callSignatures
-          const current = childNode.typeInfo.callSignatures
-          if (previous && current) {
-            const callSignatures = [...previous, ...current]
-            childNode.typeInfo = {
-              ...childNode.typeInfo,
-              callSignatures,
-              signature: callSignatures
-                .map((signature) => signature.normalized)
-                .join('; '),
-            }
-          }
-        }
-        analyzableNode.children.set(key, childNode)
+        const key = childNode.modifiers.has('static')
+          ? `static ${memberName}`
+          : memberName
+        setCallable(analyzableNode.children, key, childNode)
       }
       if (
         member.type === AST_NODE_TYPES.MethodDefinition &&
@@ -278,6 +330,18 @@ function processDeclaration(
             children: new Map(),
             astNode: id,
           })
+        }
+      }
+    }
+    if (!parentPath) {
+      // Keep name lookup for top-level static members with no instance counterpart.
+      for (const [key, member] of analyzableNode.children) {
+        if (
+          member.modifiers.has('static') &&
+          !analyzableNode.children.has(member.name)
+        ) {
+          analyzableNode.children.delete(key)
+          analyzableNode.children.set(member.name, member)
         }
       }
     }
@@ -386,7 +450,9 @@ export function processStatement(
         true,
         extractMetadataOpt,
       )
-      if (node) {
+      if (node?.kind === 'function') {
+        setCallable(outputMap, node.name, node)
+      } else if (node) {
         outputMap.set(node.name, node)
       }
     }
@@ -431,6 +497,8 @@ export function processStatement(
       for (const modifier of namespace.modifiers)
         primary.modifiers.add(modifier)
       outputMap.set(node.name, primary)
+    } else if (node.kind === 'function') {
+      setCallable(outputMap, node.name, node)
     } else {
       outputMap.set(node.name, node)
     }

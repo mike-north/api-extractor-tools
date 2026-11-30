@@ -12,12 +12,14 @@ import type {
   ChangeTag,
   DiffContext,
   NodeKind,
+  SignatureInfo,
 } from '../types.js'
 import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChanges } from './type-parameter-changes.js'
 import type { ChangeDetail } from './change-details.js'
-import { sameTokens } from './syntax.js'
+import { sameTokens, tokenKey } from './syntax.js'
 import { declarationIdentity, hasNamespaceValue } from '../parser/bindings.js'
+import { overloadImplementation } from '../parser/declaration-extraction.js'
 
 const containerKinds = new Set<NodeKind>([
   'interface',
@@ -37,6 +39,43 @@ function sameHeritage(before: string[], after: string[]): boolean {
       ),
     )
   )
+}
+
+type SignatureGroups = Map<string, [SignatureInfo, ...SignatureInfo[]]>
+
+function groupSignatures(signatures: SignatureInfo[]): SignatureGroups {
+  const groups: SignatureGroups = new Map()
+  for (const signature of signatures) {
+    const key = tokenKey(
+      signature.normalized,
+      (text) => `interface Compared { method${text}\n}`,
+    )
+    const group = groups.get(key)
+    if (group) group.push(signature)
+    else groups.set(key, [signature])
+  }
+  return groups
+}
+
+function findOverloadParameterReordering(
+  before: SignatureGroups,
+  after: SignatureGroups,
+) {
+  for (const [key, signatures] of before) {
+    const matches = after.get(key)
+    if (!matches) continue
+    for (const signature of signatures) {
+      const namesMatch = matches.some(({ parameters }) =>
+        parameters.every(
+          ({ name }, i) => name === signature.parameters[i]?.name,
+        ),
+      )
+      if (namesMatch) continue
+      const reordering = detectParameterReordering(signature, matches[0])
+      if (reordering) return reordering
+    }
+  }
+  return null
 }
 
 /**
@@ -161,7 +200,26 @@ export function* describeChanges(
     }
   }
 
-  // Check for parameter reordering (for functions/methods)
+  const oldSignatures =
+    oldNode.typeInfo.callSignatures ??
+    oldNode.typeInfo.constructSignatures ??
+    []
+  const newSignatures =
+    newNode.typeInfo.callSignatures ??
+    newNode.typeInfo.constructSignatures ??
+    []
+  const compareOverloads =
+    oldNode.kind === newNode.kind &&
+    !containerKinds.has(oldNode.kind) &&
+    (oldSignatures.length > 1 || newSignatures.length > 1)
+  const oldOverloads = compareOverloads
+    ? groupSignatures(oldSignatures)
+    : undefined
+  const newOverloads = compareOverloads
+    ? groupSignatures(newSignatures)
+    : undefined
+
+  // Check for parameter reordering within corresponding signatures.
   // This check happens even when signatures are identical because
   // parameter reordering preserves types but changes names
   if (
@@ -169,16 +227,19 @@ export function* describeChanges(
     oldNode.kind === 'method' ||
     oldNode.kind === 'call-signature'
   ) {
-    const reorderAnalysis = detectParameterReordering(oldNode, newNode)
-    if (reorderAnalysis) {
+    const reordering =
+      oldOverloads && newOverloads
+        ? findOverloadParameterReordering(oldOverloads, newOverloads)
+        : detectParameterReordering(oldSignatures[0], newSignatures[0])
+    if (reordering) {
       yield {
         descriptor: createSimpleDescriptor('parameter', 'reordered'),
-        explanation: `Parameters reordered in '${oldNode.name}': ${reorderAnalysis.summary}`,
+        explanation: `Parameters reordered in '${oldNode.name}': ${reordering.summary}`,
       }
     }
   }
 
-  yield* classifyTypeParameterChanges(oldNode, newNode)
+  if (!compareOverloads) yield* classifyTypeParameterChanges(oldNode, newNode)
 
   // Check for enum member value changes
   if (
@@ -266,7 +327,24 @@ export function* describeChanges(
         (text) => `interface Compared { method${text}\n}`,
       )
     )
-  if (
+  if (oldOverloads && newOverloads) {
+    const removed = [...oldOverloads].filter(([key]) => !newOverloads.has(key))
+    const added = [...newOverloads].filter(([key]) => !oldOverloads.has(key))
+    if (removed.length || added.length) {
+      const details = [
+        ...removed.map(([, [signature]]) => `removed ${signature.normalized}`),
+        ...added.map(([, [signature]]) => `added ${signature.normalized}`),
+      ].join(', ')
+      yield {
+        descriptor: createModifiedDescriptor(
+          target,
+          'type',
+          added.length ? 'unrelated' : 'narrowing',
+        ),
+        explanation: `Changed overloads of '${oldNode.path}' (${details})`,
+      }
+    }
+  } else if (
     !compareMembers &&
     (signatureChanged || (aliasImpact && aliasImpact !== 'equivalent'))
   ) {
@@ -448,6 +526,21 @@ export function* describeChanges(
       descriptor: createModifiedDescriptor(target, 'deprecation', 'narrowing'),
       explanation: `Removed @deprecated from '${oldNode.path}'`,
     }
+  }
+
+  // Nested and syntax-only comparisons also track changes to implementation signatures.
+  const beforeImplementation = overloadImplementation(oldNode)
+  const afterImplementation = overloadImplementation(newNode)
+  if (
+    beforeImplementation &&
+    afterImplementation &&
+    (oldNode.parent || !context?.oldSymbols?.has(oldNode.path))
+  ) {
+    yield* describeChanges(
+      { ...beforeImplementation, path: oldNode.path },
+      { ...afterImplementation, path: newNode.path },
+      context,
+    )
   }
 }
 

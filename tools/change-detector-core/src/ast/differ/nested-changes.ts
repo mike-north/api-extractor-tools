@@ -43,6 +43,7 @@ export function detectNestedChanges(
   const { matched, removed, added } = matchNodes(
     oldNode.children,
     newNode.children,
+    oldNode.kind === 'class' && newNode.kind === 'class',
   )
 
   // Process removed members

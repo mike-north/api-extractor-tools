@@ -86,8 +86,14 @@ export function parseModule(
 
     // Also recursively add nested nodes to the flat map
     function addNestedNodes(node: AnalyzableNode): void {
-      for (const [, child] of node.children) {
-        nodes.set(child.path, child)
+      for (const [key, child] of node.children) {
+        const path =
+          child.modifiers.has('static') &&
+          node.children.has(child.name) &&
+          key !== child.name
+            ? `${node.path}.${key}`
+            : child.path
+        nodes.set(path, child)
         addNestedNodes(child)
       }
     }

@@ -1,5 +1,6 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
+import { overloadImplementation } from './declaration-extraction.js'
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
@@ -117,6 +118,8 @@ export function bindDeclarations(
     const ast = node.astNode
     const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
     if (name) byName.set(name.range[0], node)
+    const implementation = overloadImplementation(node)
+    if (implementation) index(implementation)
     for (const child of node.children.values()) index(child)
   }
   for (const node of roots) {

@@ -23,6 +23,12 @@ const pair = (
 const shape = (member: string) => `interface Shape { ${member} }`
 const take = (consumer: string) => `import { API } from './api'; ${consumer}`
 
+const runOverloads = (declaration: (parameter: string) => string) =>
+  pair(
+    (overloads) => `${overloads} ${declaration('n: number')}`,
+    declaration('s: string'),
+  )
+
 const fixtures: Fixture[] = [
   [
     'abstract class with a changed generic default',
@@ -113,6 +119,106 @@ const fixtures: Fixture[] = [
     'protected member removal',
     pair((m) => n(`class Client { ${m} }`), 'protected run(): void'),
     take('class C extends API.Client { go() { this.run() } }'),
+  ],
+  [
+    'same-name private instance field does not hide protected static method removal',
+    pair(
+      (member) => `export declare class Client { ${member} private run; }`,
+      'protected static run(): void;',
+    ),
+    'import { Client } from "./api"; class C extends Client { static go() { this.run() } }',
+  ],
+  [
+    'same-name static method does not hide instance method removal',
+    pair(
+      (member) =>
+        `export declare class Client { ${member} static run(): void; }`,
+      'run(): void;',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'same-name interface method loses its first overload',
+    runOverloads((parameter) => `run(${parameter}): void;`).map(
+      (members) => `export ${shape(members)}`,
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape.run("x")',
+  ],
+  [
+    'same-name class method loses its first overload',
+    runOverloads((parameter) => `run(${parameter}): void;`).map(
+      (members) => `export declare class Client { ${members} }`,
+    ),
+    'import { Client } from "./api"; new Client().run("x")',
+  ],
+  [
+    'same-name class method loses an overload with the implementation intact',
+    runOverloads((parameter) => `run(${parameter}): void;`).map(
+      (members) =>
+        `export class Client { ${members} run(value: string | number): void {} }`,
+    ),
+    'import { Client } from "./api"; new Client().run("x")',
+    'index.ts',
+  ],
+  [
+    'same-name class constructor loses its first overload',
+    runOverloads((parameter) => `constructor(${parameter});`).map(
+      (members) => `export declare class Client { ${members} }`,
+    ),
+    'import { Client } from "./api"; new Client("x")',
+  ],
+  [
+    'same-name interface call signature loses its first overload',
+    runOverloads((parameter) => `(${parameter}): void;`).map(
+      (members) => `export ${shape(members)}`,
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape("x")',
+  ],
+  [
+    'same-name interface construct signature loses its first overload',
+    runOverloads((parameter) => `new (${parameter}): object;`).map(
+      (members) => `export ${shape(members)}`,
+    ),
+    'import { Shape } from "./api"; declare const Shape: Shape; new Shape("x")',
+  ],
+  [
+    'same-name class method loses a const type parameter overload',
+    pair(
+      (overload) =>
+        `export declare class Client { ${overload} run<T extends readonly string[]>(s: T): T; }`,
+      'run<const T extends readonly string[]>(s: T): T;',
+    ),
+    'import { Client } from "./api"; const result = new Client().run(["x"]); const tuple: readonly ["x"] = result',
+  ],
+  [
+    'same-name interface method loses a destructured parameter overload',
+    pair(
+      (overload) =>
+        `export interface Shape { ${overload} run({ value }: { value: number }): void; }`,
+      'run({ value }: { value: string }): void;',
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape.run({ value: "x" })',
+  ],
+  [
+    'same-name interface method loses an explicit this parameter overload',
+    pair(
+      (overload) =>
+        `export interface Shape { ${overload} run(self: Shape, value: string): void; }`,
+      'run(this: Shape, value: string): void;',
+    ),
+    'import { Shape } from "./api"; declare const shape: Shape; shape.run("x")',
+  ],
+  [
+    'same-name exported function loses its first overload',
+    runOverloads(
+      (parameter) => `export declare function run(${parameter}): void;`,
+    ),
+    'import { run } from "./api"; run("x")',
+  ],
+  [
+    'same-name nested function loses its first overload',
+    runOverloads((parameter) => `function run(${parameter}): void;`).map(n),
+    take('API.run("x")'),
   ],
   [
     'first required interface method',
@@ -693,6 +799,43 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+it.each([
+  [
+    'interface methods',
+    (first: string, second: string) =>
+      `export interface API { run(${first}): void; run(${second}): void; }`,
+    'import { API } from "./api"; declare const api: API; api.run("x"); api.run(1)',
+  ],
+  [
+    'class methods',
+    (first: string, second: string) =>
+      `export declare class API { run(${first}): void; run(${second}): void; }`,
+    'import { API } from "./api"; const api = new API(); api.run("x"); api.run(1)',
+  ],
+  [
+    'exported functions',
+    (first: string, second: string) =>
+      `export declare function run(${first}): void; export declare function run(${second}): void;`,
+    'import { run } from "./api"; run("x"); run(1)',
+  ],
+  [
+    'named default-exported functions',
+    (first: string, second: string) =>
+      `export default function run(${first}): void; export default function run(${second}): void;`,
+    'import run from "./api"; run("x"); run(1)',
+  ],
+] as const)(
+  'same-name overloads can be reordered for %s',
+  (_, source, consumer) => {
+    const before = source('s: string', 'n: number')
+    const after = source('n: number', 's: string')
+
+    expect(consumerErrors(before, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after, consumer, 'index.d.ts')).toEqual([])
+    expect(analyzeChanges(before, after, ts).releaseType).toBe('none')
   },
 )
 
