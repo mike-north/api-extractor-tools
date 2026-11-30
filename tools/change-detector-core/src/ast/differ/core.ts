@@ -27,6 +27,10 @@ import {
 } from './private-binding-renames.js'
 import { sameDeclarationSpelling } from './member-syntax.js'
 import {
+  prepareTypeParameterDefaultComparisons,
+  prepareTypeParameterVarianceComparisons,
+} from '../parser/core.js'
+import {
   changesBelowLimit,
   limitNestingDepth,
   setChangesBelowLimit,
@@ -63,6 +67,21 @@ function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
     }
   }
   return roots
+}
+
+function publicPaths(analysis: ModuleAnalysisWithTypes) {
+  const paths = new Set<string>()
+  function visit(node: AnalyzableNode): void {
+    if (paths.has(node.path)) return
+    paths.add(node.path)
+    for (const child of node.children.values()) {
+      if (node.kind !== 'namespace' || child.modifiers.has('exported')) {
+        visit(child)
+      }
+    }
+  }
+  for (const node of analysis.exports.values()) visit(node)
+  return paths
 }
 
 interface DeclarationReference {
@@ -360,6 +379,8 @@ export function diffModules(
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
   if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
+  prepareTypeParameterVarianceComparisons(oldAnalysis, newAnalysis)
+  prepareTypeParameterDefaultComparisons(oldAnalysis, newAnalysis)
   const oldAssignment = exportAssignmentBinding(oldAnalysis)
   const newAssignment = exportAssignmentBinding(newAnalysis)
   if (
@@ -392,6 +413,7 @@ export function diffModules(
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    newPublicPaths: publicPaths(newAnalysis),
     bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
       /\.d\.(?:[cm]?ts)$/i.test(filename),
     ),

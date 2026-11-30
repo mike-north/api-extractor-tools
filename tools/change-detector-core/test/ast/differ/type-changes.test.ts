@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { diffModules, flattenChanges } from '../../../src/ast/differ'
+import { detectNestedChanges } from '../../../src/ast/differ/nested-changes'
 import { parseModule } from './helpers'
 
 describe('AST Differ - Type Changes', () => {
@@ -87,6 +88,99 @@ describe('AST Differ - Type Changes', () => {
       )
       expect(memberAdded).toBeDefined()
     })
+
+    it.each([
+      ['required property', 'name: string', true],
+      ['abstract method', 'abstract run(): void', true],
+      ['optional abstract method', 'abstract run?(): void', true],
+      ['abstract property', 'abstract value: string', true],
+      ['optional abstract property', 'abstract value?: string', true],
+      ['abstract accessor', 'abstract get value(): string', true],
+      ['optional property', 'name?: string', false],
+      ['concrete method', 'run(): void', false],
+    ])('classifies an added class %s', (_, member, required) => {
+      const oldAnalysis = parseModule(`export declare abstract class Shape {}`)
+      const newAnalysis = parseModule(
+        `export declare abstract class Shape { ${member} }`,
+      )
+
+      const addition = flattenChanges(
+        diffModules(oldAnalysis, newAnalysis),
+      ).find(({ descriptor }) => descriptor.action === 'added')
+
+      expect(addition?.descriptor.tags.has('now-required')).toBe(required)
+    })
+
+    it('handles a private enum rename with many stable aliases', () => {
+      const source = (name: string) => {
+        const aliases = Array.from(
+          { length: 8_000 },
+          (_, index) => `${name} as alias${String(index).padStart(5, '0')}`,
+        )
+        return `declare enum ${name} { X } export { ${aliases.join(', ')} };`
+      }
+
+      expect(() =>
+        diffModules(parseModule(source('E')), parseModule(source('F'))),
+      ).not.toThrow()
+    }, 120_000)
+
+    it.each([
+      ['named', 'export declare', 'Child'],
+      ['default', 'export default', 'default'],
+    ])(
+      'checks inherited requirements once per would-be requirement on a %s export',
+      (_, exportClass, key) => {
+        const count = 50
+        const properties = Array.from(
+          { length: count },
+          (_, index) => `p${index}: string`,
+        ).join('; ')
+        const methods = Array.from(
+          { length: count },
+          (_, index) => `m${index}(): void`,
+        ).join('; ')
+        const oldAnalysis = parseModule(
+          `declare class Parent { ${properties} } ${exportClass} class Child extends Parent {}`,
+        )
+        const newAnalysis = parseModule(
+          `declare class Parent { ${properties} } ${exportClass} class Child extends Parent { ${properties}; ${methods} }`,
+        )
+        const oldNode = oldAnalysis.exports.get(key)!
+        const newNode = newAnalysis.exports.get(key)!
+        const work = { inheritedNameLookups: 0 }
+
+        detectNestedChanges(
+          oldNode,
+          newNode,
+          {
+            renameThreshold: 0.8,
+            includeNestedChanges: true,
+            resolveTypeRelationships: true,
+            maxNestingDepth: 10,
+            detectParameterReordering: true,
+          },
+          0,
+          [],
+          {
+            oldChecker: oldAnalysis.checker,
+            newChecker: newAnalysis.checker,
+            options: {
+              renameThreshold: 0.8,
+              includeNestedChanges: true,
+              resolveTypeRelationships: true,
+              maxNestingDepth: 10,
+              detectParameterReordering: true,
+            },
+            oldSymbols: oldAnalysis.symbols,
+            newSymbols: newAnalysis.symbols,
+          },
+          work,
+        )
+
+        expect(work.inheritedNameLookups).toBe(count)
+      },
+    )
 
     it('detects removed interface members', () => {
       const oldSource = `export interface User { id: number; name: string; }`
