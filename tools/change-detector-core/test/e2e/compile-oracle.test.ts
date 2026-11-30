@@ -1794,6 +1794,42 @@ const preservedRatingFixtures: Array<
     'minor',
   ],
   [
+    'qualified typeof default ignores a changed container instantiation',
+    [
+      'export interface Box<T> { value: T } declare const defaults: Box<{ path: string }>; export interface Shape<T = typeof defaults.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare const defaults: Box<{ url: string }>; interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'nested qualified typeof default ignores a changed container instantiation',
+    [
+      'export interface Box<T> { value: T } declare const defaults: { request: Box<{ path: string }> }; export interface Shape<T = typeof defaults.request.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare const defaults: { request: Box<{ url: string }> }; interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'merged namespace typeof default ignores a changed container instantiation',
+    [
+      'export interface Box<T> { value: T } declare namespace Defaults { const options: Box<{ path: string }> } declare namespace Defaults { const version: string } export interface Shape<T = typeof Defaults.options.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare namespace Defaults { const options: Box<{ url: string }> } declare namespace Defaults { const version: string } interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'qualified typeof migration can expose the new container instantiation',
+    [
+      'export interface Box<T> { value: T } declare const defaults: Box<{ path: string }>; export interface Shape<T = typeof defaults.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare const defaults: Box<{ url: string }>; interface LegacyOptions { path: string } export declare function createOptions(): typeof defaults.value; export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
     'equivalent default ignores an escaped probe-name decoy',
     [
       'export {}; export interface Shape<T = { "x": string; "y": number }> { readonly value: T } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault0 = number> {}',

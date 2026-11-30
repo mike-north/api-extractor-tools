@@ -99,10 +99,12 @@ function referencedIdentifiers(
   const identifiers: ts.Identifier[] = []
   const visit = (child: ts.Node): void => {
     if (tsModule.isQualifiedName(child)) {
+      visit(child.left)
       identifiers.push(child.right)
       return
     }
     if (tsModule.isPropertyAccessExpression(child)) {
+      visit(child.expression)
       if (tsModule.isIdentifier(child.name)) identifiers.push(child.name)
       return
     }
@@ -210,6 +212,28 @@ function referencedDeclarationsUnchanged(
         markChanged(comparison)
       }
       return comparison.state === true
+    }
+
+    const oldIsModule = Boolean(oldSymbol.flags & tsModule.SymbolFlags.Module)
+    const newIsModule = Boolean(newSymbol.flags & tsModule.SymbolFlags.Module)
+    if (oldIsModule || newIsModule) {
+      const declarationKeys = (symbol: ts.Symbol) =>
+        (symbol.getDeclarations() ?? [])
+          .map((declaration) => {
+            const name = tsModule.getNameOfDeclaration(declaration)
+            return `${declaration.kind}:${name?.getText() ?? ''}`
+          })
+          .sort()
+      const oldDeclarations = declarationKeys(oldSymbol)
+      const newDeclarations = declarationKeys(newSymbol)
+      return finish(
+        oldIsModule === newIsModule &&
+          oldDeclarations.length > 0 &&
+          oldDeclarations.length === newDeclarations.length &&
+          oldDeclarations.every(
+            (declaration, index) => declaration === newDeclarations[index],
+          ),
+      )
     }
 
     const withText = (symbol: ts.Symbol) =>
