@@ -152,3 +152,7 @@ temp/*
 .scratch
 scratch
 .claude
+
+# Mutation sandboxes, reports and incremental results
+.stryker-tmp/
+**/reports/mutation/
