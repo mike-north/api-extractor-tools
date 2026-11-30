@@ -1,5 +1,12 @@
 # @api-extractor-tools/demo-site
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [[`ddca9ee`](https://github.com/mike-north/api-extractor-tools/commit/ddca9eeb0221717ba26e09bcc563f8f905ce7368), [`3a9f870`](https://github.com/mike-north/api-extractor-tools/commit/3a9f870c8b3beeddd525a85fc96ff133fd2f4d99), [`e52845f`](https://github.com/mike-north/api-extractor-tools/commit/e52845f12c390d3f86aa6cad14334e810b1a53d3), [`5eeffa9`](https://github.com/mike-north/api-extractor-tools/commit/5eeffa931d494845b887141e5ad3b0f9fa06f239), [`ddca9ee`](https://github.com/mike-north/api-extractor-tools/commit/ddca9eeb0221717ba26e09bcc563f8f905ce7368), [`ddca9ee`](https://github.com/mike-north/api-extractor-tools/commit/ddca9eeb0221717ba26e09bcc563f8f905ce7368), [`c242dc1`](https://github.com/mike-north/api-extractor-tools/commit/c242dc1cf6914f0106877ad2462b2e36ee96cded), [`2774659`](https://github.com/mike-north/api-extractor-tools/commit/2774659a5a841d0da4325a65bb24ca4a77516a51), [`1779355`](https://github.com/mike-north/api-extractor-tools/commit/177935515de6ce70f277a8eadcf8a4a272ef643b), [`121ecf1`](https://github.com/mike-north/api-extractor-tools/commit/121ecf1ef95b005e815600072afe01202f963ebc), [`f95a7ec`](https://github.com/mike-north/api-extractor-tools/commit/f95a7ec71617ac4c2056d27c36786bacc1416448), [`42f528b`](https://github.com/mike-north/api-extractor-tools/commit/42f528b9a29d0d992dbebce5adb1bf786d8bf0e8), [`6f7422d`](https://github.com/mike-north/api-extractor-tools/commit/6f7422dd545b7b5f999a0f641ad781f9819cfbfc), [`279b65d`](https://github.com/mike-north/api-extractor-tools/commit/279b65d3d96f1c0df37fd2d064e0c80219cd3f6b), [`7dd509e`](https://github.com/mike-north/api-extractor-tools/commit/7dd509e95a6149fdf549598bd1f561b6e382bee0), [`c0a4710`](https://github.com/mike-north/api-extractor-tools/commit/c0a47105c2758c17b81d6cc03114ec0e81f681b4), [`e8bfe92`](https://github.com/mike-north/api-extractor-tools/commit/e8bfe9234a71d3ac55cb48036bc55e4a35d4c70c)]:
+  - @api-extractor-tools/change-detector-core@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
