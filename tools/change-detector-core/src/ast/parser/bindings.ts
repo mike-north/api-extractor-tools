@@ -253,6 +253,27 @@ export function bindDeclarations(
     }
   }
 
+  function markAllPrivateMembers(): void {
+    for (const symbol of privateMembers.keys()) markPrivateMembers(symbol)
+  }
+
+  function resolveReferenceSymbol(symbol: ts.Symbol | undefined) {
+    if (!symbol) return undefined
+    const seen = new Set<ts.Symbol>()
+    while (symbol.flags & tsModule.SymbolFlags.Alias) {
+      if (seen.has(symbol)) return undefined
+      seen.add(symbol)
+      try {
+        const target = checker.getAliasedSymbol(symbol)
+        if (!target || target === symbol) return undefined
+        symbol = target
+      } catch {
+        return undefined
+      }
+    }
+    return symbol
+  }
+
   function recordReferences(
     current: ts.Node,
     insideType = false,
@@ -263,15 +284,25 @@ export function bindDeclarations(
       containingClass = checker.getSymbolAtLocation(current.name)
     }
     const symbol = checker.getSymbolAtLocation(current)
+    const resolvedSymbol = resolveReferenceSymbol(symbol)
     const declaration = symbol && declarations.get(symbol)
     if (symbol && declaration && current !== declaration) {
       const node = boundSymbols.get(symbol)
       if (node) node[referencedOutsideDeclaration] = true
     }
     if (insideType) {
-      markPrivateMembers(symbol)
+      markPrivateMembers(resolvedSymbol)
       if (current.kind === tsModule.SyntaxKind.ThisType)
         markPrivateMembers(containingClass)
+      if (
+        !resolvedSymbol &&
+        (tsModule.isIdentifier(current) ||
+          tsModule.isQualifiedName(current) ||
+          tsModule.isImportTypeNode(current) ||
+          tsModule.isTypeQueryNode(current))
+      ) {
+        markAllPrivateMembers()
+      }
     }
     tsModule.forEachChild(current, (child) =>
       recordReferences(child, insideType, containingClass),

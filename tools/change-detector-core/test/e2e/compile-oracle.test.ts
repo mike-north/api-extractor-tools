@@ -65,6 +65,46 @@ const fixtures: Fixture[] = [
     'import { A, Box } from "./api"; const x: A = new Box().get()',
   ],
   [
+    'an import type indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: A; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").Box["value"];',
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: B; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").Box["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'a qualified import type exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare namespace API { namespace Models { class Box { private value: A; } } } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Models.Box["value"];',
+      'export declare class A { private x; } export declare class B { private y; } export declare namespace API { namespace Models { class Box { private value: B; } } } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Models.Box["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'a typeof import indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: A; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = (typeof import("./api").Box)["prototype"]["value"];',
+      'export declare class A { private x; } export declare class B { private y; } export declare class Box { private value: B; } // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = (typeof import("./api").Box)["prototype"]["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'an import type through a namespace re-export exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: A; } } export { Internal as API }; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Box["value"];',
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: B; } } export { Internal as API }; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = import("./api").API.Box["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
+    'an export import class alias indexed access exposes a changed private field type',
+    [
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: A; } } export import PublicBox = Internal.Box; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = PublicBox["value"];',
+      'export declare class A { private x; } export declare class B { private y; } declare namespace Internal { class Box { private value: B; } } export import PublicBox = Internal.Box; // @ts-ignore -- exercise a declaration accepted from upstream\n export type Value = PublicBox["value"];',
+    ],
+    'import { A, Value } from "./api"; declare const value: Value; const result: A = value',
+  ],
+  [
     'an export assignment rename rebinds a public static return type',
     [
       'declare class Local { private x; static make(): Local; } export = Local;',
