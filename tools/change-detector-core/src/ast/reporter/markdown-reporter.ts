@@ -35,20 +35,34 @@ function escapeMarkdownLineEndings(value: string): string {
   const chunks: string[] = []
   const chunkSize = 4 * 1024
   const characters = new Uint16Array(chunkSize * 2)
+  const bytes = new Uint8Array(chunkSize * 4)
+  const decoder = new TextDecoder('utf-16le')
   for (let offset = 0; offset < value.length; offset += chunkSize) {
     const end = Math.min(offset + chunkSize, value.length)
     let outputLength = 0
+    let containsSurrogate = false
+    const push = (character: number) => {
+      characters[outputLength] = character
+      bytes[outputLength * 2] = character
+      bytes[outputLength * 2 + 1] = character >>> 8
+      outputLength++
+      if (character >= 0xd800 && character <= 0xdfff) containsSurrogate = true
+    }
     for (let index = offset; index < end; index++) {
       const character = value.charCodeAt(index)
-      if (character === 13) characters[outputLength++] = 167
-      else if (character === 10) characters[outputLength++] = 182
+      if (character === 13) push(167)
+      else if (character === 10) push(182)
       else {
         if (character === 172 || character === 167 || character === 182)
-          characters[outputLength++] = 172
-        characters[outputLength++] = character
+          push(172)
+        push(character)
       }
     }
-    chunks.push(String.fromCharCode(...characters.subarray(0, outputLength)))
+    chunks.push(
+      containsSurrogate
+        ? String.fromCharCode(...characters.subarray(0, outputLength))
+        : decoder.decode(bytes.subarray(0, outputLength * 2)),
+    )
   }
   return chunks.join('')
 }
