@@ -9,10 +9,9 @@ import type {
   DiffOptions,
   DiffContext,
 } from '../types.js'
-import { matchMembers } from './matching.js'
+import { matchNodes } from './matching.js'
 import {
   nodeKindToTarget,
-  createModifiedDescriptor,
   createSimpleDescriptor,
   describeChanges,
   describeUnchanged,
@@ -40,7 +39,11 @@ export function detectNestedChanges(
   const changes: ApiChange[] = []
   const newAncestors = [...ancestors, oldNode.path]
 
-  const { matched, removed, added } = matchMembers(oldNode, newNode)
+  // Match children
+  const { matched, removed, added } = matchNodes(
+    oldNode.children,
+    newNode.children,
+  )
 
   // Process removed members
   for (const child of removed) {
@@ -87,34 +90,12 @@ export function detectNestedChanges(
   }
 
   // Process modified members
-  for (const { old: oldChild, new: newChild, propertyPath } of matched) {
-    const path = propertyPath ?? oldChild.path
-    const details = [
-      ...describeChanges(
-        propertyPath ? { ...oldChild, path } : oldChild,
-        newChild,
-        context,
-      ),
-    ]
-    if (propertyPath) {
-      // Preserve the conservative rating of a removed property when the
-      // declaration now uses a different spelling and type.
-      const typeChange = details.findIndex(
-        ({ descriptor }) =>
-          descriptor.action === 'modified' && descriptor.aspect === 'type',
-      )
-      const [previous] = typeChange === -1 ? [] : details.splice(typeChange, 1)
-      const impact = previous?.descriptor.impact
-      details.unshift({
-        descriptor: createModifiedDescriptor(
-          'property',
-          'type',
-          impact && impact !== 'widening' ? impact : 'undetermined',
-        ),
-        explanation: `Changed type of '${path}' from '${oldChild.typeInfo.signature}' to '${newChild.typeInfo.signature}'`,
-      })
-    }
-    const [primary, ...otherDetails] = details
+  for (const { old: oldChild, new: newChild } of matched) {
+    const [primary, ...otherDetails] = describeChanges(
+      oldChild,
+      newChild,
+      context,
+    )
     const { descriptor, explanation } =
       primary ?? describeUnchanged(oldChild.kind)
     const nestedChanges =
@@ -139,7 +120,7 @@ export function detectNestedChanges(
       withChangeDetails(
         {
           descriptor,
-          path,
+          path: oldChild.path,
           nodeKind: oldChild.kind,
           oldLocation: oldChild.location,
           newLocation: newChild.location,

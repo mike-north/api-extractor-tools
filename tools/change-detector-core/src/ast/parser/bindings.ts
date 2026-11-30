@@ -1,21 +1,20 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
-import { createMemberTypeResolver } from './member-types.js'
+import { createDeclarationTypeResolver } from './member-types.js'
+
+type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
+const declarationTypes = new WeakMap<
+  DeclarationNode,
+  () => string | undefined
+>()
+
+export function declarationType(node: DeclarationNode): string | undefined {
+  return declarationTypes.get(node)?.()
+}
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
 const shadowedLocal = Symbol('shadowed local declaration')
-type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
-type ResolveMemberType = (member: DeclarationNode) => string | undefined
-const memberTypeResolvers = new WeakMap<DeclarationNode, ResolveMemberType>()
-
-export function memberTypeResolver(container: DeclarationNode) {
-  return memberTypeResolvers.get(container)
-}
-
-function declarationName(node: DeclarationNode) {
-  return 'id' in node ? node.id : 'key' in node ? node.key : node
-}
 
 interface DeclarationIdentity {
   path: string
@@ -80,12 +79,8 @@ export function bindDeclarationIdentity(
   node[identity] = { path, nominal }
 }
 
-export function isIdentifierName(name: string): boolean {
-  return /^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)
-}
-
 export function exportPath(name: string, parent?: string): string {
-  if (isIdentifierName(name)) {
+  if (/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) {
     return parent ? `${parent}.${name}` : name
   }
   return `${parent ?? ''}[${JSON.stringify(name)}]`
@@ -128,25 +123,34 @@ export function bindDeclarations(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ): void {
-  const memberDeclarations = new Map<number, ts.Declaration>()
-  const resolveType = createMemberTypeResolver(checker, tsModule)
-  const resolveMember: ResolveMemberType = (member) => {
-    const name = declarationName(member)
-    const declaration = name && memberDeclarations.get(name.range[0])
-    if (!declaration) return undefined
-    try {
-      return resolveType(declaration)
-    } catch {
-      // A failed checker lookup leaves the original comparison in effect.
-      return undefined
-    }
-  }
+  const resolveType = createDeclarationTypeResolver(checker, tsModule)
+  const containers = new Map<number, ts.Declaration>()
   const byName = new Map<number, BoundNode>()
   function index(node: AnalyzableNode): void {
     const ast = node.astNode
-    if (ast && node.children.size) memberTypeResolvers.set(ast, resolveMember)
-    const name = ast && declarationName(ast)
-    if (name) byName.set(name.range[0], node)
+    const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
+    if (name) {
+      const offset = name.range[0]
+      byName.set(offset, node)
+      if (
+        ast &&
+        (node.kind === 'class' ||
+          node.kind === 'interface' ||
+          node.kind === 'enum' ||
+          node.kind === 'namespace' ||
+          node.kind === 'type-alias')
+      ) {
+        declarationTypes.set(ast, () => {
+          const declaration = containers.get(offset)
+          if (!declaration) return undefined
+          try {
+            return resolveType(declaration)
+          } catch {
+            return undefined
+          }
+        })
+      }
+    }
     for (const child of node.children.values()) index(child)
   }
   for (const node of roots) {
@@ -155,28 +159,18 @@ export function bindDeclarations(
 
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
   function visit(declaration: ts.Node): void {
-    let name: ts.Node | undefined = (declaration as ts.NamedDeclaration).name
-    if (name && tsModule.isComputedPropertyName(name)) {
-      // The ESTree member key starts at the expression inside the brackets.
-      let expression = name.expression
-      while (tsModule.isParenthesizedExpression(expression)) {
-        expression = expression.expression
-      }
-      if (tsModule.isStringLiteral(expression)) name = expression
-    }
-    const nameStart = name?.getStart(sourceFile)
+    const name = (declaration as ts.NamedDeclaration).name
     if (
-      tsModule.isFunctionLike(declaration) ||
-      tsModule.isPropertyDeclaration(declaration) ||
-      tsModule.isPropertySignature(declaration) ||
-      tsModule.isEnumMember(declaration)
+      name &&
+      (tsModule.isClassDeclaration(declaration) ||
+        tsModule.isInterfaceDeclaration(declaration) ||
+        tsModule.isModuleDeclaration(declaration) ||
+        tsModule.isEnumDeclaration(declaration) ||
+        tsModule.isTypeAliasDeclaration(declaration))
     ) {
-      memberDeclarations.set(
-        nameStart ?? declaration.getStart(sourceFile),
-        declaration,
-      )
+      containers.set(name.getStart(sourceFile), declaration)
     }
-    const node = nameStart === undefined ? undefined : byName.get(nameStart)
+    const node = name && byName.get(name.getStart(sourceFile))
     if (node) {
       const flags = tsModule.TypeFormatFlags.NoTruncation
       if (tsModule.isEnumMember(declaration)) {

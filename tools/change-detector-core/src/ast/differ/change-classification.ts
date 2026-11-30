@@ -85,7 +85,7 @@ export function createSimpleDescriptor(
  * Creates a ChangeDescriptor for 'modified' actions.
  * Requires aspect and impact to be specified.
  */
-export function createModifiedDescriptor(
+function createModifiedDescriptor(
   target: ChangeTarget,
   aspect: ChangeAspect,
   impact: ChangeImpact,
@@ -253,13 +253,13 @@ export function* describeChanges(
           newNode.typeInfo.unionMembers ?? [newSignature],
         )
       : undefined
-  const compareCallableTokens = oldNode.typeInfo.callSignatures?.some(
+  const generic = oldNode.typeInfo.callSignatures?.some(
     (signature) => signature.typeParameters.length > 0,
   )
   const signatureChanged =
     oldSignature !== newSignature &&
     !(
-      compareCallableTokens &&
+      generic &&
       sameTokens(
         oldSignature,
         newSignature,
@@ -359,20 +359,17 @@ export function* describeChanges(
   }
 
   // Check for visibility changes
-  const oldVisibility = visibility(oldNode)
-  const newVisibility = visibility(newNode)
-  const addedExplicitPublic = addedModifiers.includes('public')
-  if (oldVisibility !== newVisibility || addedExplicitPublic) {
-    yield {
-      descriptor: createModifiedDescriptor(
-        target,
-        'visibility',
-        'undetermined',
-      ),
-      explanation:
-        oldVisibility === newVisibility
-          ? `Added explicit 'public' to '${oldNode.path}'`
-          : `Changed visibility of '${oldNode.path}' to ${newVisibility}`,
+  const visibilityModifiers = ['public', 'protected', 'private'] as const
+  for (const mod of visibilityModifiers) {
+    if (addedModifiers.includes(mod)) {
+      yield {
+        descriptor: createModifiedDescriptor(
+          target,
+          'visibility',
+          'undetermined',
+        ),
+        explanation: `Changed visibility of '${oldNode.path}' to ${mod}`,
+      }
     }
   }
 
@@ -463,12 +460,6 @@ export function describeUnchanged(kind: NodeKind): ChangeDetail {
     ),
     explanation: 'No significant change detected',
   }
-}
-
-function visibility(node: AnalyzableNode): 'private' | 'protected' | 'public' {
-  if (node.modifiers.has('private')) return 'private'
-  if (node.modifiers.has('protected')) return 'protected'
-  return 'public'
 }
 
 function isAccessor(node: AnalyzableNode): boolean {

@@ -889,6 +889,45 @@ const fixtures: Fixture[] = [
     ],
     useClient('new Client().run({ item: "" })'),
   ],
+  ...[
+    ['member quotes', '"run"(): void', 'run(): void'],
+    ['explicit public', 'run(): void', 'public run(): void'],
+    ['computed key quotes', '["run"](): void', "['run'](): void"],
+    [
+      'method tuple spacing',
+      'run(): [string,number]',
+      'run(): [string, number]',
+    ],
+    [
+      'getter tuple spacing',
+      'get run(): [string,number]',
+      'get run(): [string, number]',
+    ],
+    [
+      'computed accessor quotes',
+      'get ["run"](): string; set ["run"](value: string)',
+      "get ['run'](): string; set ['run'](value: string)",
+    ],
+    [
+      'public overloads',
+      'run(): string; run(value: number): number',
+      'public run(): string; public run(value: number): number',
+    ],
+    [
+      'public static method',
+      'run(): void; static run(): void',
+      'run(): void; public static run(): void',
+    ],
+  ].map(
+    ([spelling, before, after]): Fixture => [
+      `private member rename alongside ${spelling}`,
+      [
+        client(`${before}; private x: string`),
+        client(`${after}; private y: string`),
+      ],
+      useClient('class D extends Client { private y: string = "" }'),
+    ],
+  ),
 ]
 
 const equivalentFixtures: Fixture[] = [
@@ -1152,7 +1191,7 @@ it('keeps the rating when a computed expression and a literal overlap', () => {
   expect(analyzeChanges(before!, after!, ts).releaseType).toBe('major')
 })
 
-it('reports a modified quoted property at one path', () => {
+it('reports a quoted property type change using its original paths', () => {
   const [before, after] = pair(
     (m) => `export ${shape(m)}`,
     '"run": string',
@@ -1167,7 +1206,8 @@ it('reports a modified quoted property at one path', () => {
   const report = createASTComparisonReport(analysis.results)
   const { changes } = formatASTReportAsJSON(report)
   expect(changes.major).toMatchObject([
-    { path: 'Shape.run', action: 'modified', aspect: 'type' },
+    { path: 'Shape."run"', action: 'removed' },
+    { path: 'Shape.run', action: 'added' },
   ])
   expect(changes.minor ?? []).toEqual([])
 })

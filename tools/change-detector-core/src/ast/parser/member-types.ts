@@ -1,11 +1,7 @@
 import type * as ts from 'typescript'
 
-/**
- * Compares types alongside the original member syntax. Checker display strings
- * can retain a type alias's name, so also record the definitions behind named
- * type references. A missing definition leaves the comparison undecided.
- */
-export function createMemberTypeResolver(
+/** Resolves the signatures and named type references of an entire declaration. */
+export function createDeclarationTypeResolver(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ) {
@@ -27,8 +23,7 @@ export function createMemberTypeResolver(
     return text
   }
 
-  // Inference can introduce named or structural types with no written
-  // reference to check. Only accept inferred types with intrinsic identities.
+  // Compound inferred types can contain named references absent from the syntax.
   function isIntrinsic(type: ts.Type): boolean {
     if (type.isUnion()) return type.types.every(isIntrinsic)
     const kinds = tsModule.TypeFlags
@@ -52,51 +47,89 @@ export function createMemberTypeResolver(
     )
   }
 
-  return (declaration: ts.Declaration): string | undefined => {
-    let resolved: string
-    if (tsModule.isEnumMember(declaration)) {
-      const value = checker.getConstantValue(declaration)
-      return value === undefined ? undefined : JSON.stringify(value)
-    }
-    if (tsModule.isFunctionLike(declaration)) {
-      const signature = checker.getSignatureFromDeclaration(declaration)
-      if (!signature) return undefined
-      const result = checker.getReturnTypeOfSignature(signature)
-      if (
-        (!tsModule.isSetAccessorDeclaration(declaration) &&
-          !declaration.type &&
-          !isIntrinsic(result)) ||
-        declaration.parameters.some(
-          (parameter) =>
-            !parameter.type &&
-            !isIntrinsic(checker.getTypeAtLocation(parameter)),
-        )
-      ) {
-        return undefined
-      }
-      resolved = checker.signatureToString(signature, undefined, flags)
-    } else if (
-      tsModule.isPropertyDeclaration(declaration) ||
-      tsModule.isPropertySignature(declaration)
+  function signatureText(declaration: ts.SignatureDeclaration) {
+    const signature = checker.getSignatureFromDeclaration(declaration)
+    if (!signature) return undefined
+    if (
+      (!tsModule.isSetAccessorDeclaration(declaration) &&
+        !tsModule.isConstructorDeclaration(declaration) &&
+        !declaration.type &&
+        !isIntrinsic(checker.getReturnTypeOfSignature(signature))) ||
+      declaration.parameters.some(
+        (parameter) =>
+          !parameter.type && !isIntrinsic(checker.getTypeAtLocation(parameter)),
+      )
     ) {
-      const type = checker.getTypeAtLocation(declaration)
-      if (!declaration.type && !isIntrinsic(type)) return undefined
-      resolved = checker.typeToString(type, undefined, flags)
-    } else {
       return undefined
     }
+    return checker.signatureToString(signature, undefined, flags)
+  }
 
-    const references: Array<string | number> = []
+  function isSeparateDeclaration(node: ts.Node) {
+    if (
+      tsModule.isClassDeclaration(node) ||
+      tsModule.isInterfaceDeclaration(node) ||
+      tsModule.isEnumDeclaration(node) ||
+      tsModule.isModuleDeclaration(node)
+    ) {
+      const symbol = node.name && checker.getSymbolAtLocation(node.name)
+      return symbol?.getDeclarations()?.length === 1
+    }
+    return true
+  }
+
+  return (declaration: ts.Declaration): string | undefined => {
+    const types: Array<string | number> = []
     const visited = new Map<ts.Declaration, number>()
     function check(node: ts.Node): true | undefined {
       if (
+        !isSeparateDeclaration(node) ||
         tsModule.isTypeQueryNode(node) ||
         tsModule.isImportTypeNode(node) ||
-        tsModule.isThisTypeNode(node)
+        tsModule.isThisTypeNode(node) ||
+        tsModule.isHeritageClause(node) ||
+        tsModule.isImportDeclaration(node) ||
+        tsModule.isImportEqualsDeclaration(node) ||
+        tsModule.isExportAssignment(node) ||
+        (tsModule.isExportDeclaration(node) && node.moduleSpecifier)
       ) {
         return true
       }
-      if (tsModule.isTypeReferenceNode(node)) {
+      if (tsModule.isExportSpecifier(node)) {
+        const targets = checker
+          .getExportSpecifierLocalTargetSymbol(node)
+          ?.getDeclarations()
+        // A local export can point outside the member list being compared.
+        if (
+          !targets?.length ||
+          targets.some(
+            (target) =>
+              target.getSourceFile() !== declaration.getSourceFile() ||
+              target.pos < declaration.pos ||
+              target.end > declaration.end,
+          )
+        ) {
+          return true
+        }
+      }
+      if (tsModule.isFunctionLike(node)) {
+        const signature = signatureText(node)
+        if (signature === undefined) return true
+        types.push(signature)
+      } else if (
+        tsModule.isPropertyDeclaration(node) ||
+        tsModule.isPropertySignature(node) ||
+        tsModule.isVariableDeclaration(node)
+      ) {
+        const type = checker.getTypeAtLocation(node)
+        if (!node.type && !isIntrinsic(type)) return true
+        types.push(checker.typeToString(type, undefined, flags))
+      } else if (tsModule.isEnumMember(node)) {
+        const value = checker.getConstantValue(node)
+        if (value === undefined) return true
+        types.push(value)
+      } else if (tsModule.isTypeReferenceNode(node)) {
+        // The checker may display an alias by name, so compare its definition too.
         const symbol = checker.getSymbolAtLocation(node.typeName)
         const declarations = symbol?.getDeclarations()
         const target = declarations?.[0]
@@ -113,16 +146,14 @@ export function createMemberTypeResolver(
         const known = visited.get(target)
         if (known === undefined) {
           visited.set(target, visited.size)
-          references.push(declarationText(target))
+          types.push(declarationText(target))
           if (tsModule.forEachChild(target, check)) return true
         } else {
-          references.push(known)
+          types.push(known)
         }
       }
       return tsModule.forEachChild(node, check)
     }
-
-    if (check(declaration)) return undefined
-    return JSON.stringify([resolved, references])
+    return check(declaration) ? undefined : JSON.stringify(types)
   }
 }
