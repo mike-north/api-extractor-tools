@@ -114,7 +114,10 @@ function createModifiedDescriptor(
 export function* describeChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
-  context?: DiffContext & { bothDeclarationFiles?: boolean },
+  context?: DiffContext & {
+    bothDeclarationFiles?: boolean
+    newPublicDeclarationPaths?: ReadonlySet<string>
+  },
 ): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
 
@@ -226,7 +229,7 @@ export function* describeChanges(
     newIdentity &&
     (oldIdentity.nominal || newIdentity.nominal) &&
     (!(oldNode.kind === 'enum' && newNode.kind === 'enum') ||
-      oldIdentity.publiclyReachable) &&
+      context?.newPublicDeclarationPaths?.has(oldIdentity.path) === true) &&
     oldIdentity.path !== newIdentity.path
   ) {
     yield {

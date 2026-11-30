@@ -155,6 +155,15 @@ describe('AST Differ - Type Changes', () => {
       ).toEqual([])
     })
 
+    it('ignores enum aliases when every public path retargets together', () => {
+      const source = (target: string) =>
+        `declare enum A { Value } declare enum B { Value } export { ${target} as Left, ${target} as Right }`
+
+      expect(
+        diffModules(parseModule(source('A')), parseModule(source('B'))),
+      ).toEqual([])
+    })
+
     it('detects removed interface members', () => {
       const oldSource = `export interface User { id: number; name: string; }`
       const newSource = `export interface User { id: number; }`

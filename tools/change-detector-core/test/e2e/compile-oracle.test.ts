@@ -1568,6 +1568,15 @@ const policyFixtures: PolicyFixture[] = [
     'import { Key } from "./api"; const value: Key = Key.Value',
     'none',
   ],
+  [
+    'all public enum aliases retarget together',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Left, A as Right };',
+      'declare enum A { Value } declare enum B { Value } export { B as Left, B as Right };',
+    ],
+    'import { Left, Right } from "./api"; const value: Left = Right.Value',
+    'none',
+  ],
 ]
 
 const compatibleFixtures: Fixture[] = [

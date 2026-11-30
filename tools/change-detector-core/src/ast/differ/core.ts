@@ -61,6 +61,20 @@ function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
   return roots
 }
 
+function publicDeclarationPaths(analysis: ModuleAnalysisWithTypes) {
+  const paths = new Set<string>()
+  const visited = new Set<AnalyzableNode>()
+  function visit(node: AnalyzableNode): void {
+    if (visited.has(node)) return
+    visited.add(node)
+    const declaration = declarationIdentity(node)
+    if (declaration) paths.add(declaration.path)
+    for (const child of node.children.values()) visit(child)
+  }
+  for (const node of analysis.exports.values()) visit(node)
+  return paths
+}
+
 interface DeclarationReference {
   whole: boolean
   paths: Map<string, IndexedAccessKey[]>
@@ -388,6 +402,7 @@ export function diffModules(
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    newPublicDeclarationPaths: publicDeclarationPaths(newAnalysis),
     bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
       /\.d\.(?:[cm]?ts)$/i.test(filename),
     ),
