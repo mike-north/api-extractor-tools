@@ -1,5 +1,16 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
+import { createDeclarationTypeResolver } from './member-types.js'
+
+type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
+const declarationTypes = new WeakMap<
+  DeclarationNode,
+  () => string | undefined
+>()
+
+export function declarationType(node: DeclarationNode): string | undefined {
+  return declarationTypes.get(node)?.()
+}
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
@@ -143,13 +154,36 @@ export function bindDeclarations(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ): void {
+  const resolveType = createDeclarationTypeResolver(checker, tsModule)
+  const containers = new Map<number, ts.Declaration>()
   const byName = new Map<number, BoundNode>()
   const byPath = new Map<string, BoundNode>()
   function index(node: AnalyzableNode): void {
     byPath.set(node.path, node)
     const ast = node.astNode
     const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
-    if (name) byName.set(name.range[0], node)
+    if (name) {
+      const offset = name.range[0]
+      byName.set(offset, node)
+      if (
+        ast &&
+        (node.kind === 'class' ||
+          node.kind === 'interface' ||
+          node.kind === 'enum' ||
+          node.kind === 'namespace' ||
+          node.kind === 'type-alias')
+      ) {
+        declarationTypes.set(ast, () => {
+          const declaration = containers.get(offset)
+          if (!declaration) return undefined
+          try {
+            return resolveType(declaration)
+          } catch {
+            return undefined
+          }
+        })
+      }
+    }
     for (const child of node.children.values()) index(child)
   }
   for (const node of roots) {
@@ -159,6 +193,16 @@ export function bindDeclarations(
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
   function visit(declaration: ts.Node, namespacePath?: string): void {
     const name = (declaration as ts.NamedDeclaration).name
+    if (
+      name &&
+      (tsModule.isClassDeclaration(declaration) ||
+        tsModule.isInterfaceDeclaration(declaration) ||
+        tsModule.isModuleDeclaration(declaration) ||
+        tsModule.isEnumDeclaration(declaration) ||
+        tsModule.isTypeAliasDeclaration(declaration))
+    ) {
+      containers.set(name.getStart(sourceFile), declaration)
+    }
     const moduleName =
       tsModule.isModuleDeclaration(declaration) &&
       (tsModule.isIdentifier(declaration.name) ||
@@ -230,7 +274,14 @@ export function bindDeclarations(
   visit(sourceFile)
 
   // Keep all declarations and give aliased declarations their public paths.
-  for (const { node, symbol } of namespaces.reverse()) {
+  const namespaceExports: Array<{
+    node: AnalyzableNode
+    name: string
+    local: BoundNode
+    target: ts.Symbol
+    modifiers: BoundNode['modifiers']
+  }> = []
+  for (const { node, symbol } of namespaces) {
     const entries = checker.getExportsOfModule(symbol)
     const names = new Set(entries.map((entry) => entry.getName()))
     for (const entry of entries) {
@@ -256,12 +307,16 @@ export function bindDeclarations(
       }
       if (local.parent === node.path && !names.has(local.name))
         node.children.delete(local.name)
-      const exported = {
-        ...rebaseNamespaceExport(local, name, node.path),
-        modifiers,
-      }
-      bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
-      node.children.set(name, exported)
+      namespaceExports.push({ node, name, local, target, modifiers })
+      node.children.set(name, { ...local, name, modifiers })
     }
+  }
+  for (const { node, name, local, target, modifiers } of namespaceExports) {
+    const exported = {
+      ...rebaseNamespaceExport(local, name, node.path),
+      modifiers,
+    }
+    bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
+    node.children.set(name, exported)
   }
 }

@@ -19,6 +19,7 @@ import {
 import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
 import { preferPublicPaths } from './duplicate-paths.js'
+import { sameDeclarationSpelling } from './member-syntax.js'
 import {
   changesBelowLimit,
   limitNestingDepth,
@@ -215,6 +216,12 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
+    if (
+      (opts.includeNestedChanges || oldNode.kind === 'type-alias') &&
+      sameDeclarationSpelling(oldNode, newNode)
+    ) {
+      continue
+    }
     const [primary, ...otherDetails] = describeChanges(
       oldNode,
       newNode,
