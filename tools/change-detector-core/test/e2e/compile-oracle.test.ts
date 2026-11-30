@@ -754,6 +754,19 @@ const nestedRemovalFixtures: Fixture[] = [
     take('API.get().value.run()'),
   ],
   [
+    'public return type reaches a 2,000-link private interface chain',
+    pair((member) => {
+      const links = 2000
+      const interfaces = Array.from(
+        { length: links },
+        (_, i) =>
+          `interface N${i} { ${i === 0 ? member : ''} next: N${i + 1} }`,
+      )
+      return `${n(`${interfaces.join('\n')} interface N${links} {} function get(): N0; export { get };`)} ${n('const stable: 1')}`
+    }, 'run(): void;'),
+    take('API.get().run()'),
+  ],
+  [
     'public alias on a CommonJS assignment is renamed',
     pair(
       (alias) =>

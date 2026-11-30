@@ -139,66 +139,74 @@ function referencedSymbols(
 ): Set<ts.Symbol> {
   const symbols = new Set<ts.Symbol>()
   const types = new Set<ts.Type>()
+  const pendingSymbols = [...roots]
+  const pendingTypes: ts.Type[] = []
+
   function visitSymbol(symbol: ts.Symbol): void {
     if (symbols.has(symbol)) return
     const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0]
     if (declaration?.getSourceFile() !== sourceFile) return
     symbols.add(symbol)
     for (const exported of exportsBySymbol.get(symbol) ?? [])
-      visitSymbol(exported)
-    visitType(checker.getTypeOfSymbolAtLocation(symbol, declaration))
+      pendingSymbols.push(exported)
+    pendingTypes.push(checker.getTypeOfSymbolAtLocation(symbol, declaration))
     if (symbol.flags & tsModule.SymbolFlags.Type) {
-      visitType(checker.getDeclaredTypeOfSymbol(symbol))
+      pendingTypes.push(checker.getDeclaredTypeOfSymbol(symbol))
     }
   }
   function visitType(type: ts.Type): void {
     if (types.has(type)) return
     types.add(type)
     const symbol = type.getSymbol()
-    if (symbol) visitSymbol(symbol)
-    for (const argument of type.aliasTypeArguments ?? []) visitType(argument)
+    if (symbol) pendingSymbols.push(symbol)
+    for (const argument of type.aliasTypeArguments ?? [])
+      pendingTypes.push(argument)
     if (type.aliasSymbol) {
-      visitSymbol(type.aliasSymbol)
+      pendingSymbols.push(type.aliasSymbol)
       // Recursive aliases can produce arbitrarily many instantiated types.
       if (type !== checker.getDeclaredTypeOfSymbol(type.aliasSymbol)) return
     }
     if (type.isUnionOrIntersection()) {
-      for (const member of type.types) visitType(member)
+      for (const member of type.types) pendingTypes.push(member)
     }
     if (type.isTypeParameter()) {
       const constraint = type.getConstraint()
-      if (constraint) visitType(constraint)
+      if (constraint) pendingTypes.push(constraint)
       const defaultType = type.getDefault()
-      if (defaultType) visitType(defaultType)
+      if (defaultType) pendingTypes.push(defaultType)
     }
     if (!(type.flags & tsModule.TypeFlags.Object)) return
     if ((type as ts.ObjectType).objectFlags & tsModule.ObjectFlags.Reference) {
       const reference = type as ts.TypeReference
       for (const argument of checker.getTypeArguments(reference)) {
-        visitType(argument)
+        pendingTypes.push(argument)
       }
       if (reference.target !== reference) {
-        visitType(reference.target)
+        pendingTypes.push(reference.target)
         return
       }
     }
-    for (const property of type.getProperties()) visitSymbol(property)
+    for (const property of type.getProperties()) pendingSymbols.push(property)
     for (const { keyType, type: value } of checker.getIndexInfosOfType(type)) {
-      visitType(keyType)
-      visitType(value)
+      pendingTypes.push(keyType, value)
     }
     for (const signature of [
       ...type.getCallSignatures(),
       ...type.getConstructSignatures(),
     ]) {
-      if (signature.thisParameter) visitSymbol(signature.thisParameter)
-      for (const parameter of signature.getParameters()) visitSymbol(parameter)
+      if (signature.thisParameter) pendingSymbols.push(signature.thisParameter)
+      for (const parameter of signature.getParameters())
+        pendingSymbols.push(parameter)
       for (const parameter of signature.getTypeParameters() ?? [])
-        visitType(parameter)
-      visitType(signature.getReturnType())
+        pendingTypes.push(parameter)
+      pendingTypes.push(signature.getReturnType())
     }
   }
-  for (const symbol of roots) visitSymbol(symbol)
+  while (pendingSymbols.length || pendingTypes.length) {
+    const symbol = pendingSymbols.pop()
+    if (symbol) visitSymbol(symbol)
+    else visitType(pendingTypes.pop()!)
+  }
   return symbols
 }
 
