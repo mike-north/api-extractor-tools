@@ -35,6 +35,18 @@ const client = (member: string) => `export declare class Client { ${member} }`
 const useClient = (consumer: string) =>
   `import { Client } from './api'; ${consumer}`
 
+const aliasMemberTypes = [
+  ['parameter', '(value: Value): void', 'new Client().run("")'],
+  ['return type', '(): Value', 'const value: string = new Client().run()'],
+  ['property type', ': Value', 'const value: string = new Client().run'],
+  ['constraint', '<T extends Value>(value: T): void', 'new Client().run("")'],
+  [
+    'tuple element',
+    '(): [Value, boolean]',
+    'const value: [string, boolean] = new Client().run()',
+  ],
+] as const
+
 const fixtures: Fixture[] = [
   [
     'abstract class with a changed generic default',
@@ -843,6 +855,40 @@ const fixtures: Fixture[] = [
       'declare const client: Client; const result: string = client.run',
     ),
   ],
+  ...aliasMemberTypes.flatMap(([type, signature, consumer]): Fixture[] => [
+    [
+      `a non-exported alias changes a member ${type} beside a quote edit`,
+      [
+        `type Value = string; ${client(`"run"${signature}`)}`,
+        `type Value = number; ${client(`run${signature}`)}`,
+      ],
+      useClient(consumer),
+    ],
+    [
+      `a non-exported alias changes a member ${type} as it gains explicit public`,
+      [
+        `type Value = string; ${client(`run${signature}`)}`,
+        `type Value = number; ${client(`public run${signature}`)}`,
+      ],
+      useClient(consumer),
+    ],
+  ]),
+  [
+    'a non-exported alias changes a tuple element beside a spacing edit',
+    [
+      `type Value = string; ${client('run(): [Value,boolean]')}`,
+      `type Value = number; ${client('run(): [Value, boolean]')}`,
+    ],
+    useClient('const value: [string, boolean] = new Client().run()'),
+  ],
+  [
+    'a transitive alias changes a member parameter beside a quote edit',
+    [
+      `type Item = string; type Value = { item: Item }; ${client('"run"(value: Value): void')}`,
+      `type Item = number; type Value = { item: Item }; ${client('run(value: Value): void')}`,
+    ],
+    useClient('new Client().run({ item: "" })'),
+  ],
 ]
 
 const equivalentFixtures: Fixture[] = [
@@ -968,6 +1014,16 @@ const equivalentFixtures: Fixture[] = [
     'quoted and unquoted property names in an object type alias',
     pair((m) => `export type Client = { ${m}: string }`, '"run"', 'run'),
     useClient('const c: Client = { run: "" }'),
+  ],
+  [
+    'quoted and unquoted methods with unchanged transitive aliases',
+    pair(
+      (name) =>
+        `type Item = string; type Value = { item: Item }; ${client(`${name}(value: Value): Value`)}`,
+      '"run"',
+      'run',
+    ),
+    useClient('const value: string = new Client().run({ item: "" }).item'),
   ],
 ]
 

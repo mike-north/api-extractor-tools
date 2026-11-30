@@ -1,20 +1,20 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
+import { createMemberTypeResolver } from './member-types.js'
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
 const shadowedLocal = Symbol('shadowed local declaration')
 type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
-const inferredSignatures = new WeakMap<DeclarationNode, string>()
+type ResolveMemberType = (member: DeclarationNode) => string | undefined
+const memberTypeResolvers = new WeakMap<DeclarationNode, ResolveMemberType>()
 
-export function inferredSignature(node: DeclarationNode): string | undefined {
-  return inferredSignatures.get(node)
+export function memberTypeResolver(container: DeclarationNode) {
+  return memberTypeResolvers.get(container)
 }
 
-function rememberInferredSignature(node: AnalyzableNode): void {
-  if (node.astNode) {
-    inferredSignatures.set(node.astNode, node.typeInfo.signature)
-  }
+function declarationName(node: DeclarationNode) {
+  return 'id' in node ? node.id : 'key' in node ? node.key : node
 }
 
 interface DeclarationIdentity {
@@ -128,10 +128,24 @@ export function bindDeclarations(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ): void {
+  const memberDeclarations = new Map<number, ts.Declaration>()
+  const resolveType = createMemberTypeResolver(checker, tsModule)
+  const resolveMember: ResolveMemberType = (member) => {
+    const name = declarationName(member)
+    const declaration = name && memberDeclarations.get(name.range[0])
+    if (!declaration) return undefined
+    try {
+      return resolveType(declaration)
+    } catch {
+      // A failed checker lookup leaves the original comparison in effect.
+      return undefined
+    }
+  }
   const byName = new Map<number, BoundNode>()
   function index(node: AnalyzableNode): void {
     const ast = node.astNode
-    const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
+    if (ast && node.children.size) memberTypeResolvers.set(ast, resolveMember)
+    const name = ast && declarationName(ast)
     if (name) byName.set(name.range[0], node)
     for (const child of node.children.values()) index(child)
   }
@@ -150,7 +164,19 @@ export function bindDeclarations(
       }
       if (tsModule.isStringLiteral(expression)) name = expression
     }
-    const node = name && byName.get(name.getStart(sourceFile))
+    const nameStart = name?.getStart(sourceFile)
+    if (
+      tsModule.isFunctionLike(declaration) ||
+      tsModule.isPropertyDeclaration(declaration) ||
+      tsModule.isPropertySignature(declaration) ||
+      tsModule.isEnumMember(declaration)
+    ) {
+      memberDeclarations.set(
+        nameStart ?? declaration.getStart(sourceFile),
+        declaration,
+      )
+    }
+    const node = nameStart === undefined ? undefined : byName.get(nameStart)
     if (node) {
       const flags = tsModule.TypeFormatFlags.NoTruncation
       if (tsModule.isEnumMember(declaration)) {
@@ -167,7 +193,6 @@ export function bindDeclarations(
         if (!declaration.type) {
           const type = checker.getTypeAtLocation(declaration)
           node.typeInfo.signature = checker.typeToString(type, undefined, flags)
-          rememberInferredSignature(node)
         }
       } else if (
         tsModule.isFunctionDeclaration(declaration) ||
@@ -190,7 +215,6 @@ export function bindDeclarations(
                   flags,
                 )
               : checker.signatureToString(signature, undefined, flags)
-            rememberInferredSignature(node)
           }
         }
       } else if (tsModule.isModuleDeclaration(declaration)) {

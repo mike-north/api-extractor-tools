@@ -3,7 +3,7 @@ import {
   simpleTraverse,
   type TSESTree,
 } from '@typescript-eslint/typescript-estree'
-import { inferredSignature } from '../parser/bindings.js'
+import { memberTypeResolver } from '../parser/bindings.js'
 import { sourceTokensFor } from '../parser/source-location.js'
 
 interface MemberSpelling {
@@ -78,6 +78,7 @@ type SourceTokens = NonNullable<ReturnType<typeof sourceTokensFor>>
 interface MemberGroup {
   entries: MemberSyntax[]
   source: SourceTokens
+  resolveType: NonNullable<ReturnType<typeof memberTypeResolver>>
 }
 
 export interface MemberSyntax extends MemberSpelling {
@@ -108,7 +109,8 @@ export function memberSyntax(container: TSESTree.Node | undefined) {
   const existing = memberIndexes.get(container)
   if (existing !== undefined) return existing
   const source = sourceTokensFor(container)
-  if (!source) return undefined
+  const resolveType = memberTypeResolver(container)
+  if (!source || !resolveType) return undefined
 
   const members = membersOf(container)
   // An unchanged expression can resolve to a different key when another
@@ -125,7 +127,7 @@ export function memberSyntax(container: TSESTree.Node | undefined) {
     const { group } = member
     let siblings = groups.get(group)
     if (!siblings) {
-      siblings = { entries: [], source }
+      siblings = { entries: [], source, resolveType }
       groups.set(group, siblings)
     }
     const entry = { ...member, node, siblings, index: siblings.entries.length }
@@ -147,32 +149,11 @@ function firstToken(tokens: readonly TSESTree.Token[], offset: number): number {
   return start
 }
 
-function needsInference(node: TSESTree.Node): boolean {
-  switch (node.type) {
-    case AST_NODE_TYPES.MethodDefinition:
-      return (
-        (node.kind === 'method' || node.kind === 'get') &&
-        Boolean(node.value.body) &&
-        !node.value.returnType
-      )
-    case AST_NODE_TYPES.FunctionDeclaration:
-      return Boolean(node.body) && !node.returnType
-    case AST_NODE_TYPES.PropertyDefinition:
-      return !node.typeAnnotation
-    default:
-      return false
-  }
-}
-
-function memberSignature(
-  member: MemberSyntax,
-  { source, tokens }: SourceTokens,
-) {
+function memberSignature(member: MemberSyntax, group: MemberGroup) {
+  const { source, tokens } = group.source
   const { node, key, name } = member
-  const inferred = inferredSignature(node)
-  // A declaration can be absent from the analysis when another member shares
-  // its key. Its inferred type is then unavailable for comparison.
-  if (inferred === undefined && needsInference(node)) return undefined
+  const resolvedType = group.resolveType(node)
+  if (resolvedType === undefined) return undefined
   const [start, end] = node.range
   const publicModifier =
     'accessibility' in node && node.accessibility === 'public' && 'key' in node
@@ -212,7 +193,7 @@ function memberSignature(
       ])
     },
   })
-  return [text, structure, inferred]
+  return [text, structure, resolvedType]
 }
 
 const groupSignatures = new WeakMap<MemberGroup, string | null>()
@@ -221,9 +202,7 @@ const comparedGroups = new WeakMap<MemberGroup, WeakMap<MemberGroup, boolean>>()
 function groupSignature(group: MemberGroup): string | null {
   const cached = groupSignatures.get(group)
   if (cached !== undefined) return cached
-  const members = group.entries.map((member) =>
-    memberSignature(member, group.source),
-  )
+  const members = group.entries.map((member) => memberSignature(member, group))
   const signature = members.includes(undefined) ? null : JSON.stringify(members)
   groupSignatures.set(group, signature)
   return signature
