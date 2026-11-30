@@ -310,6 +310,7 @@ export function extractBasicTypeInfo(
     }
 
     case AST_NODE_TYPES.ClassDeclaration:
+    case AST_NODE_TYPES.ClassExpression:
       return {
         signature: raw,
         raw,

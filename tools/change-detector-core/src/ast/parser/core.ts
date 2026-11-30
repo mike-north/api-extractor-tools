@@ -14,13 +14,18 @@ import type {
   ParseOptions,
   TypeParameterInfo,
 } from '../types.js'
-import { processStatement } from './declaration-extraction.js'
+import {
+  processStatement,
+  type InsertDeclaration,
+} from './declaration-extraction.js'
 import { rememberSourceTokens } from './source-location.js'
 import {
   bindDeclarationIdentity,
   bindDeclarations,
   exportPath,
-  isShadowedLocal,
+  getModuleExports,
+  hasNamespaceValue,
+  localPathSuffix,
   resolveExport,
 } from './bindings.js'
 
@@ -40,12 +45,18 @@ const defaultComparisonResults = new WeakMap<
   TypeParameterInfo,
   boolean | undefined
 >()
+const defaultIdentityResults = new WeakMap<
+  TypeParameterInfo,
+  boolean | undefined
+>()
 const programTypeScriptModules = new WeakMap<ts.Program, typeof ts>()
 
 interface DefaultComparison {
-  oldTypeParameter: TypeParameterInfo
   newTypeParameter: TypeParameterInfo
   oldRendering: RenderedType
+  oldProbeText: string
+  fallbackProbeName?: string
+  fallbackProbeText?: string
   newDeclaration: ts.TypeParameterDeclaration
   probeName: string
 }
@@ -139,12 +150,22 @@ function resolvedTypeRenderer(
       for (const constituent of type.types) parts.push(entryFor(constituent))
     } else if (type.flags & tsModule.TypeFlags.Object) {
       for (const member of members) {
+        const declaration = member.valueDeclaration ?? member.declarations?.[0]
+        const memberKind = declaration
+          ? tsModule.isMethodDeclaration(declaration) ||
+            tsModule.isMethodSignature(declaration)
+            ? 'method'
+            : tsModule.isPropertyDeclaration(declaration) ||
+                tsModule.isPropertySignature(declaration)
+              ? 'property'
+              : String(declaration.kind)
+          : undefined
         parts.push(
           JSON.stringify([
             member.getName(),
             member.flags & tsModule.SymbolFlags.Optional,
-            member.valueDeclaration &&
-              tsModule.getCombinedModifierFlags(member.valueDeclaration),
+            declaration && tsModule.getCombinedModifierFlags(declaration),
+            memberKind,
           ]),
           entryFor(checker.getTypeOfSymbol(member)),
         )
@@ -239,15 +260,26 @@ function resolvedTypeRenderer(
 }
 
 /** Compares complete renderings and reuses matching subgraphs across probes. */
-function renderingComparator() {
+function renderingComparator(tsModule: typeof ts) {
   const matched = new WeakMap<RenderedType, WeakSet<RenderedType>>()
-  return (left: RenderedType, right: RenderedType): boolean | undefined => {
+  return (
+    left: RenderedType,
+    right: RenderedType,
+    ignoreRootSyntax = false,
+  ): boolean | undefined => {
     const visited = new Map<RenderedType, Set<RenderedType>>()
-    const pending: [RenderedType, RenderedType][] = [[left, right]]
+    const pending: [RenderedType, RenderedType, boolean][] = [
+      [left, right, true],
+    ]
     let remaining = maxRenderingWork
     while (pending.length) {
-      const [a, b] = pending.pop()!
-      if (a === b || matched.get(a)?.has(b) || visited.get(a)?.has(b)) continue
+      const [a, b, root] = pending.pop()!
+      if (
+        a === b ||
+        (!ignoreRootSyntax && matched.get(a)?.has(b)) ||
+        visited.get(a)?.has(b)
+      )
+        continue
       const aParts = a.parts!
       const bParts = b.parts!
       if (aParts.length !== bParts.length) return false
@@ -256,21 +288,33 @@ function renderingComparator() {
       let partners = visited.get(a)
       if (!partners) visited.set(a, (partners = new Set()))
       partners.add(b)
-      for (const [index, part] of aParts.entries()) {
+      const firstIndex =
+        root &&
+        ignoreRootSyntax &&
+        aParts.length > 1 &&
+        bParts.length > 1 &&
+        a.type.flags & tsModule.TypeFlags.Object &&
+        b.type.flags & tsModule.TypeFlags.Object
+          ? 1
+          : 0
+      for (let index = firstIndex; index < aParts.length; index++) {
+        const part = aParts[index]!
         const other = bParts[index]!
         if (typeof part === 'string' || typeof other === 'string') {
           if (part !== other) return false
         } else {
-          pending.push([part, other])
+          pending.push([part, other, false])
         }
       }
     }
 
     // Pairs reached through back edges are only proven after all edges match.
-    for (const [entry, partners] of visited) {
-      let confirmed = matched.get(entry)
-      if (!confirmed) matched.set(entry, (confirmed = new WeakSet()))
-      for (const partner of partners) confirmed.add(partner)
+    if (!ignoreRootSyntax) {
+      for (const [entry, partners] of visited) {
+        let confirmed = matched.get(entry)
+        if (!confirmed) matched.set(entry, (confirmed = new WeakSet()))
+        for (const partner of partners) confirmed.add(partner)
+      }
     }
     return true
   }
@@ -304,7 +348,7 @@ export function prepareTypeParameterDefaultComparisons(
     newSource,
     tsModule,
   )
-  const renderingsMatch = renderingComparator()
+  const renderingsMatch = renderingComparator(tsModule)
   const pending: DefaultComparison[] = []
   const seen = new Set<TypeParameterInfo>()
   const usedNames = new Set<string>()
@@ -337,6 +381,7 @@ export function prepareTypeParameterDefaultComparisons(
       }
       seen.add(newTypeParameter)
       defaultComparisonResults.delete(newTypeParameter)
+      defaultIdentityResults.delete(newTypeParameter)
       const oldDeclaration = oldDeclarations.get(
         oldTypeParameter.location.start.offset,
       )
@@ -344,28 +389,47 @@ export function prepareTypeParameterDefaultComparisons(
         newTypeParameter.location.start.offset,
       )
       if (!oldDeclaration?.default || !newDeclaration?.default) continue
-      const oldRendering = renderOld(
-        oldAnalysis.checker.getTypeFromTypeNode(oldDeclaration.default),
+      const oldType = oldAnalysis.checker.getTypeFromTypeNode(
+        oldDeclaration.default,
       )
+      const oldRendering = renderOld(oldType)
       if (oldRendering === undefined) continue
+      const oldProbeText = formatAliasType(
+        oldType,
+        oldAnalysis.checker,
+        tsModule,
+        oldTypeParameter.default,
+      )
       const newRendering = renderNew(
         newAnalysis.checker.getTypeFromTypeNode(newDeclaration.default),
       )
-      if (newRendering === undefined) continue
-      const unchanged = renderingsMatch(oldRendering, newRendering)
-      if (unchanged === undefined) continue
-      if (unchanged) {
+      if (
+        oldRendering !== undefined &&
+        newRendering !== undefined &&
+        renderingsMatch(oldRendering, newRendering) === true
+      ) {
         defaultComparisonResults.set(newTypeParameter, true)
+        defaultIdentityResults.set(newTypeParameter, true)
         continue
       }
 
       let probeName = `__ApiExtractorToolsPreviousDefault${probeIndex++}`
       while (usedNames.has(probeName)) probeName += '_'
       usedNames.add(probeName)
+      let fallbackProbeName: string | undefined
+      const fallbackProbeText = oldTypeParameter.default
+      if (fallbackProbeText !== oldProbeText) {
+        fallbackProbeName = `${probeName}Spelling`
+        while (usedNames.has(fallbackProbeName)) fallbackProbeName += '_'
+        usedNames.add(fallbackProbeName)
+      }
       pending.push({
-        oldTypeParameter,
         newTypeParameter,
         oldRendering,
+        oldProbeText,
+        fallbackProbeName,
+        fallbackProbeText:
+          fallbackProbeName === undefined ? undefined : fallbackProbeText,
         newDeclaration,
         probeName,
       })
@@ -395,9 +459,18 @@ export function prepareTypeParameterDefaultComparisons(
     ([offset, { parameters, comparisons }]) => ({
       offset,
       text: `${parameters.hasTrailingComma ? ' ' : ', '}${comparisons
-        .map(
-          ({ probeName, oldTypeParameter }) =>
-            `${probeName} = ${oldTypeParameter.default!}`,
+        .flatMap(
+          ({
+            probeName,
+            oldProbeText,
+            fallbackProbeName,
+            fallbackProbeText,
+          }) => [
+            `${probeName} = ${oldProbeText}`,
+            ...(fallbackProbeName && fallbackProbeText
+              ? [`${fallbackProbeName} = ${fallbackProbeText}`]
+              : []),
+          ],
         )
         .join(', ')}`,
     }),
@@ -465,34 +538,50 @@ export function prepareTypeParameterDefaultComparisons(
         comparison.newDeclaration.getStart() + shift,
       )
       const previousDeclaration = probes.get(comparison.probeName)
+      const fallbackDeclaration = comparison.fallbackProbeName
+        ? probes.get(comparison.fallbackProbeName)
+        : undefined
       if (!currentDeclaration?.default || !previousDeclaration?.default) {
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        defaultIdentityResults.set(comparison.newTypeParameter, undefined)
         continue
       }
       const currentType = checker.getTypeFromTypeNode(
         currentDeclaration.default,
       )
-      const previousType = checker.getTypeFromTypeNode(
-        previousDeclaration.default,
+      const candidates = [previousDeclaration, fallbackDeclaration].flatMap(
+        (declaration) => {
+          if (!declaration?.default) return []
+          const type = checker.getTypeFromTypeNode(declaration.default)
+          const rendering = renderProbe(type)
+          return rendering ? [{ type, rendering }] : []
+        },
       )
-      const previousRendering = renderProbe(previousType)
-      if (
-        !previousRendering ||
-        !renderingsMatch(comparison.oldRendering, previousRendering) ||
-        renderProbe(currentType) === undefined
-      ) {
+      const currentRendering = renderProbe(currentType)
+      const preserved = candidates.find(
+        ({ rendering }) =>
+          renderingsMatch(comparison.oldRendering, rendering) === true ||
+          renderingsMatch(comparison.oldRendering, rendering, true) === true,
+      )
+      if (!currentRendering || !preserved) {
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        defaultIdentityResults.set(comparison.newTypeParameter, undefined)
         continue
       }
+      defaultIdentityResults.set(
+        comparison.newTypeParameter,
+        renderingsMatch(preserved.rendering, currentRendering, true),
+      )
       defaultComparisonResults.set(
         comparison.newTypeParameter,
-        checker.isTypeAssignableTo(currentType, previousType) &&
-          checker.isTypeAssignableTo(previousType, currentType),
+        checker.isTypeAssignableTo(currentType, preserved.type) &&
+          checker.isTypeAssignableTo(preserved.type, currentType),
       )
     }
   } catch {
     for (const { newTypeParameter } of pending) {
       defaultComparisonResults.set(newTypeParameter, undefined)
+      defaultIdentityResults.set(newTypeParameter, undefined)
     }
   }
 }
@@ -502,6 +591,13 @@ export function typeParameterDefaultsEquivalent(
   typeParameter: TypeParameterInfo,
 ): boolean | undefined {
   return defaultComparisonResults.get(typeParameter)
+}
+
+/** Returns whether a prepared type parameter default is rendering-identical. */
+export function typeParameterDefaultsIdentical(
+  typeParameter: TypeParameterInfo,
+): boolean | undefined {
+  return defaultIdentityResults.get(typeParameter)
 }
 
 function prepareEffectiveVariances(
@@ -679,6 +775,14 @@ export function parseModule(
   source: string,
   options: ParseOptions = {},
 ): ModuleAnalysis {
+  return indexModule(parseDeclarations(source, options))
+}
+
+function parseDeclarations(
+  source: string,
+  options: ParseOptions,
+  insert?: InsertDeclaration,
+): ModuleAnalysis {
   const { filename = 'input.d.ts', extractMetadata = true } = options
 
   const nodes = new Map<string, AnalyzableNode>()
@@ -700,36 +804,50 @@ export function parseModule(
 
     // Process all top-level statements
     for (const statement of ast.body) {
-      processStatement(source, statement, undefined, extractMetadata, nodes)
+      processStatement(
+        source,
+        statement,
+        undefined,
+        extractMetadata,
+        nodes,
+        insert,
+      )
     }
 
-    // Identify exports
-    for (const [name, node] of nodes) {
-      if (
-        node.modifiers.has('exported') ||
-        node.modifiers.has('default-export')
-      ) {
-        exports.set(name, node)
-      }
-    }
-
-    // Also recursively add nested nodes to the flat map
+    // Retain source tokens for every declaration before typed analysis composes
+    // repeated namespace blocks and rebases their nested declarations.
     const sourceTokens = { source, tokens: ast.tokens }
-    function addNestedNodes(node: AnalyzableNode): void {
+    function rememberNestedSourceTokens(node: AnalyzableNode): void {
       if (node.astNode) rememberSourceTokens(node.astNode, sourceTokens)
-      for (const [, child] of node.children) {
-        nodes.set(child.path, child)
-        addNestedNodes(child)
-      }
+      for (const child of node.children.values())
+        rememberNestedSourceTokens(child)
     }
-    for (const [, node] of nodes) {
-      addNestedNodes(node)
-    }
+    for (const node of nodes.values()) rememberNestedSourceTokens(node)
   } catch (e) {
     errors.push(`Parse error: ${e instanceof Error ? e.message : String(e)}`)
   }
 
   return { filename, source, nodes, exports, errors }
+}
+
+function indexModule(analysis: ModuleAnalysis): ModuleAnalysis {
+  const { nodes, exports } = analysis
+  function addNestedNodes(node: AnalyzableNode): void {
+    for (const child of node.children.values()) {
+      nodes.set(child.path, child)
+      addNestedNodes(child)
+    }
+  }
+  for (const [name, node] of [...nodes]) {
+    if (
+      node.modifiers.has('exported') ||
+      node.modifiers.has('default-export')
+    ) {
+      exports.set(name, node)
+    }
+    addNestedNodes(node)
+  }
+  return analysis
 }
 
 /** Copies a declaration under its public path, including its nested members. */
@@ -740,11 +858,10 @@ function rebaseExport(
   parentIsNamespace = false,
   ancestors = new Set<AnalyzableNode['astNode']>(),
 ): AnalyzableNode {
-  const suffix = isShadowedLocal(node) ? ' (local)' : ''
   const path =
-    parent === undefined || parentIsNamespace
-      ? exportPath(name, parent) + suffix
-      : `${parent}.${name}`
+    (parent === undefined || parentIsNamespace
+      ? exportPath(name, parent)
+      : `${parent}.${name}`) + localPathSuffix(node)
   const children = new Map<string, AnalyzableNode>()
   if (node.astNode && ancestors.has(node.astNode))
     return { ...node, name, path, parent, children }
@@ -756,7 +873,7 @@ function rebaseExport(
         child,
         child.name,
         path,
-        node.kind === 'namespace',
+        node.kind === 'namespace' || key.startsWith('\0namespace:'),
         ancestors,
       ),
     )
@@ -849,9 +966,6 @@ export function parseModuleWithTypes(
 ): ModuleAnalysisWithTypes {
   const { filename = 'input.d.ts' } = options
 
-  // First, get the basic AST analysis
-  const basicAnalysis = parseModule(source, options)
-
   // Create a TypeScript program for type resolution
   const toVirtualPath = (path: string) =>
     tsModule.resolveTripleslashReference(path, '/input.d.ts')
@@ -903,24 +1017,33 @@ export function parseModuleWithTypes(
   const checker = program.getTypeChecker()
   const sourceFile = program.getSourceFile(filename)
   const symbols = new Map<string, ts.Symbol>()
+  // Keep each namespace block intact until the checker identifies its declarations.
+  const basicAnalysis = parseDeclarations(
+    source,
+    options,
+    sourceFile
+      ? (nodes, node) => nodes.set(String(nodes.size), node)
+      : undefined,
+  )
 
   // Map AST nodes to TypeScript symbols
   if (sourceFile) {
-    bindDeclarations(
-      basicAnalysis.nodes.values(),
+    const findLocalDeclaration = bindDeclarations(
+      basicAnalysis.nodes,
       sourceFile,
       checker,
       tsModule,
     )
 
     for (const [key, node] of basicAnalysis.nodes) {
-      if (!node.parent && node.kind === 'namespace') {
+      if (node.kind === 'namespace' || hasNamespaceValue(node) !== undefined) {
         basicAnalysis.nodes.set(key, rebaseExport(node, node.name))
       }
     }
+    indexModule(basicAnalysis)
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
-      const moduleExports = checker.getExportsOfModule(moduleSymbol)
+      const moduleExports = getModuleExports(moduleSymbol, checker, tsModule)
       const publicNames = new Set(
         moduleExports.map((symbol) => symbol.getName()),
       )
@@ -945,9 +1068,12 @@ export function parseModuleWithTypes(
           localName && tsModule.isIdentifier(localName)
             ? localName.text
             : undefined
-        const localNode = localIdentifier
-          ? basicAnalysis.nodes.get(localIdentifier)
-          : basicAnalysis.exports.get(name)
+        const localNode =
+          name === String(tsModule.InternalSymbolName.ExportEquals)
+            ? findLocalDeclaration(resolvedSymbol)
+            : localIdentifier
+              ? basicAnalysis.nodes.get(localIdentifier)
+              : basicAnalysis.exports.get(name)
         if (!localNode) continue
         const isDefault =
           name === 'default' &&
@@ -1013,6 +1139,8 @@ export function parseModuleWithTypes(
         basicAnalysis.exports.set(name, node)
       }
     }
+  } else {
+    indexModule(basicAnalysis)
   }
 
   return {

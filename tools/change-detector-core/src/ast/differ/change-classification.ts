@@ -28,6 +28,7 @@ import {
   declarationSymbol,
   declarationIdentity,
   hasNamespaceValue,
+  wasPreviouslyOmitted,
   isReferencedOutsideDeclaration,
 } from '../parser/bindings.js'
 
@@ -132,6 +133,18 @@ export function* describeChanges(
       explanation: `Export '${oldNode.path}' removed`,
     }
     return
+  }
+
+  // Preserve release recommendations for edits crossing a declaration form
+  // that was previously omitted from comparison.
+  if (wasPreviouslyOmitted(oldNode) !== wasPreviouslyOmitted(newNode)) {
+    const added = wasPreviouslyOmitted(oldNode)
+    yield {
+      descriptor: createSimpleDescriptor(target, added ? 'added' : 'removed'),
+      explanation: added
+        ? `Declaration '${newNode.path}' added to a previously supported form`
+        : `Declaration '${oldNode.path}' removed from a previously supported form`,
+    }
   }
 
   const unreferenced =
