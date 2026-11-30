@@ -88,6 +88,48 @@ const fixtures: Fixture[] = [
     take('const value: string = API.value'),
   ],
   [
+    'a unique symbol value type widens',
+    pair(
+      (suffix) =>
+        n(`const token: unique symbol; const value: typeof token ${suffix};`),
+      '',
+      '| string',
+    ),
+    take('const value: typeof API.token = API.value'),
+  ],
+  [
+    'a private-brand class value type widens',
+    pair(
+      (suffix) =>
+        n(
+          `class Brand { private brand: string } const value: Brand ${suffix};`,
+        ),
+      '',
+      '| number',
+    ),
+    take('const value: API.Brand = API.value'),
+  ],
+  [
+    'a generic property type widens',
+    pair(
+      (suffix) => n(`interface Shape<T> { value: T ${suffix} }`),
+      '',
+      '| number',
+    ),
+    take(
+      'declare const shape: API.Shape<string>; const value: string = shape.value',
+    ),
+  ],
+  [
+    'an enum value type widens',
+    pair(
+      (suffix) => n(`enum Status { Ready } const value: Status ${suffix};`),
+      '',
+      '| string',
+    ),
+    take('const value: API.Status = API.value'),
+  ],
+  [
     'a public property becomes protected',
     pair(
       (visibility) => n(`class Shape { ${visibility} value: string }`),
@@ -1575,6 +1617,52 @@ const preservedRatingFixtures: Array<
     take('const value: string = API.value'),
     'minor',
   ]),
+  [
+    'a redundant never union member on a unique symbol',
+    pair(
+      (suffix) =>
+        n(`const token: unique symbol; const value: typeof token ${suffix};`),
+      '',
+      '| never',
+    ),
+    take('const value: typeof API.token = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant never union member on a private-brand class',
+    pair(
+      (suffix) =>
+        n(
+          `class Brand { private brand: string } const value: Brand ${suffix};`,
+        ),
+      '',
+      '| never',
+    ),
+    take('const value: API.Brand = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant never union member on a generic property',
+    pair(
+      (suffix) => n(`interface Shape<T> { value: T ${suffix} }`),
+      '',
+      '| never',
+    ),
+    take(
+      'declare const shape: API.Shape<string>; const value: string = shape.value',
+    ),
+    'minor',
+  ],
+  [
+    'a redundant never union member on an enum value',
+    pair(
+      (suffix) => n(`enum Status { Ready } const value: Status ${suffix};`),
+      '',
+      '| never',
+    ),
+    take('const value: API.Status = API.value'),
+    'minor',
+  ],
   [
     'a parameter type widens',
     pair(

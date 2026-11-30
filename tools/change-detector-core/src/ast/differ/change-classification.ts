@@ -3,6 +3,12 @@
  */
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
+import {
+  TypeFlags,
+  TypeFormatFlags,
+  type Type,
+  type TypeChecker,
+} from 'typescript'
 import type {
   AnalyzableNode,
   ChangeDescriptor,
@@ -522,7 +528,33 @@ function breaksOutputAssignment(
     newSymbol,
     newDeclaration,
   )
-  return !context.newChecker.isTypeAssignableTo(newType, oldType)
+  const format = (checker: TypeChecker, type: Type) =>
+    checker.typeToString(type, undefined, TypeFormatFlags.NoTruncation)
+  const oldMembers = oldType.isUnion()
+    ? oldType.types.map((type) => format(context.oldChecker, type))
+    : [format(context.oldChecker, oldType)]
+  const newMembers = newType.isUnion()
+    ? newType.types.map((type) => format(context.newChecker, type))
+    : [format(context.newChecker, newType)]
+  const oldSet = new Set(oldMembers)
+  const newSet = new Set(newMembers)
+
+  // Type objects belong to different Programs, so compare their owning
+  // checkers' stable representations instead of passing one to the other.
+  if (
+    oldSet.size === newSet.size &&
+    [...oldSet].every((member) => newSet.has(member))
+  ) {
+    return false
+  }
+  if (newType.flags & TypeFlags.Unknown) {
+    return (oldType.flags & (TypeFlags.Any | TypeFlags.Unknown)) === 0
+  }
+  if (!newType.isUnion()) return false
+  return (
+    newSet.size > oldSet.size &&
+    [...oldSet].every((member) => newSet.has(member))
+  )
 }
 
 export function describeUnchanged(kind: NodeKind): ChangeDetail {
