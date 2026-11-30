@@ -111,20 +111,30 @@ export function finalizeOverloads(node: CallableNode): void {
   }
 }
 
+export type InsertDeclaration = (
+  output: Map<string, AnalyzableNode>,
+  node: AnalyzableNode,
+) => void
+
+export function getDeclarationIdentifier(node: TSESTree.Node) {
+  if (!('id' in node)) return undefined
+  let id: TSESTree.Node | null = node.id
+  while (id?.type === AST_NODE_TYPES.TSQualifiedName) id = id.left
+  return id?.type === AST_NODE_TYPES.Identifier ? id : undefined
+}
+
 /**
  * Gets the name from a declaration node.
  */
 function getDeclarationName(node: TSESTree.Node): string | undefined {
-  if ('id' in node && node.id) {
-    if (node.id.type === AST_NODE_TYPES.Identifier) {
-      return node.id.name
-    }
-    if (
-      node.id.type === AST_NODE_TYPES.Literal &&
-      typeof node.id.value === 'string'
-    ) {
-      return node.id.value
-    }
+  const id = getDeclarationIdentifier(node)
+  if (id) return id.name
+  if (
+    'id' in node &&
+    node.id?.type === AST_NODE_TYPES.Literal &&
+    typeof node.id.value === 'string'
+  ) {
+    return node.id.value
   }
   if ('name' in node) {
     if (typeof node.name === 'string') {
@@ -135,6 +145,16 @@ function getDeclarationName(node: TSESTree.Node): string | undefined {
     }
   }
   return undefined
+}
+
+function unwrapDefaultExport(node: TSESTree.Node): TSESTree.Node {
+  while (
+    node.type === AST_NODE_TYPES.TSSatisfiesExpression ||
+    node.type === AST_NODE_TYPES.TSNonNullExpression
+  ) {
+    node = node.expression
+  }
+  return node
 }
 
 /**
@@ -348,9 +368,17 @@ function processDeclaration(
   isExported: boolean,
   isDefaultExport: boolean,
   extractMetadataOpt: boolean,
+  insert: InsertDeclaration,
   computedNames?: ReadonlyMap<number, ResolvedComputedName>,
 ): AnalyzableNode | undefined {
-  const name = getDeclarationName(node)
+  if (isDefaultExport) node = unwrapDefaultExport(node)
+  const name =
+    getDeclarationName(node) ??
+    (isDefaultExport &&
+    (node.type === AST_NODE_TYPES.ClassDeclaration ||
+      node.type === AST_NODE_TYPES.ClassExpression)
+      ? 'default'
+      : undefined)
   if (!name) {
     return undefined
   }
@@ -384,7 +412,10 @@ function processDeclaration(
         getNodeText(source, ext),
       )
     }
-  } else if (node.type === AST_NODE_TYPES.ClassDeclaration) {
+  } else if (
+    node.type === AST_NODE_TYPES.ClassDeclaration ||
+    node.type === AST_NODE_TYPES.ClassExpression
+  ) {
     // Classes can extend and implement
     if (node.superClass) {
       const typeArguments = node.superTypeArguments
@@ -404,7 +435,8 @@ function processDeclaration(
   // Process children for container types
   if (
     node.type === AST_NODE_TYPES.TSInterfaceDeclaration ||
-    node.type === AST_NODE_TYPES.ClassDeclaration
+    node.type === AST_NODE_TYPES.ClassDeclaration ||
+    node.type === AST_NODE_TYPES.ClassExpression
   ) {
     for (const member of node.body.body) {
       const spelling = getMemberSpelling(source, member)
@@ -426,7 +458,9 @@ function processDeclaration(
           analyzableNode.children,
           key,
           childNode,
-          node.type === AST_NODE_TYPES.ClassDeclaration && Boolean(parentPath),
+          (node.type === AST_NODE_TYPES.ClassDeclaration ||
+            node.type === AST_NODE_TYPES.ClassExpression) &&
+            Boolean(parentPath),
         )
       }
       if (
@@ -500,20 +534,46 @@ function processDeclaration(
       analyzableNode.children.set(memberName, childNode)
     }
   } else if (node.type === AST_NODE_TYPES.TSModuleDeclaration) {
-    // Handle namespace bodies
-    if (node.body) {
-      if (node.body.type === AST_NODE_TYPES.TSModuleBlock) {
-        for (const statement of node.body.body) {
-          processStatement(
-            source,
-            statement,
-            path,
-            extractMetadataOpt,
-            analyzableNode.children,
-            computedNames,
-          )
-        }
+    // Each segment after the first in a dotted namespace is an exported namespace.
+    const nestedNames: TSESTree.Identifier[] = []
+    for (
+      let id: TSESTree.Node = node.id;
+      id.type === AST_NODE_TYPES.TSQualifiedName;
+      id = id.left
+    ) {
+      nestedNames.push(id.right)
+    }
+    let namespace = analyzableNode
+    for (const id of nestedNames.reverse()) {
+      const raw = source.slice(id.range[0], node.range[1])
+      const nested: AnalyzableNode = {
+        name: id.name,
+        path: `${namespace.path}.${id.name}`,
+        parent: namespace.path,
+        kind: 'namespace',
+        location: {
+          start: toSourceRange(id).start,
+          end: analyzableNode.location.end,
+        },
+        typeInfo: { raw, signature: raw },
+        modifiers: new Set(['exported']),
+        children: new Map(),
+        astNode: id,
       }
+      namespace.children.set(id.name, nested)
+      namespace = nested
+    }
+    for (const statement of node.body?.body ?? []) {
+      processStatement(
+        source,
+        statement,
+        namespace.path,
+        extractMetadataOpt,
+        namespace.children,
+        insert,
+        false,
+        computedNames,
+      )
     }
   }
 
@@ -529,6 +589,8 @@ export function processStatement(
   parentPath: string | undefined,
   extractMetadataOpt: boolean,
   outputMap: Map<string, AnalyzableNode>,
+  insert: InsertDeclaration = addDeclaration,
+  isExported = false,
   computedNames?: ReadonlyMap<number, ResolvedComputedName>,
 ): void {
   if (statement.type === AST_NODE_TYPES.ExportNamedDeclaration) {
@@ -539,29 +601,10 @@ export function processStatement(
         parentPath,
         extractMetadataOpt,
         outputMap,
+        insert,
+        true,
         computedNames,
       )
-      // Mark the processed node(s) as exported
-      // VariableDeclaration can have multiple declarators, so handle it specially
-      if (statement.declaration.type === AST_NODE_TYPES.VariableDeclaration) {
-        for (const declarator of statement.declaration.declarations) {
-          const name = getDeclarationName(declarator)
-          if (name) {
-            const node = outputMap.get(name)
-            if (node) {
-              node.modifiers.add('exported')
-            }
-          }
-        }
-      } else {
-        const name = getDeclarationName(statement.declaration)
-        if (name) {
-          const node = outputMap.get(name)
-          if (node) {
-            node.modifiers.add('exported')
-          }
-        }
-      }
     }
   } else if (statement.type === AST_NODE_TYPES.ExportDefaultDeclaration) {
     if (statement.declaration.type === AST_NODE_TYPES.Identifier) {
@@ -580,12 +623,11 @@ export function processStatement(
         true,
         true,
         extractMetadataOpt,
+        insert,
         computedNames,
       )
-      if (node?.kind === 'function') {
-        setCallable(outputMap, node.name, node)
-      } else if (node) {
-        outputMap.set(node.name, node)
+      if (node) {
+        insert(outputMap, node)
       }
     }
   } else if (statement.type === AST_NODE_TYPES.VariableDeclaration) {
@@ -594,9 +636,10 @@ export function processStatement(
         source,
         declarator,
         parentPath,
-        false,
+        isExported,
         false,
         extractMetadataOpt,
+        insert,
         computedNames,
       )
       if (node) {
@@ -604,7 +647,10 @@ export function processStatement(
         if (statement.declare) {
           node.modifiers.add('declare')
         }
-        outputMap.set(node.name, node)
+        if (statement.kind === 'const') {
+          node.modifiers.add('const')
+        }
+        insert(outputMap, node)
       }
     }
   } else if (statement.type !== AST_NODE_TYPES.TSImportEqualsDeclaration) {
@@ -612,29 +658,51 @@ export function processStatement(
       source,
       statement,
       parentPath,
-      false,
+      isExported,
       false,
       extractMetadataOpt,
+      insert,
       computedNames,
     )
-    if (!node) return
-    const previous = outputMap.get(node.name)
-    const hasNamespaceMerge =
-      previous &&
-      previous.kind !== node.kind &&
-      (previous.kind === 'namespace' || node.kind === 'namespace')
-    if (hasNamespaceMerge) {
-      const primary = previous.kind === 'namespace' ? node : previous
-      const namespace = previous.kind === 'namespace' ? previous : node
-      for (const [name, member] of namespace.children)
-        primary.children.set(name, member)
-      for (const modifier of namespace.modifiers)
-        primary.modifiers.add(modifier)
-      outputMap.set(node.name, primary)
-    } else if (node.kind === 'function') {
-      setCallable(outputMap, node.name, node)
-    } else {
-      outputMap.set(node.name, node)
-    }
+    if (node) insert(outputMap, node)
   }
+}
+
+export function addDeclaration(
+  outputMap: Map<string, AnalyzableNode>,
+  node: AnalyzableNode,
+): void {
+  const previous = outputMap.get(node.name)
+  if (previous?.kind === 'function' && node.kind === 'function') {
+    setCallable(outputMap, node.name, node)
+    return
+  } else if (previous?.kind === 'namespace' && node.kind === 'namespace') {
+    for (const [name, child] of node.children) {
+      const earlier = previous.children.get(name)
+      if (
+        earlier?.kind === 'namespace' &&
+        child.kind === 'namespace' &&
+        earlier.modifiers.has('exported') &&
+        child.modifiers.has('exported')
+      ) {
+        addDeclaration(previous.children, child)
+      } else {
+        previous.children.set(name, child)
+      }
+    }
+    node.children = previous.children
+    if (previous.modifiers.has('exported')) node.modifiers.add('exported')
+  } else if (
+    previous &&
+    (previous.kind === 'namespace' || node.kind === 'namespace')
+  ) {
+    const primary = previous.kind === 'namespace' ? node : previous
+    const namespace = previous.kind === 'namespace' ? previous : node
+    for (const [name, member] of namespace.children)
+      primary.children.set(name, member)
+    for (const modifier of namespace.modifiers) primary.modifiers.add(modifier)
+    outputMap.set(node.name, primary)
+    return
+  }
+  outputMap.set(node.name, node)
 }

@@ -5,6 +5,7 @@ import {
   semverWriteOnlyPolicy,
 } from '../../src/ast/builtin-policies'
 import { classifyChange } from '../../src/ast/rule-builder'
+import { markOutputAssignmentBreak } from '../../src/ast/differ/output-compatibility'
 import type {
   ApiChange,
   ChangeDescriptor,
@@ -73,11 +74,58 @@ describe('Built-in Policies', () => {
         expect(result.releaseType).toBe('major')
       })
 
+      it('classifies required type parameter addition as major', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          action: 'added',
+          tags: new Set(['now-required']),
+        })
+        const result = classifyChange(change, semverDefaultPolicy)
+        expect(result.releaseType).toBe('major')
+      })
+
       it('classifies type narrowing as major', () => {
         const change = makeChange({ aspect: 'type', impact: 'narrowing' })
         const result = classifyChange(change, semverDefaultPolicy)
         expect(result.releaseType).toBe('major')
       })
+
+      it('classifies a large readable union in near-linear time', () => {
+        const members = Array.from(
+          { length: 100_000 },
+          (_, index) => `"value-${index}"`,
+        )
+        const node = (signature: string) =>
+          ({
+            path: 'value',
+            name: 'value',
+            kind: 'variable',
+            typeInfo: { signature, raw: signature },
+            modifiers: new Set(),
+            children: new Map(),
+          }) as NonNullable<ApiChange['oldNode']>
+        const descriptor = makeChange({
+          aspect: 'type',
+          impact: 'widening',
+        }).descriptor
+        markOutputAssignmentBreak(descriptor)
+        const change: ApiChange = {
+          ...makeChange({
+            aspect: 'type',
+            impact: 'widening',
+          }),
+          descriptor,
+          nodeKind: 'variable',
+          oldNode: node(members.join(' | ')),
+          newNode: node([...members, 'number'].join(' | ')),
+        }
+        const start = performance.now()
+
+        const result = classifyChange(change, semverDefaultPolicy)
+
+        expect(result.releaseType).toBe('major')
+        expect(performance.now() - start).toBeLessThan(1_000)
+      }, 5_000)
 
       it('classifies optionality tightening as major', () => {
         const change = makeChange({
@@ -184,13 +232,50 @@ describe('Built-in Policies', () => {
       })
     })
 
+    describe('default type changes', () => {
+      it('preserves the minor rating for an equivalent default spelling', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          aspect: 'default-type',
+          impact: 'equivalent',
+        })
+        expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+          'minor',
+        )
+      })
+
+      it('classifies an added default type as minor', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          aspect: 'default-type',
+          impact: 'widening',
+        })
+        expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+          'minor',
+        )
+      })
+
+      it.each(['narrowing', 'undetermined'] as const)(
+        'classifies a %s default type change as major',
+        (impact) => {
+          const change = makeChange({
+            target: 'type-parameter',
+            aspect: 'default-type',
+            impact,
+          })
+          expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+            'major',
+          )
+        },
+      )
+    })
+
     describe('readonly modifier changes', () => {
       it('classifies making property readonly as change', () => {
         const change = makeChange({
           target: 'property',
-          aspect: 'type',
+          aspect: 'readonly',
           impact: 'narrowing',
-          tags: new Set(['now-readonly']),
         })
         const result = classifyChange(change, semverDefaultPolicy)
         // Making readonly is a narrowing change

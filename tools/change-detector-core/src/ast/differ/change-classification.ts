@@ -3,6 +3,12 @@
  */
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
+import {
+  TypeFlags,
+  TypeFormatFlags,
+  type Type,
+  type TypeChecker,
+} from 'typescript'
 import type {
   AnalyzableNode,
   ChangeDescriptor,
@@ -18,9 +24,12 @@ import { detectParameterReordering } from './parameter-reordering.js'
 import { classifyTypeParameterChanges } from './type-parameter-changes.js'
 import type { ChangeDetail } from './change-details.js'
 import { sameTokens, tokenKey } from './syntax.js'
+import { markOutputAssignmentBreak } from './output-compatibility.js'
 import {
+  declarationSymbol,
   declarationIdentity,
   hasNamespaceValue,
+  wasPreviouslyOmitted,
   isReferencedOutsideDeclaration,
 } from '../parser/bindings.js'
 import {
@@ -273,6 +282,18 @@ function* describeDeclarationChanges(
     return
   }
 
+  // Preserve release recommendations for edits crossing a declaration form
+  // that was previously omitted from comparison.
+  if (wasPreviouslyOmitted(oldNode) !== wasPreviouslyOmitted(newNode)) {
+    const added = wasPreviouslyOmitted(oldNode)
+    yield {
+      descriptor: createSimpleDescriptor(target, added ? 'added' : 'removed'),
+      explanation: added
+        ? `Declaration '${newNode.path}' added to a previously supported form`
+        : `Declaration '${oldNode.path}' removed from a previously supported form`,
+    }
+  }
+
   const unreferenced =
     !isReferencedOutsideDeclaration(oldNode) &&
     !isReferencedOutsideDeclaration(newNode)
@@ -445,6 +466,7 @@ function* describeDeclarationChanges(
   ) {
     const impact = aliasImpact ?? determineTypeImpact(oldNode, newNode, context)
     if (impact !== 'equivalent') {
+      const breaksAssignment = breaksOutputAssignment(oldNode, newNode, context)
       const explanation =
         impact === 'widening'
           ? `Widened type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
@@ -454,8 +476,11 @@ function* describeDeclarationChanges(
               ? `Changed a constituent of type '${oldNode.path}'`
               : `Changed type of '${oldNode.path}' from '${oldSignature}' to '${newSignature}'`
 
+      const descriptor = createModifiedDescriptor(target, 'type', impact)
       yield {
-        descriptor: createModifiedDescriptor(target, 'type', impact),
+        descriptor: breaksAssignment
+          ? markOutputAssignmentBreak(descriptor)
+          : descriptor,
         explanation,
       }
     }
@@ -480,6 +505,17 @@ function* describeDeclarationChanges(
     yield {
       descriptor: createModifiedDescriptor(target, 'readonly', 'widening'),
       explanation: `Made '${oldNode.path}' writable (removed readonly)`,
+    }
+  }
+
+  if (
+    oldNode.kind === 'variable' &&
+    newNode.kind === 'variable' &&
+    addedModifiers.includes('const')
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor(target, 'readonly', 'narrowing'),
+      explanation: `Made '${oldNode.path}' constant`,
     }
   }
 
@@ -622,6 +658,86 @@ function* describeDeclarationChanges(
       explanation: `Removed @deprecated from '${oldNode.path}'`,
     }
   }
+}
+
+function breaksOutputAssignment(
+  oldNode: AnalyzableNode,
+  newNode: AnalyzableNode,
+  context?: DiffContext,
+): boolean {
+  const oldSymbol = oldNode.astNode
+    ? declarationSymbol(oldNode.astNode)
+    : undefined
+  const newSymbol = newNode.astNode
+    ? declarationSymbol(newNode.astNode)
+    : undefined
+  const oldDeclaration = oldSymbol?.getDeclarations()?.[0]
+  const newDeclaration = newSymbol?.getDeclarations()?.[0]
+  if (
+    !context ||
+    !oldSymbol ||
+    !newSymbol ||
+    !oldDeclaration ||
+    !newDeclaration
+  ) {
+    return false
+  }
+
+  const oldType = context.oldChecker.getTypeOfSymbolAtLocation(
+    oldSymbol,
+    oldDeclaration,
+  )
+  const newType = context.newChecker.getTypeOfSymbolAtLocation(
+    newSymbol,
+    newDeclaration,
+  )
+  const format = (checker: TypeChecker, type: Type) =>
+    checker.typeToString(type, undefined, TypeFormatFlags.NoTruncation)
+  const oldMembers = oldType.isUnion()
+    ? oldType.types.map((type) => format(context.oldChecker, type))
+    : [format(context.oldChecker, oldType)]
+  const newTypes = newType.isUnion() ? newType.types : [newType]
+  const newMembers = newTypes.map((type) => format(context.newChecker, type))
+  const oldSet = new Set(oldMembers)
+  const newSet = new Set(newMembers)
+
+  // Type objects belong to different Programs, so compare their owning
+  // checkers' stable representations instead of passing one to the other.
+  if (
+    oldSet.size === newSet.size &&
+    [...oldSet].every((member) => newSet.has(member))
+  ) {
+    return false
+  }
+  if (newType.flags & TypeFlags.Unknown) {
+    return (oldType.flags & (TypeFlags.Any | TypeFlags.Unknown)) === 0
+  }
+  if (!newType.isUnion()) return false
+  if (
+    newSet.size <= oldSet.size ||
+    ![...oldSet].every((member) => newSet.has(member))
+  ) {
+    return false
+  }
+
+  const retainedTypes = newTypes.filter((_, index) =>
+    oldSet.has(newMembers[index]!),
+  )
+  const addedTypes = newTypes.filter(
+    (_, index) => !oldSet.has(newMembers[index]!),
+  )
+  if (retainedTypes.length === 0 || addedTypes.length === 0) return false
+
+  const unionChecker = context.newChecker as TypeChecker & {
+    getUnionType?: (types: readonly Type[]) => Type
+  }
+  const retainedUnion = unionChecker.getUnionType?.(retainedTypes)
+  if (!retainedUnion) return false
+
+  return addedTypes.some(
+    (addedType) =>
+      !context.newChecker.isTypeAssignableTo(addedType, retainedUnion),
+  )
 }
 
 export function describeUnchanged(kind: NodeKind): ChangeDetail {

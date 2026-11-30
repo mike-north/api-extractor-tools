@@ -1,6 +1,10 @@
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
-import { overloadImplementation } from './declaration-extraction.js'
+import {
+  getDeclarationIdentifier,
+  overloadImplementation,
+} from './declaration-extraction.js'
 import { createDeclarationTypeResolver } from './member-types.js'
 import { exportPath } from './source-location.js'
 
@@ -9,14 +13,22 @@ const declarationTypes = new WeakMap<
   DeclarationNode,
   () => string | undefined
 >()
+const declarationSymbols = new WeakMap<DeclarationNode, ts.Symbol>()
 
 export function declarationType(node: DeclarationNode): string | undefined {
   return declarationTypes.get(node)?.()
 }
 
+export function declarationSymbol(
+  node: DeclarationNode,
+): ts.Symbol | undefined {
+  return declarationSymbols.get(node)
+}
+
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
 const shadowedLocal = Symbol('shadowed local declaration')
+const previouslyOmitted = Symbol('previously omitted declaration')
 const referencedOutsideDeclaration = Symbol('referenced outside declaration')
 
 interface DeclarationIdentity {
@@ -27,7 +39,8 @@ interface DeclarationIdentity {
 type BoundNode = AnalyzableNode & {
   [namespaceValue]?: boolean
   [identity]?: DeclarationIdentity
-  [shadowedLocal]?: true
+  [shadowedLocal]?: number
+  [previouslyOmitted]?: true
   [referencedOutsideDeclaration]?: true
 }
 
@@ -41,8 +54,17 @@ export function declarationIdentity(
   return node[identity]
 }
 
-export function isShadowedLocal(node: BoundNode): boolean {
-  return node[shadowedLocal] === true
+export function localPathSuffix(node: BoundNode): string {
+  const count = node[shadowedLocal]
+  return count === undefined
+    ? ''
+    : count === 1
+      ? ' (local)'
+      : ` (local ${count})`
+}
+
+export function wasPreviouslyOmitted(node: BoundNode): boolean {
+  return node[previouslyOmitted] === true
 }
 
 export function isReferencedOutsideDeclaration(node: BoundNode): boolean {
@@ -118,6 +140,18 @@ function rebaseNamespaceExport(
   return { ...node, name, path, parent, children }
 }
 
+export function getModuleExports(
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+): ts.Symbol[] {
+  // The checker lists the assigned value's exports, omitting the value itself.
+  const assignment = symbol.exports?.get(
+    tsModule.InternalSymbolName.ExportEquals,
+  )
+  return assignment ? [assignment] : checker.getExportsOfModule(symbol)
+}
+
 export function resolveExport(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,
@@ -148,21 +182,105 @@ export function resolveExport(
   }
 }
 
-/** Resolves inferred signatures and enum values directly from their declarations. */
-export function bindDeclarations(
-  roots: Iterable<AnalyzableNode>,
+function referencedSymbols(
+  roots: Iterable<ts.Symbol>,
+  exportsBySymbol: ReadonlyMap<ts.Symbol, ts.Symbol[]>,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
   tsModule: typeof ts,
-): void {
+): Set<ts.Symbol> {
+  const symbols = new Set<ts.Symbol>()
+  const types = new Set<ts.Type>()
+  const pendingSymbols = [...roots]
+  const pendingTypes: ts.Type[] = []
+
+  function visitSymbol(symbol: ts.Symbol): void {
+    if (symbols.has(symbol)) return
+    const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0]
+    if (declaration?.getSourceFile() !== sourceFile) return
+    symbols.add(symbol)
+    for (const exported of exportsBySymbol.get(symbol) ?? [])
+      pendingSymbols.push(exported)
+    pendingTypes.push(checker.getTypeOfSymbolAtLocation(symbol, declaration))
+    if (symbol.flags & tsModule.SymbolFlags.Type) {
+      pendingTypes.push(checker.getDeclaredTypeOfSymbol(symbol))
+    }
+  }
+  function visitType(type: ts.Type): void {
+    if (types.has(type)) return
+    types.add(type)
+    const symbol = type.getSymbol()
+    if (symbol) pendingSymbols.push(symbol)
+    for (const argument of type.aliasTypeArguments ?? [])
+      pendingTypes.push(argument)
+    if (type.aliasSymbol) {
+      pendingSymbols.push(type.aliasSymbol)
+      // Recursive aliases can produce arbitrarily many instantiated types.
+      if (type !== checker.getDeclaredTypeOfSymbol(type.aliasSymbol)) return
+    }
+    if (type.isUnionOrIntersection()) {
+      for (const member of type.types) pendingTypes.push(member)
+    }
+    if (type.isTypeParameter()) {
+      const constraint = type.getConstraint()
+      if (constraint) pendingTypes.push(constraint)
+      const defaultType = type.getDefault()
+      if (defaultType) pendingTypes.push(defaultType)
+    }
+    if (!(type.flags & tsModule.TypeFlags.Object)) return
+    if ((type as ts.ObjectType).objectFlags & tsModule.ObjectFlags.Reference) {
+      const reference = type as ts.TypeReference
+      for (const argument of checker.getTypeArguments(reference)) {
+        pendingTypes.push(argument)
+      }
+      if (reference.target !== reference) {
+        pendingTypes.push(reference.target)
+        return
+      }
+    }
+    for (const property of type.getProperties()) pendingSymbols.push(property)
+    for (const { keyType, type: value } of checker.getIndexInfosOfType(type)) {
+      pendingTypes.push(keyType, value)
+    }
+    for (const signature of [
+      ...type.getCallSignatures(),
+      ...type.getConstructSignatures(),
+    ]) {
+      if (signature.thisParameter) pendingSymbols.push(signature.thisParameter)
+      for (const parameter of signature.getParameters())
+        pendingSymbols.push(parameter)
+      for (const parameter of signature.getTypeParameters() ?? [])
+        pendingTypes.push(parameter)
+      pendingTypes.push(signature.getReturnType())
+    }
+  }
+  while (pendingSymbols.length || pendingTypes.length) {
+    const symbol = pendingSymbols.pop()
+    if (symbol) visitSymbol(symbol)
+    else visitType(pendingTypes.pop()!)
+  }
+  return symbols
+}
+
+/** Resolves inferred signatures and enum values directly from their declarations. */
+export function bindDeclarations(
+  roots: Map<string, AnalyzableNode>,
+  sourceFile: ts.SourceFile,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+) {
   const resolveType = createDeclarationTypeResolver(checker, tsModule)
   const containers = new Map<number, ts.Declaration>()
   const byName = new Map<number, BoundNode>()
   const byPath = new Map<string, BoundNode>()
-  function index(node: AnalyzableNode): void {
+  const scopedDeclarations = new Set<BoundNode>()
+  function index(node: AnalyzableNode, inScope: boolean): void {
     byPath.set(node.path, node)
     const ast = node.astNode
-    const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
+    const name =
+      ast &&
+      (getDeclarationIdentifier(ast) ??
+        ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast))
     if (name) {
       const offset = name.range[0]
       byName.set(offset, node)
@@ -186,14 +304,17 @@ export function bindDeclarations(
       }
     }
     const implementation = overloadImplementation(node)
-    if (implementation) index(implementation)
-    for (const child of node.children.values()) index(child)
+    if (implementation) index(implementation, false)
+    if (inScope) scopedDeclarations.add(node)
+    for (const child of node.children.values()) {
+      index(child, node.kind === 'namespace')
+    }
   }
-  for (const node of roots) {
-    if (!node.parent) index(node)
+  for (const node of roots.values()) {
+    index(node, true)
   }
 
-  const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
+  const symbols = new Map<BoundNode, ts.Symbol>()
   const declarations = new Map<ts.Symbol, ts.Node>()
   const boundSymbols = new Map<ts.Symbol, BoundNode>()
   const privateMembers = new Map<ts.Symbol, BoundNode[]>()
@@ -227,6 +348,8 @@ export function bindDeclarations(
     if (node) {
       const symbol = checker.getSymbolAtLocation(name)
       if (symbol) {
+        if (scopedDeclarations.has(node)) symbols.set(node, symbol)
+        if (node.astNode) declarationSymbols.set(node.astNode, symbol)
         declarations.set(symbol, name)
         boundSymbols.set(symbol, node)
         if (tsModule.isClassDeclaration(declaration)) {
@@ -277,13 +400,6 @@ export function bindDeclarations(
               : checker.signatureToString(signature, undefined, flags)
           }
         }
-      } else if (tsModule.isModuleDeclaration(declaration)) {
-        const symbol = checker.getSymbolAtLocation(declaration.name)
-        if (symbol) {
-          const type = checker.getTypeOfSymbolAtLocation(symbol, declaration)
-          node[namespaceValue] = (type.flags & tsModule.TypeFlags.Any) === 0
-          namespaces.push({ node, symbol })
-        }
       }
     }
     tsModule.forEachChild(declaration, (child) =>
@@ -291,6 +407,16 @@ export function bindDeclarations(
     )
   }
   visit(sourceFile)
+
+  const canonical = new Map<ts.Symbol, BoundNode>()
+  const owners = new Map<ts.Symbol, ts.Symbol>()
+  const namespaces: Array<{
+    node: BoundNode
+    symbol: ts.Symbol
+    locals: BoundNode[]
+    baselineLocals: Set<ts.Symbol | string>
+  }> = []
+  const declarationKey = (node: BoundNode) => symbols.get(node) ?? node.name
 
   function markPrivateMembers(symbol: ts.Symbol | undefined): void {
     if (!symbol) return
@@ -356,50 +482,213 @@ export function bindDeclarations(
   }
   recordReferences(sourceFile)
 
-  // Keep all declarations and give aliased declarations their public paths.
+  function composeScope(
+    declarations: Iterable<BoundNode>,
+    owner?: ts.Symbol,
+  ): BoundNode[] {
+    const groups = new Map<ts.Symbol | string, BoundNode[]>()
+    for (const node of declarations) {
+      const key = declarationKey(node)
+      const group = groups.get(key)
+      if (group) group.push(node)
+      else groups.set(key, [node])
+    }
+    const results: BoundNode[] = []
+    for (const [key, group] of groups) {
+      const last = group[group.length - 1]!
+      const blocks = group.filter((node) => node.kind === 'namespace')
+      const node = group.reduce(
+        (primary, declaration) =>
+          declaration.kind === 'namespace' ? primary : declaration,
+        last,
+      )
+      results.push(node)
+      if (typeof key === 'string') {
+        const ast = node.astNode
+        if (
+          (ast?.type === AST_NODE_TYPES.ClassDeclaration ||
+            ast?.type === AST_NODE_TYPES.ClassExpression) &&
+          !ast.id &&
+          node.modifiers.has('default-export')
+        ) {
+          node[previouslyOmitted] = true
+        }
+        continue
+      }
+      canonical.set(key, node)
+      if (owner) owners.set(key, owner)
+      if (!blocks.length) continue
+      const children = blocks.flatMap((block) => [...block.children.values()])
+      const locals = composeScope(children, key)
+      // The previous comparison used only the final braced block of a standalone namespace.
+      const bracedBlocks = blocks.filter(
+        ({ astNode }) =>
+          astNode?.type === AST_NODE_TYPES.TSModuleDeclaration &&
+          astNode.id.type !== AST_NODE_TYPES.TSQualifiedName,
+      )
+      const lastBraced = bracedBlocks[bracedBlocks.length - 1]
+      const baselineLocals =
+        node.kind === 'namespace'
+          ? [...(lastBraced?.children.values() ?? [])]
+          : bracedBlocks.flatMap((block) => [...block.children.values()])
+      if (node.kind === 'namespace' && !lastBraced)
+        node[previouslyOmitted] = true
+      namespaces.push({
+        node,
+        symbol: key,
+        locals,
+        baselineLocals: new Set(baselineLocals.map(declarationKey)),
+      })
+      if (node.kind === 'namespace') node.children.clear()
+      else if (lastBraced) {
+        for (const modifier of lastBraced.modifiers)
+          node.modifiers.add(modifier)
+      }
+      if (blocks.some((block) => block.modifiers.has('exported'))) {
+        node.modifiers.add('exported')
+      }
+      const declaration = key.valueDeclaration ?? key.declarations?.[0]
+      if (declaration) {
+        const type = checker.getTypeOfSymbolAtLocation(key, declaration)
+        node[namespaceValue] = (type.flags & tsModule.TypeFlags.Any) === 0
+      }
+    }
+    return results
+  }
+
+  const moduleDeclarations = composeScope(roots.values())
+  roots.clear()
+  for (const node of moduleDeclarations) roots.set(node.name, node)
+
+  let hasEarlierLocals = false
+  const scopes = namespaces.map(({ node, symbol, locals, baselineLocals }) => {
+    const entries = checker.getExportsOfModule(symbol).map((entry) => ({
+      name: entry.getName(),
+      ...resolveExport(entry, checker, tsModule),
+    }))
+    const exported = new Set(entries.map(({ target }) => target))
+    hasEarlierLocals ||= locals.some((local) => {
+      const key = symbols.get(local)
+      return key && !exported.has(key) && !baselineLocals.has(key)
+    })
+    return { node, symbol, locals, baselineLocals, entries, exported }
+  })
+
+  // Keep earlier block locals only if a public signature exposes their type.
+  const reachable = new Set<ts.Symbol>()
+  if (hasEarlierLocals) {
+    const exposed: ts.Symbol[] = []
+    for (const node of moduleDeclarations) {
+      const symbol = symbols.get(node)
+      if (symbol && node.kind === 'namespace') exposed.push(symbol)
+    }
+    const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
+    if (moduleSymbol) {
+      for (const entry of getModuleExports(moduleSymbol, checker, tsModule)) {
+        exposed.push(resolveExport(entry, checker, tsModule).target)
+      }
+    }
+    const exportsBySymbol = new Map(
+      scopes.map(({ symbol, exported }) => [symbol, [...exported]]),
+    )
+    for (const symbol of referencedSymbols(
+      exposed,
+      exportsBySymbol,
+      sourceFile,
+      checker,
+      tsModule,
+    )) {
+      let current: ts.Symbol | undefined = symbol
+      while (current && !reachable.has(current)) {
+        reachable.add(current)
+        current = owners.get(current)
+      }
+    }
+  }
+
   const namespaceExports: Array<{
-    node: AnalyzableNode
+    node: BoundNode
+    key: string
     name: string
     local: BoundNode
     target: ts.Symbol
     modifiers: BoundNode['modifiers']
+    previouslyOmitted: boolean
   }> = []
-  for (const { node, symbol } of namespaces) {
-    const entries = checker.getExportsOfModule(symbol)
-    const names = new Set(entries.map((entry) => entry.getName()))
-    for (const entry of entries) {
-      const { target, typeOnly } = resolveExport(entry, checker, tsModule)
-      const decl = target
-        .getDeclarations()
-        ?.find((decl) => decl.getSourceFile() === sourceFile)
-      const localName = decl && tsModule.getNameOfDeclaration(decl)
-      const local = localName && byName.get(localName.getStart(sourceFile))
+  for (const {
+    node,
+    symbol,
+    locals,
+    baselineLocals,
+    entries,
+    exported,
+  } of scopes) {
+    // A merged symbol can have an instance member and a namespace export of the same name.
+    const childKey = (name: string) =>
+      node.kind === 'namespace' ? name : `\0namespace:${name}`
+    for (const { name, target, typeOnly } of entries) {
+      const local = canonical.get(target)
       if (!local) continue
-
-      const name = entry.getName()
       const modifiers = new Set([...local.modifiers, 'exported'] as const)
       if (typeOnly) modifiers.add('type-only-export')
-
-      const previous = node.children.get(name)
-      if (previous && previous !== local) {
-        // A public alias may have the same name as a different local declaration.
-        let key = `\0${name}`
-        while (names.has(key) || node.children.has(key)) key = `\0${key}`
-        const shadowed: BoundNode = { ...previous, [shadowedLocal]: true }
-        node.children.set(key, shadowed)
+      const publicNode: BoundNode = { ...local, name, modifiers }
+      if (owners.get(target) === symbol && !baselineLocals.has(target)) {
+        publicNode[previouslyOmitted] = true
       }
-      if (local.parent === node.path && !names.has(local.name))
-        node.children.delete(local.name)
-      namespaceExports.push({ node, name, local, target, modifiers })
-      node.children.set(name, { ...local, name, modifiers })
+      bindDeclarationIdentity(publicNode, local.path, target, checker, tsModule)
+      const key = childKey(name)
+      node.children.set(key, publicNode)
+      namespaceExports.push({
+        node,
+        key,
+        name,
+        local,
+        target,
+        modifiers,
+        previouslyOmitted: publicNode[previouslyOmitted] === true,
+      })
+    }
+    const localCounts = new Map<string, number>()
+    for (const local of locals) {
+      const key = declarationKey(local)
+      if (typeof key !== 'string' && exported.has(key)) continue
+      if (
+        !baselineLocals.has(key) &&
+        (typeof key === 'string' || !reachable.has(key))
+      )
+        continue
+      const name = childKey(local.name)
+      if (!node.children.has(name)) {
+        node.children.set(name, local)
+      } else {
+        // Distinct local symbols can share a name with each other or an export.
+        let count = (localCounts.get(local.name) ?? 0) + 1
+        while (node.children.has(`\0${count}:${name}`)) count++
+        localCounts.set(local.name, count)
+        const shadowed: BoundNode = {
+          ...local,
+          [shadowedLocal]: count,
+        }
+        node.children.set(`\0${count}:${name}`, shadowed)
+      }
     }
   }
-  for (const { node, name, local, target, modifiers } of namespaceExports) {
+  for (const {
+    node,
+    key,
+    name,
+    local,
+    target,
+    modifiers,
+    previouslyOmitted: omitted,
+  } of namespaceExports) {
     const exported = {
       ...rebaseNamespaceExport(local, name, node.path),
       modifiers,
     }
+    if (omitted) exported[previouslyOmitted] = true
     bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
-    node.children.set(name, exported)
+    node.children.set(key, exported)
   }
+  return (symbol: ts.Symbol) => canonical.get(symbol)
 }
