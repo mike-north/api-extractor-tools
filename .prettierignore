@@ -13,3 +13,7 @@ docs/
 
 # Dependencies
 node_modules/
+
+# Mutation sandboxes and machine-readable reports
+.stryker-tmp/
+**/reports/mutation/
