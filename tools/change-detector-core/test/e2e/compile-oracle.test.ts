@@ -789,6 +789,60 @@ const fixtures: Fixture[] = [
     useClient('const value: number = new Client().run()'),
     'index.ts',
   ],
+  [
+    'a computed method loses its externally declared key beside a quote edit',
+    [
+      'declare const key: "run"; export interface Client { [key](): string; "other"(): void }',
+      'declare const key: "gone"; export interface Client { [key](): string; other(): void }',
+    ],
+    useClient(
+      'declare const client: Client; const result: string = client.run()',
+    ),
+  ],
+  [
+    'a computed property loses its externally declared key beside a quote edit',
+    [
+      'declare const key: "run"; export interface Client { [key]: string; "other": number }',
+      'declare const key: "gone"; export interface Client { [key]: string; other: number }',
+    ],
+    useClient(
+      'declare const client: Client; const result: string = client.run',
+    ),
+  ],
+  [
+    'a computed method loses its externally declared key as a sibling gains explicit public',
+    [
+      `declare const key: "run"; ${client('[key](): string; other(): void')}`,
+      `declare const key: "gone"; ${client('[key](): string; public other(): void')}`,
+    ],
+    useClient('const result: string = new Client().run()'),
+  ],
+  [
+    'a computed method loses its externally declared key as it gains explicit public',
+    [
+      `declare const key: "run"; ${client('[key](): string')}`,
+      `declare const key: "gone"; ${client('public [key](): string')}`,
+    ],
+    useClient('const result: string = new Client().run()'),
+  ],
+  [
+    'a computed property in a method return loses its externally declared key beside a quote edit',
+    [
+      `declare const key: "run"; ${client('"read"(): { [key]: string }')}`,
+      `declare const key: "gone"; ${client('read(): { [key]: string }')}`,
+    ],
+    useClient('const result: string = new Client().read().run'),
+  ],
+  [
+    'a computed property in an object type alias loses its externally declared key beside a quote edit',
+    [
+      'declare const key: "run"; export type Client = { [key]: string; "other": number }',
+      'declare const key: "gone"; export type Client = { [key]: string; other: number }',
+    ],
+    useClient(
+      'declare const client: Client; const result: string = client.run',
+    ),
+  ],
 ]
 
 const equivalentFixtures: Fixture[] = [

@@ -142,12 +142,36 @@ function rebaseExport(
   return { ...node, name, path, parent, children }
 }
 
+interface AliasPropertyNames {
+  normalize: boolean
+  hasNonLiteralComputedName: boolean
+}
+
+function hasNonLiteralComputedName(
+  node: ts.Node,
+  tsModule: typeof ts,
+): boolean {
+  if (tsModule.isComputedPropertyName(node)) {
+    return (
+      !tsModule.isStringLiteral(node.expression) &&
+      !tsModule.isNumericLiteral(node.expression)
+    )
+  }
+  return (
+    tsModule.forEachChild(
+      node,
+      (child) => hasNonLiteralComputedName(child, tsModule) || undefined,
+    ) === true
+  )
+}
+
 /** Expands and orders plain object properties while retaining recursive references. */
 function formatAliasType(
   type: ts.Type,
   checker: ts.TypeChecker,
   tsModule: typeof ts,
   reference: string,
+  propertyNames: AliasPropertyNames,
   ancestors = new Map<ts.Type, string>(),
 ): string {
   const existingReference = ancestors.get(type)
@@ -161,8 +185,17 @@ function formatAliasType(
         tsModule.TypeFormatFlags.InTypeAlias,
     )
   const symbol = type.getSymbol()
+  const declarations = symbol?.getDeclarations()
+  if (propertyNames.normalize && !propertyNames.hasNonLiteralComputedName) {
+    propertyNames.hasNonLiteralComputedName =
+      declarations?.some(
+        (node) =>
+          tsModule.isTypeLiteralNode(node) &&
+          hasNonLiteralComputedName(node, tsModule),
+      ) ?? false
+  }
   if (
-    !symbol?.getDeclarations()?.some(tsModule.isTypeLiteralNode) ||
+    !declarations?.some(tsModule.isTypeLiteralNode) ||
     // Recursive generics can instantiate the same declaration with new type arguments.
     [...ancestors.keys()].some((ancestor) => ancestor.getSymbol() === symbol) ||
     type.getCallSignatures().length ||
@@ -189,7 +222,8 @@ function formatAliasType(
   const members = properties.map(({ symbol, declaration }) => {
     const key = declaration.name
     const name =
-      tsModule.isIdentifier(key) || tsModule.isStringLiteral(key)
+      propertyNames.normalize &&
+      (tsModule.isIdentifier(key) || tsModule.isStringLiteral(key))
         ? isIdentifierName(key.text)
           ? key.text
           : JSON.stringify(key.text)
@@ -203,12 +237,45 @@ function formatAliasType(
       checker,
       tsModule,
       `${reference}[${JSON.stringify(symbol.getName())}]`,
+      propertyNames,
       ancestors,
     )
     return `${readonly ? 'readonly ' : ''}${name}${optional}: ${propertyType};`
   })
   ancestors.delete(type)
   return `{ ${members.sort().join(' ')} }`
+}
+
+function formatAliasTypeInfo(
+  type: ts.Type,
+  declaration: ts.Declaration,
+  checker: ts.TypeChecker,
+  tsModule: typeof ts,
+  name: string,
+) {
+  const propertyNames: AliasPropertyNames = {
+    normalize: !hasNonLiteralComputedName(declaration, tsModule),
+    hasNonLiteralComputedName: false,
+  }
+  const format = () => ({
+    signature: formatAliasType(type, checker, tsModule, name, propertyNames),
+    unionMembers: type.isUnion()
+      ? type.types.map((member) =>
+          formatAliasType(
+            member,
+            checker,
+            tsModule,
+            name,
+            propertyNames,
+            new Map([[type, name]]),
+          ),
+        )
+      : undefined,
+  })
+  const result = format()
+  if (!propertyNames.hasNonLiteralComputedName) return result
+  propertyNames.normalize = false
+  return format()
 }
 
 /**
@@ -345,13 +412,16 @@ export function parseModuleWithTypes(
         const type = isTypeAlias
           ? checker.getDeclaredTypeOfSymbol(resolvedSymbol)
           : checker.getTypeOfSymbolAtLocation(resolvedSymbol, decl)
-        const renderedType = isTypeAlias
-          ? formatAliasType(type, checker, tsModule, name)
-          : checker.typeToString(
-              type,
-              undefined,
-              tsModule.TypeFormatFlags.NoTruncation,
-            )
+        const aliasType = isTypeAlias
+          ? formatAliasTypeInfo(type, decl, checker, tsModule, name)
+          : undefined
+        const renderedType =
+          aliasType?.signature ??
+          checker.typeToString(
+            type,
+            undefined,
+            tsModule.TypeFormatFlags.NoTruncation,
+          )
         const signature =
           node.kind === 'namespace' || node.kind === 'enum'
             ? node.typeInfo.signature
@@ -359,19 +429,11 @@ export function parseModuleWithTypes(
                 renderedType === `typeof ${localIdentifier}`
               ? `typeof ${name}`
               : renderedType
-        const unionMembers =
-          isTypeAlias && type.isUnion()
-            ? type.types.map((member) =>
-                formatAliasType(
-                  member,
-                  checker,
-                  tsModule,
-                  name,
-                  new Map([[type, name]]),
-                ),
-              )
-            : undefined
-        node.typeInfo = { ...node.typeInfo, signature, unionMembers }
+        node.typeInfo = {
+          ...node.typeInfo,
+          signature,
+          unionMembers: aliasType?.unionMembers,
+        }
 
         if (isDefault && !publicNames.has(localNode.name)) {
           basicAnalysis.exports.delete(localNode.name)

@@ -88,33 +88,47 @@ export interface MemberSyntax extends MemberSpelling {
 
 const memberIndexes = new WeakMap<
   TSESTree.Node,
-  Map<TSESTree.Node, MemberSyntax>
+  Map<TSESTree.Node, MemberSyntax> | null
 >()
+
+function containsNonLiteralComputedName(member: TSESTree.Node): boolean {
+  let found = false
+  simpleTraverse(member, {
+    enter(node) {
+      if ('key' in node && memberSpelling(node).group === 'computed') {
+        found = true
+      }
+    },
+  })
+  return found
+}
 
 export function memberSyntax(container: TSESTree.Node | undefined) {
   if (!container) return undefined
   const existing = memberIndexes.get(container)
-  if (existing) return existing
+  if (existing !== undefined) return existing
   const source = sourceTokensFor(container)
   if (!source) return undefined
 
-  const members = membersOf(container).map((node) => ({
-    node,
-    ...memberSpelling(node),
-  }))
-  // A computed expression can resolve to another member's key. Preserve the
-  // entire declaration order when the key cannot be determined from syntax.
-  const dynamicKey = members.some((member) => member.group === 'computed')
+  const members = membersOf(container)
+  // An unchanged expression can resolve to a different key when another
+  // declaration changes. Keep the ordinary comparison for the whole container.
+  if (members.some(containsNonLiteralComputedName)) {
+    memberIndexes.set(container, null)
+    return null
+  }
+
   const groups = new Map<string, MemberGroup>()
   const index = new Map<TSESTree.Node, MemberSyntax>()
-  for (const member of members) {
-    const group = dynamicKey ? 'computed' : member.group
+  for (const node of members) {
+    const member = memberSpelling(node)
+    const { group } = member
     let siblings = groups.get(group)
     if (!siblings) {
       siblings = { entries: [], source }
       groups.set(group, siblings)
     }
-    const entry = { ...member, siblings, index: siblings.entries.length }
+    const entry = { ...member, node, siblings, index: siblings.entries.length }
     siblings.entries.push(entry)
     index.set(entry.node, entry)
   }
