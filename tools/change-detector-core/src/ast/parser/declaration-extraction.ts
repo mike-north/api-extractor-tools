@@ -411,6 +411,9 @@ export function processStatement(
         if (statement.declare) {
           node.modifiers.add('declare')
         }
+        if (statement.kind === 'const') {
+          node.modifiers.add('const')
+        }
         outputMap.set(node.name, node)
       }
     }
