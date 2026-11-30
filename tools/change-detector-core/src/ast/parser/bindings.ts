@@ -125,7 +125,15 @@ export function bindDeclarations(
 
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
   function visit(declaration: ts.Node): void {
-    const name = (declaration as ts.NamedDeclaration).name
+    let name: ts.Node | undefined = (declaration as ts.NamedDeclaration).name
+    if (name && tsModule.isComputedPropertyName(name)) {
+      // The ESTree member key starts at the expression inside the brackets.
+      let expression = name.expression
+      while (tsModule.isParenthesizedExpression(expression)) {
+        expression = expression.expression
+      }
+      if (tsModule.isStringLiteral(expression)) name = expression
+    }
     const node = name && byName.get(name.getStart(sourceFile))
     if (node) {
       const flags = tsModule.TypeFormatFlags.NoTruncation

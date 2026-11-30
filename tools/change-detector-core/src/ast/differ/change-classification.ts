@@ -106,11 +106,13 @@ function createModifiedDescriptor(
  * @param oldNode - The old node
  * @param newNode - The new node
  * @param context - Optional diff context with TypeChecker for semantic analysis
+ * @param normalizeSpellings - Whether to compare unambiguous members for spelling equivalence
  */
 export function* describeChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   context?: DiffContext & { bothDeclarationFiles?: boolean },
+  normalizeSpellings = false,
 ): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
 
@@ -253,13 +255,13 @@ export function* describeChanges(
           newNode.typeInfo.unionMembers ?? [newSignature],
         )
       : undefined
-  const generic = oldNode.typeInfo.callSignatures?.some(
-    (signature) => signature.typeParameters.length > 0,
+  const compareCallableTokens = oldNode.typeInfo.callSignatures?.some(
+    (signature) => normalizeSpellings || signature.typeParameters.length > 0,
   )
   const signatureChanged =
     oldSignature !== newSignature &&
     !(
-      generic &&
+      compareCallableTokens &&
       sameTokens(
         oldSignature,
         newSignature,
@@ -359,17 +361,23 @@ export function* describeChanges(
   }
 
   // Check for visibility changes
-  const visibilityModifiers = ['public', 'protected', 'private'] as const
-  for (const mod of visibilityModifiers) {
-    if (addedModifiers.includes(mod)) {
-      yield {
-        descriptor: createModifiedDescriptor(
-          target,
-          'visibility',
-          'undetermined',
-        ),
-        explanation: `Changed visibility of '${oldNode.path}' to ${mod}`,
-      }
+  const oldVisibility = visibility(oldNode)
+  const newVisibility = visibility(newNode)
+  const addedExplicitPublic = addedModifiers.includes('public')
+  if (
+    oldVisibility !== newVisibility ||
+    (addedExplicitPublic && !normalizeSpellings)
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor(
+        target,
+        'visibility',
+        'undetermined',
+      ),
+      explanation:
+        oldVisibility === newVisibility
+          ? `Added explicit 'public' to '${oldNode.path}'`
+          : `Changed visibility of '${oldNode.path}' to ${newVisibility}`,
     }
   }
 
@@ -460,6 +468,12 @@ export function describeUnchanged(kind: NodeKind): ChangeDetail {
     ),
     explanation: 'No significant change detected',
   }
+}
+
+function visibility(node: AnalyzableNode): 'private' | 'protected' | 'public' {
+  if (node.modifiers.has('private')) return 'private'
+  if (node.modifiers.has('protected')) return 'protected'
+  return 'public'
 }
 
 function isAccessor(node: AnalyzableNode): boolean {

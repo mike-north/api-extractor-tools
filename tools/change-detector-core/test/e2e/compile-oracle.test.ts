@@ -614,6 +614,159 @@ const fixtures: Fixture[] = [
     pair((m) => n(shape(`value: "${m}"`)), 'a  b', 'a b'),
     take('const shape: API.Shape = { value: "a  b" }'),
   ],
+  [
+    'explicit public method becomes protected',
+    pair((m) => n(`class Client { ${m} run(): void }`), 'public', 'protected'),
+    take('new API.Client().run()'),
+  ],
+  [
+    'method return type widens as explicit public is added',
+    pair(
+      (m) => n(`class Client { ${m} }`),
+      'run(): string',
+      'public run(): string | number',
+    ),
+    take('const value: string = new API.Client().run()'),
+  ],
+  [
+    'quoted enum member changes value',
+    pair((m) => n(`enum Result { ${m} }`), '"Good" = 1', 'Good = 2'),
+    take('const value: 1 = API.Result.Good'),
+  ],
+  [
+    'computed string method is renamed',
+    pair((m) => n(`class Client { [${m}](): void }`), '"run"', "'run2'"),
+    take('new API.Client().run()'),
+  ],
+  [
+    'quoted property is renamed',
+    pair((m) => n(shape(`${m}: string`)), '"run"', 'run2'),
+    take('const value: API.Shape = { run: "" }'),
+  ],
+  [
+    'quoted property containing a hyphen is renamed',
+    pair((m) => n(shape(`${m}: string`)), '"a-b"', 'a_b'),
+    take('const value: API.Shape = { "a-b": "" }'),
+  ],
+  [
+    'quoted property type widens as its quotes are removed',
+    pair((m) => n(shape(m)), '"run": string', 'run: string | number'),
+    take('declare const shape: API.Shape; const value: string = shape.run'),
+  ],
+  [
+    'generic constraint changes beside a whitespace edit',
+    pair(
+      (m) => n(`class Client { read(): <T extends ${m}>(value: T) => T }`),
+      ' string',
+      'number',
+    ),
+    take('const value: string = new API.Client().read()("value")'),
+  ],
+  [
+    'tuple return element changes beside a whitespace edit',
+    pair(
+      (m) => n(`class Client { read(): [string,${m}] }`),
+      'number',
+      ' boolean',
+    ),
+    take('const value: [string, number] = new API.Client().read()'),
+  ],
+  [
+    'tuple return literal changes its whitespace',
+    pair((m) => n(`class Client { read(): ["${m}"] }`), 'a  b', 'a b'),
+    take('const value: ["a  b"] = new API.Client().read()'),
+  ],
+  [
+    'computed method changes its inferred return type as its quotes change',
+    pair(
+      (m) => s(`export class Client { ${m} }`),
+      '["run"]() { return 1 }',
+      "['run']() { return 'value' }",
+    ),
+    take('const value: number = new API.Client().run()'),
+    'index.ts',
+  ],
+  [
+    'computed method loses an overload as its quotes change',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      '["run"](): string; ["run"](value: number): number;',
+      "['run'](value: number): number;",
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'method loses an overload as explicit public is added',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      'run(): string; run(value: number): number;',
+      'public run(value: number): number;',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'method loses an overload as tuple spacing changes',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      'run(): string; run(value: number): [string,number];',
+      'run(value: number): [string, number];',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+]
+
+const equivalentFixtures: Fixture[] = [
+  [
+    'implicit and explicit public methods',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      'run(): void',
+      'public run(): void',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'quoted and unquoted enum member names',
+    pair((m) => `export declare enum Result { ${m} = 1 }`, '"Good"', 'Good'),
+    'import { Result } from "./api"; const value: 1 = Result.Good',
+  ],
+  [
+    'single and double quotes in computed method names',
+    pair(
+      (m) => `export declare class Client { [${m}](): void }`,
+      '"run"',
+      "'run'",
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'quoted and unquoted class property names',
+    pair((m) => `export declare class Client { ${m}: string }`, '"run"', 'run'),
+    'import { Client } from "./api"; const value: string = new Client().run',
+  ],
+  [
+    'whitespace in a generic constraint',
+    pair(
+      (m) => n(`class Client { read(): <T extends ${m}>(value: T) => T }`),
+      ' string',
+      'string',
+    ),
+    take('const value: string = new API.Client().read()("value")'),
+  ],
+  [
+    'whitespace in a tuple return type',
+    pair(
+      (m) => n(`class Client { read(): [string,${m}] }`),
+      'number',
+      ' number',
+    ),
+    take('const value: [string, number] = new API.Client().read()'),
+  ],
+  [
+    'whitespace in a namespace function tuple return type',
+    pair((m) => n(`function read(): [string,${m}];`), 'number', ' number'),
+    take('const value: [string, number] = API.read()'),
+  ],
 ]
 
 const compilerOptions: ts.CompilerOptions = {
@@ -693,6 +846,18 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+it.each(equivalentFixtures)(
+  '%s recommends no release when the consumer still compiles',
+  (_, [before, after], consumer, filename = 'index.d.ts') => {
+    expect(consumerErrors(before!, consumer, filename)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename)).toEqual([])
+    const result = analyzeChanges(before!, after!, ts, {
+      parseOptions: { filename },
+    })
+    expect(result.releaseType).toBe('none')
   },
 )
 

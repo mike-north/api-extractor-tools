@@ -9,7 +9,7 @@ import type {
   DiffOptions,
   DiffContext,
 } from '../types.js'
-import { matchNodes } from './matching.js'
+import { matchMembers } from './matching.js'
 import {
   nodeKindToTarget,
   createSimpleDescriptor,
@@ -40,9 +40,13 @@ export function detectNestedChanges(
   const newAncestors = [...ancestors, oldNode.path]
 
   // Match children
-  const { matched, removed, added } = matchNodes(
-    oldNode.children,
-    newNode.children,
+  // Keep removal and addition classification when the declaration also changes.
+  const { matched, removed, added } = matchMembers(
+    oldNode,
+    newNode,
+    (before, after) =>
+      before.kind === after.kind &&
+      describeChanges(before, after, context, true).next().done === true,
   )
 
   // Process removed members
