@@ -4,6 +4,18 @@ import type { AnalyzableNode } from '../types.js'
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
 const shadowedLocal = Symbol('shadowed local declaration')
+type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
+const inferredSignatures = new WeakMap<DeclarationNode, string>()
+
+export function inferredSignature(node: DeclarationNode): string | undefined {
+  return inferredSignatures.get(node)
+}
+
+function rememberInferredSignature(node: AnalyzableNode): void {
+  if (node.astNode) {
+    inferredSignatures.set(node.astNode, node.typeInfo.signature)
+  }
+}
 
 interface DeclarationIdentity {
   path: string
@@ -68,8 +80,12 @@ export function bindDeclarationIdentity(
   node[identity] = { path, nominal }
 }
 
+export function isIdentifierName(name: string): boolean {
+  return /^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)
+}
+
 export function exportPath(name: string, parent?: string): string {
-  if (/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) {
+  if (isIdentifierName(name)) {
     return parent ? `${parent}.${name}` : name
   }
   return `${parent ?? ''}[${JSON.stringify(name)}]`
@@ -151,6 +167,7 @@ export function bindDeclarations(
         if (!declaration.type) {
           const type = checker.getTypeAtLocation(declaration)
           node.typeInfo.signature = checker.typeToString(type, undefined, flags)
+          rememberInferredSignature(node)
         }
       } else if (
         tsModule.isFunctionDeclaration(declaration) ||
@@ -173,6 +190,7 @@ export function bindDeclarations(
                   flags,
                 )
               : checker.signatureToString(signature, undefined, flags)
+            rememberInferredSignature(node)
           }
         }
       } else if (tsModule.isModuleDeclaration(declaration)) {

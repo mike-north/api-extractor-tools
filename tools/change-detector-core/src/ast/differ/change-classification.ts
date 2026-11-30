@@ -85,7 +85,7 @@ export function createSimpleDescriptor(
  * Creates a ChangeDescriptor for 'modified' actions.
  * Requires aspect and impact to be specified.
  */
-function createModifiedDescriptor(
+export function createModifiedDescriptor(
   target: ChangeTarget,
   aspect: ChangeAspect,
   impact: ChangeImpact,
@@ -106,13 +106,11 @@ function createModifiedDescriptor(
  * @param oldNode - The old node
  * @param newNode - The new node
  * @param context - Optional diff context with TypeChecker for semantic analysis
- * @param normalizeSpellings - Whether to compare unambiguous members for spelling equivalence
  */
 export function* describeChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   context?: DiffContext & { bothDeclarationFiles?: boolean },
-  normalizeSpellings = false,
 ): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
 
@@ -256,7 +254,7 @@ export function* describeChanges(
         )
       : undefined
   const compareCallableTokens = oldNode.typeInfo.callSignatures?.some(
-    (signature) => normalizeSpellings || signature.typeParameters.length > 0,
+    (signature) => signature.typeParameters.length > 0,
   )
   const signatureChanged =
     oldSignature !== newSignature &&
@@ -364,10 +362,7 @@ export function* describeChanges(
   const oldVisibility = visibility(oldNode)
   const newVisibility = visibility(newNode)
   const addedExplicitPublic = addedModifiers.includes('public')
-  if (
-    oldVisibility !== newVisibility ||
-    (addedExplicitPublic && !normalizeSpellings)
-  ) {
+  if (oldVisibility !== newVisibility || addedExplicitPublic) {
     yield {
       descriptor: createModifiedDescriptor(
         target,
