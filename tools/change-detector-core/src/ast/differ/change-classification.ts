@@ -533,9 +533,8 @@ function breaksOutputAssignment(
   const oldMembers = oldType.isUnion()
     ? oldType.types.map((type) => format(context.oldChecker, type))
     : [format(context.oldChecker, oldType)]
-  const newMembers = newType.isUnion()
-    ? newType.types.map((type) => format(context.newChecker, type))
-    : [format(context.newChecker, newType)]
+  const newTypes = newType.isUnion() ? newType.types : [newType]
+  const newMembers = newTypes.map((type) => format(context.newChecker, type))
   const oldSet = new Set(oldMembers)
   const newSet = new Set(newMembers)
 
@@ -551,9 +550,30 @@ function breaksOutputAssignment(
     return (oldType.flags & (TypeFlags.Any | TypeFlags.Unknown)) === 0
   }
   if (!newType.isUnion()) return false
-  return (
-    newSet.size > oldSet.size &&
-    [...oldSet].every((member) => newSet.has(member))
+  if (
+    newSet.size <= oldSet.size ||
+    ![...oldSet].every((member) => newSet.has(member))
+  ) {
+    return false
+  }
+
+  const retainedTypes = newTypes.filter((_, index) =>
+    oldSet.has(newMembers[index]!),
+  )
+  const addedTypes = newTypes.filter(
+    (_, index) => !oldSet.has(newMembers[index]!),
+  )
+  if (retainedTypes.length === 0 || addedTypes.length === 0) return false
+
+  const unionChecker = context.newChecker as TypeChecker & {
+    getUnionType?: (types: readonly Type[]) => Type
+  }
+  const retainedUnion = unionChecker.getUnionType?.(retainedTypes)
+  if (!retainedUnion) return false
+
+  return addedTypes.some(
+    (addedType) =>
+      !context.newChecker.isTypeAssignableTo(addedType, retainedUnion),
   )
 }
 

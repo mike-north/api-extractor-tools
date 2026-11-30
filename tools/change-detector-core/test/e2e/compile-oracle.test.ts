@@ -130,6 +130,18 @@ const fixtures: Fixture[] = [
     take('const value: API.Status = API.value'),
   ],
   [
+    'a class value widens with an unrelated class',
+    pair(
+      (suffix) =>
+        n(
+          `class Base { base: string } class Other { other: string } const value: Base ${suffix};`,
+        ),
+      '',
+      '| Other',
+    ),
+    take('const value: API.Base = API.value'),
+  ],
+  [
     'a public property becomes protected',
     pair(
       (visibility) => n(`class Shape { ${visibility} value: string }`),
@@ -1661,6 +1673,42 @@ const preservedRatingFixtures: Array<
       '| never',
     ),
     take('const value: API.Status = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant class subtype union member',
+    pair(
+      (suffix) =>
+        n(
+          `class Base { base: string } class Derived extends Base { child: string } const value: Base ${suffix};`,
+        ),
+      '',
+      '| Derived',
+    ),
+    take('const value: API.Base = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant interface subtype union member',
+    pair(
+      (suffix) =>
+        n(
+          `interface Base { base: string } interface Derived extends Base { child: string } const value: Base ${suffix};`,
+        ),
+      '',
+      '| Derived',
+    ),
+    take('const value: API.Base = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant anonymous structural subtype union member',
+    pair(
+      (suffix) => n(`const value: { base: string } ${suffix};`),
+      '',
+      '| { base: string; child: string }',
+    ),
+    take('const value: { base: string } = API.value'),
     'minor',
   ],
   [
