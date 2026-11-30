@@ -2,7 +2,7 @@
  * Nested change detection.
  */
 
-import { SymbolFlags } from 'typescript'
+import type * as ts from 'typescript'
 import type {
   AnalyzableNode,
   ApiChange,
@@ -19,6 +19,12 @@ import {
   describeUnchanged,
 } from './change-classification.js'
 import { withChangeDetails } from './change-details.js'
+
+const inheritedPropertyNames = new WeakMap<ts.Type, ReadonlySet<ts.__String>>()
+const declaredPropertiesByOffset = new WeakMap<
+  ts.Type,
+  ReadonlyMap<number, ts.Symbol>
+>()
 
 /**
  * Detects changes in nested members (properties, methods, etc.).
@@ -37,7 +43,7 @@ export function detectNestedChanges(
   depth: number,
   ancestors: string[],
   context?: DiffContext,
-  work?: { inheritedRequirements: number },
+  work?: { inheritedNameLookups: number },
 ): ApiChange[] {
   const changes: ApiChange[] = []
   const newAncestors = [...ancestors, oldNode.path]
@@ -169,38 +175,49 @@ function inheritedRequirementIsUnchanged(
   newNode: AnalyzableNode,
   newChild: AnalyzableNode,
   context?: DiffContext,
-  work?: { inheritedRequirements: number },
+  work?: { inheritedNameLookups: number },
 ): boolean {
   if (
     !newNode.modifiers.has('default-export') ||
     !newNode.astNode ||
-    !newChild.astNode ||
     !context
   ) {
     return false
   }
-  if (work) work.inheritedRequirements += 1
   const newClass = declarationSymbol(newNode.astNode)
-  const newMember = declarationSymbol(newChild.astNode)
-  if (!newClass || !newMember) return false
+  if (!newClass) return false
 
   const checker = context.newChecker
   const classType = checker.getDeclaredTypeOfSymbol(newClass)
-  const baseType = classType
-    .getBaseTypes()
-    ?.find((base) => base.getProperty(newChild.name) !== undefined)
-  const inherited = baseType?.getProperty(newChild.name)
-  if (!inherited || (inherited.flags & SymbolFlags.Optional) !== 0) return false
-  const newDeclaration =
-    newMember.valueDeclaration ?? newMember.getDeclarations()?.[0]
-  if (!newDeclaration) return false
-  const inheritedType = checker.getTypeOfSymbolAtLocation(
-    inherited,
-    newDeclaration,
-  )
-  const newType = checker.getTypeOfSymbolAtLocation(newMember, newDeclaration)
-  return (
-    checker.isTypeAssignableTo(newType, inheritedType) &&
-    checker.isTypeAssignableTo(inheritedType, newType)
-  )
+  let propertiesByOffset = declaredPropertiesByOffset.get(classType)
+  if (!propertiesByOffset) {
+    propertiesByOffset = new Map(
+      classType
+        .getProperties()
+        .flatMap((property) =>
+          (property.getDeclarations() ?? []).map(
+            (declaration): [number, ts.Symbol] => [
+              declaration.getStart(),
+              property,
+            ],
+          ),
+        ),
+    )
+    declaredPropertiesByOffset.set(classType, propertiesByOffset)
+  }
+  const newMember = propertiesByOffset.get(newChild.location.start.offset)
+  if (!newMember) return false
+  let names = inheritedPropertyNames.get(classType)
+  if (!names) {
+    names = new Set(
+      classType
+        .getBaseTypes()
+        ?.flatMap((base) =>
+          base.getProperties().map((property) => property.escapedName),
+        ) ?? [],
+    )
+    inheritedPropertyNames.set(classType, names)
+  }
+  if (work) work.inheritedNameLookups += 1
+  return names.has(newMember.escapedName)
 }

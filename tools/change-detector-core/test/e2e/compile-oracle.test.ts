@@ -409,6 +409,46 @@ const fixtures: Fixture[] = [
     ],
   ),
   [
+    'abstract property becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract value: string }',
+      'export declare abstract class Base { abstract value: string }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected value = "" }',
+  ],
+  [
+    'abstract property in a namespace becomes implicitly public',
+    [
+      'export declare namespace API { abstract class Base { protected abstract value: string } }',
+      'export declare namespace API { abstract class Base { abstract value: string } }',
+    ],
+    'import { API } from "./api"; class Existing extends API.Base { protected value = "" }',
+  ],
+  [
+    'readonly abstract property becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract readonly value: string }',
+      'export declare abstract class Base { abstract readonly value: string }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected readonly value = "" }',
+  ],
+  [
+    'optional abstract property becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract value?: string }',
+      'export declare abstract class Base { abstract value?: string }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected value?: string }',
+  ],
+  [
+    'abstract property including undefined becomes implicitly public',
+    [
+      'export declare abstract class Base { protected abstract value: string | undefined }',
+      'export declare abstract class Base { abstract value: string | undefined }',
+    ],
+    'import { Base } from "./api"; class Existing extends Base { protected value: string | undefined }',
+  ],
+  [
     'private enum rename changes a public function return',
     [
       'declare enum E { X } export { E as Key }; export declare namespace Peer { enum E { X } } export declare function get(): E;',
@@ -1950,6 +1990,42 @@ const policyFixtures: PolicyFixture[] = [
     'import { Widget, Key, get } from "./api"; const widget: Widget = new Widget(); const value: Key = get()',
     'none',
   ],
+  [
+    'nested private class binding rename',
+    [
+      'export declare namespace API { export namespace Outer { class C { private brand } export { C as Widget } } }',
+      'export declare namespace API { export namespace Outer { class D { private brand } export { D as Widget } } }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Widget = new API.Outer.Widget()',
+    'none',
+  ],
+  [
+    'nested private class binding rename below an aliased namespace',
+    [
+      'export declare namespace API { namespace N { class C { private brand } export { C as Widget } } export { N as Outer } }',
+      'export declare namespace API { namespace N { class D { private brand } export { D as Widget } } export { N as Outer } }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Widget = new API.Outer.Widget()',
+    'none',
+  ],
+  [
+    'nested private class binding rename below an import-equals namespace',
+    [
+      'export declare namespace API { namespace N { class C { private brand } export { C as Widget } } export import Outer = N }',
+      'export declare namespace API { namespace N { class D { private brand } export { D as Widget } } export import Outer = N }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Widget = new API.Outer.Widget()',
+    'none',
+  ],
+  [
+    'nested private unique symbol binding rename',
+    [
+      'export declare namespace API { export namespace Outer { const a: unique symbol; export { a as token } } }',
+      'export declare namespace API { export namespace Outer { const b: unique symbol; export { b as token } } }',
+    ],
+    'import { API } from "./api"; const value: typeof API.Outer.token = API.Outer.token',
+    'none',
+  ],
   ...inaccessibleClassFixtures,
   [
     'default class redeclares an inherited property with the same type',
@@ -1994,6 +2070,42 @@ const policyFixtures: PolicyFixture[] = [
       'declare abstract class Parent { abstract run(x: string): void } export default abstract class Child extends Parent { abstract run(y: string): void }',
     ],
     'import Child from "./api"; class Existing extends Child { run(x: string) {} } declare const child: Child; child.run("")',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited hyphenated property',
+    [
+      "declare class Parent { 'x-y': string } export default class Child extends Parent {}",
+      "declare class Parent { 'x-y': string } export default class Child extends Parent { 'x-y': string }",
+    ],
+    'import Child from "./api"; const value: Child = { "x-y": "" }; class Existing extends Child { "x-y" = "" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited quoted property',
+    [
+      'declare class Parent { "key": string } export default class Child extends Parent {}',
+      'declare class Parent { "key": string } export default class Child extends Parent { "key": string }',
+    ],
+    'import Child from "./api"; const value: Child = { key: "" }; class Existing extends Child { key = "" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited computed numeric property',
+    [
+      'declare class Parent { [1]: string } export default class Child extends Parent {}',
+      'declare class Parent { [1]: string } export default class Child extends Parent { [1]: string }',
+    ],
+    'import Child from "./api"; const value: Child = { 1: "" }; class Existing extends Child { 1 = "" }',
+    'minor',
+  ],
+  [
+    'default class redeclares an inherited unique symbol property',
+    [
+      'export declare const key: unique symbol; declare class Parent { [key]: string } export default class Child extends Parent {}',
+      'export declare const key: unique symbol; declare class Parent { [key]: string } export default class Child extends Parent { [key]: string }',
+    ],
+    'import Child, { key } from "./api"; const value: Child = { [key]: "" }; class Existing extends Child { [key] = "" }',
     'minor',
   ],
 ]

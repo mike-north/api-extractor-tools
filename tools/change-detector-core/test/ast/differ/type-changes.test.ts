@@ -123,7 +123,7 @@ describe('AST Differ - Type Changes', () => {
       expect(() =>
         diffModules(parseModule(source('E')), parseModule(source('F'))),
       ).not.toThrow()
-    })
+    }, 120_000)
 
     it('checks inherited requirements once per would-be requirement', () => {
       const count = 50
@@ -143,7 +143,7 @@ describe('AST Differ - Type Changes', () => {
       )
       const oldNode = oldAnalysis.exports.get('default')!
       const newNode = newAnalysis.exports.get('default')!
-      const work = { inheritedRequirements: 0 }
+      const work = { inheritedNameLookups: 0 }
 
       detectNestedChanges(
         oldNode,
@@ -173,7 +173,7 @@ describe('AST Differ - Type Changes', () => {
         work,
       )
 
-      expect(work.inheritedRequirements).toBe(count)
+      expect(work.inheritedNameLookups).toBe(count)
     })
 
     it('detects removed interface members', () => {

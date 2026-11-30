@@ -405,10 +405,6 @@ export function bindDeclarations(
       node.children.set(name, { ...local, name, modifiers })
     }
   }
-  namespaceExports.sort(
-    (left, right) =>
-      right.node.path.split('.').length - left.node.path.split('.').length,
-  )
   for (const { node, name, local, target, modifiers } of namespaceExports) {
     const exported = {
       ...rebaseNamespaceExport(local, name, node.path),
