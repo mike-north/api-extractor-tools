@@ -5,6 +5,8 @@ import {
   analyzeChanges,
   createASTComparisonReport,
   formatASTReportAsJSON,
+  formatASTReportAsMarkdown,
+  formatASTReportAsText,
 } from '../../src'
 
 vi.mock('@typescript-eslint/typescript-estree', async (importOriginal) => {
@@ -1285,6 +1287,160 @@ it.each(fixtures)(
     expect(['major', 'forbidden']).toContain(result.releaseType)
   },
 )
+
+const remainingBacktickRuns = Array.from({ length: 79 }, (_, i) =>
+  '`'.repeat(i + 2),
+).join('x')
+const whitespacePrefixes = ['a b', 'a  b']
+const whitespaceAliases = whitespacePrefixes.map((prefix) =>
+  JSON.stringify(prefix + '`x' + remainingBacktickRuns + '&'),
+)
+
+const markdownPathFixtures = [
+  {
+    name: 'quoted aliases containing backticks and HTML entities',
+    declarations: pair((member) =>
+      n(
+        `class Shape { ${member} } ` +
+          'export { Shape as "a`x&", Shape as "a`x&amp;", Shape as "a`x&amp;amp;" };',
+      ),
+    ),
+    consumer: take(
+      'new API["a`x&"]().run(); new API["a`x&amp;"]().run(); new API["a`x&amp;amp;"]().run();',
+    ),
+    diagnostics: [2339, 2339, 2339],
+    paths: [
+      'API["a`x&"].run',
+      'API["a`x&amp;"].run',
+      'API["a`x&amp;amp;"].run',
+    ],
+    spans: [
+      '``API["a`x&"].run``',
+      '``API["a`x&amp;"].run``',
+      '``API["a`x&amp;amp;"].run``',
+    ],
+  },
+  {
+    name: 'computed names containing a newline or a space',
+    declarations: pair(
+      (members) => `export declare class C { ${members} }`,
+      '[`a\nb`](): void; [`a b`](): void;',
+    ),
+    consumer:
+      'import { C } from "./api"; new C()["a\\nb"](); new C()["a b"]();',
+    diagnostics: [7053, 7053],
+    paths: ['C.`a\nb`', 'C.`a b`'],
+    spans: ['``"C.`a\\nb`"``', '`` C.`a b` ``'],
+  },
+  ...[80, 81].map((length) => {
+    const aliases = ['&', '&amp;'].map((suffix) =>
+      JSON.stringify(`a${'`'.repeat(length)}x${suffix}`),
+    )
+    const paths = aliases.map((alias) => `API[${alias}].run`)
+    return {
+      name: `aliases with ${length} consecutive backticks and HTML entities`,
+      declarations: pair((member) =>
+        n(
+          `class Shape { ${member} } export { ${aliases.map((alias) => `Shape as ${alias}`).join(', ')} };`,
+        ),
+      ),
+      consumer: take(
+        aliases.map((alias) => `new API[${alias}]().run();`).join(' '),
+      ),
+      diagnostics: [2339, 2339],
+      paths,
+      spans: paths.map((path) => '`' + path + '`'),
+    }
+  }),
+  {
+    name: 'aliases with different spaces and every supported backtick run',
+    declarations: pair((member) =>
+      n(
+        `class Shape { ${member} } export { ${whitespaceAliases.map((alias) => `Shape as ${alias}`).join(', ')} };`,
+      ),
+    ),
+    consumer: take(
+      whitespaceAliases.map((alias) => `new API[${alias}]().run();`).join(' '),
+    ),
+    diagnostics: [2339, 2339],
+    paths: whitespaceAliases.map((alias) => `API[${alias}].run`),
+    spans: whitespacePrefixes.map(
+      (prefix) =>
+        '`API["' + prefix + '`\\``x' + remainingBacktickRuns + '&"].run`',
+    ),
+  },
+  {
+    name: 'computed names containing a Markdown fence',
+    declarations: pair(
+      (members) => `export declare class C { ${members} }`,
+      '[`a\n~~~\nb`](): void; [`a ~~~ b`](): void;',
+    ),
+    consumer:
+      'import { C } from "./api"; new C()["a\\n~~~\\nb"](); new C()["a ~~~ b"]();',
+    diagnostics: [7053, 7053],
+    paths: ['C.`a\n~~~\nb`', 'C.`a ~~~ b`'],
+    spans: ['``"C.`a\\n~~~\\nb`"``', '`` C.`a ~~~ b` ``'],
+  },
+]
+
+it.each(markdownPathFixtures)(
+  'keeps breaking paths distinct in Markdown for $name',
+  ({ declarations: [before, after], consumer, diagnostics, paths, spans }) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual(diagnostics)
+
+    const result = analyzeChanges(before!, after!, ts)
+    expect(result.releaseType).toBe('major')
+    const report = createASTComparisonReport(result.results)
+    expect(
+      formatASTReportAsJSON(report).changes.major.map(({ path }) => path),
+    ).toEqual(paths)
+    const text = formatASTReportAsText(report, { useColors: false })
+    const markdown = formatASTReportAsMarkdown(report)
+    expect(markdown).not.toMatch(/^\s*(?:~{3,}|`{3,})/m)
+    for (const [index, path] of paths.entries()) {
+      expect(text).toContain(`[MAJOR] method: ${path}`)
+      expect(markdown).toContain(`**[MAJOR]** ${spans[index]} (method)`)
+    }
+  },
+)
+
+it('prints the removed quoted alias as a copyable public path', () => {
+  const removedAlias = JSON.stringify('a``x&\nb')
+  const survivingAlias = JSON.stringify('a``x&\\nb')
+  const removed = `API[${removedAlias}]`
+  const surviving = `API[${survivingAlias}]`
+  const source = (includeRemoved: boolean) =>
+    n(
+      'const left: "line break"; const right: "literal backslash"; export { ' +
+        (includeRemoved ? `left as ${removedAlias}, ` : '') +
+        `right as ${survivingAlias} };`,
+    )
+  const before = source(true)
+  const after = source(false)
+  const result = analyzeChanges(before, after, ts)
+  const report = createASTComparisonReport(result.results)
+
+  expect(result.releaseType).toBe('major')
+  expect(
+    formatASTReportAsJSON(report).changes.major.map(({ path }) => path),
+  ).toEqual([removed])
+  const markdown = formatASTReportAsMarkdown(report)
+  const path = markdown.match(
+    /\*\*\[MAJOR\]\*\* (`{1,80})(.+?)\1 \(variable\)/,
+  )?.[2]
+  const consumer = take(`const value: "line break" = ${path}`)
+  expect(path).toBe(removed)
+  expect(consumerErrors(before, consumer, 'index.d.ts')).toEqual([])
+  expect(consumerErrors(after, consumer, 'index.d.ts')).toEqual([7053])
+  expect(
+    consumerErrors(
+      after,
+      take(`const value: "literal backslash" = ${surviving}`),
+      'index.d.ts',
+    ),
+  ).toEqual([])
+})
 
 it.each(compatibleFixtures)(
   '%s recommends no release when consumers compile against both versions',
