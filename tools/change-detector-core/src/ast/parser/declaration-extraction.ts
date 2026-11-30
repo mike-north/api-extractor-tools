@@ -132,9 +132,6 @@ function processMember(
   } else {
     typeInfo = extractBasicTypeInfo(source, member)
   }
-  if (member.type === AST_NODE_TYPES.TSAbstractPropertyDefinition) {
-    modifiers.add('abstract')
-  }
 
   return {
     path,

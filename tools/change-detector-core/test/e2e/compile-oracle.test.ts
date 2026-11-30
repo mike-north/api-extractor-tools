@@ -7,6 +7,7 @@ import {
   formatASTReportAsJSON,
   formatASTReportAsMarkdown,
   formatASTReportAsText,
+  semverWriteOnlyPolicy,
 } from '../../src'
 
 vi.mock('@typescript-eslint/typescript-estree', async (importOriginal) => {
@@ -2111,6 +2112,23 @@ const policyFixtures: PolicyFixture[] = [
 ]
 
 const compatibleFixtures: Fixture[] = [
+  ...[
+    ['a trailing semicolon', 'string', 'string;', 'string', '""'],
+    ['an inline comment', 'string', '/* UTF-8 */ string', 'string', '""'],
+    ['a parenthesized type', 'string', '(string)', 'string', '""'],
+    ['generic array syntax', 'string[]', 'Array<string>', 'string[]', '[]'],
+  ].map(
+    ([edit, before, after, type, initializer]): Fixture => [
+      `an abstract property uses ${edit}`,
+      pair(
+        (m) => `export abstract class Base { abstract p: ${m} }`,
+        before,
+        after,
+      ),
+      `import { Base } from './api'; class Existing extends Base { p: ${type} = ${initializer} }; export const value: ${type} = new Existing().p`,
+      'index.ts',
+    ],
+  ),
   [
     'an export assignment target is privately renamed with its self reference',
     [
@@ -2375,6 +2393,54 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+it.each([
+  {
+    name: 'a named class',
+    declarations: pair(
+      (m) => `export declare abstract class Base { ${m} }`,
+      'abstract p: string',
+    ),
+    consumer:
+      'import { Base } from "./api"; export function write(x: Base) { x.p = "" }',
+  },
+  {
+    name: 'an optional property',
+    declarations: pair(
+      (m) => `export declare abstract class Base { ${m} }`,
+      'abstract p?: string',
+    ),
+    consumer:
+      'import { Base } from "./api"; export function write(x: Base) { x.p = "" }',
+  },
+  {
+    name: 'a default-exported class',
+    declarations: pair(
+      (m) => `export default abstract class Base { ${m} }`,
+      'abstract p: string',
+    ),
+    consumer:
+      'import Base from "./api"; export function write(x: Base) { x.p = "" }',
+  },
+  {
+    name: 'a class in a namespace',
+    declarations: pair(
+      (m) => n(`abstract class Base { ${m} }`),
+      'abstract p: string',
+    ),
+    consumer: take('export function write(x: API.Base) { x.p = "" }'),
+  },
+])(
+  'the write-only policy rates abstract property removal as major for $name',
+  ({ declarations: [before, after], consumer }) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([2339])
+    const result = analyzeChanges(before!, after!, ts, {
+      policy: semverWriteOnlyPolicy,
+    })
+    expect(result.releaseType).toBe('major')
   },
 )
 

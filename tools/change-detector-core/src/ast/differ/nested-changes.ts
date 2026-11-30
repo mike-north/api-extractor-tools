@@ -2,6 +2,7 @@
  * Nested change detection.
  */
 
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type * as ts from 'typescript'
 import type {
   AnalyzableNode,
@@ -83,7 +84,8 @@ export function detectNestedChanges(
     const classRequirement =
       newNode.kind === 'class' &&
       publiclyReachable &&
-      (child.modifiers.has('abstract') ||
+      (child.astNode?.type === AST_NODE_TYPES.TSAbstractPropertyDefinition ||
+        child.modifiers.has('abstract') ||
         (child.kind === 'property' &&
           !child.modifiers.has('optional') &&
           !child.modifiers.has('static') &&
