@@ -45,7 +45,7 @@ const programTypeScriptModules = new WeakMap<ts.Program, typeof ts>()
 interface DefaultComparison {
   oldTypeParameter: TypeParameterInfo
   newTypeParameter: TypeParameterInfo
-  oldRendering: string
+  oldRendering: RenderedType
   newDeclaration: ts.TypeParameterDeclaration
   probeName: string
 }
@@ -70,24 +70,51 @@ function typeParameterDeclarations(
   return declarations
 }
 
-/** Renders a resolved type, including members that TypeScript prints by name. */
+interface RenderedType {
+  type: ts.Type
+  parts?: readonly (string | RenderedType)[] | null
+  work: number
+  complete?: boolean
+}
+
+const maxRenderingWork = 16_384
+const maxRenderingDepth = 384
+const maxActiveInstantiations = 4
+
+/** Renders each type as a shared node, with edges to its resolved member types. */
 function resolvedTypeRenderer(
   checker: ts.TypeChecker,
   source: ts.SourceFile,
   tsModule: typeof ts,
-): (type: ts.Type) => string | undefined {
+): (type: ts.Type) => RenderedType | undefined {
   const printer = tsModule.createPrinter()
   const flags =
     tsModule.NodeBuilderFlags.NoTruncation |
     tsModule.NodeBuilderFlags.InTypeAlias |
     tsModule.NodeBuilderFlags.UseFullyQualifiedType
-  const cache = new Map<ts.Type, string | undefined>()
+  const cache = new WeakMap<ts.Type, RenderedType>()
+  const rejectedRoots = new WeakSet<ts.Type>()
+  const entryFor = (type: ts.Type): RenderedType => {
+    const cached = cache.get(type)
+    if (cached) return cached
+    const entry = { type, work: 0 }
+    cache.set(type, entry)
+    return entry
+  }
 
-  return (root) => {
-    if (cache.has(root)) return cache.get(root)
+  const renderParts = (entry: RenderedType): boolean => {
+    if (entry.parts !== undefined) return entry.parts !== null
+    entry.parts = null
+    const { type } = entry
+    if (type.flags & tsModule.TypeFlags.Any && type !== checker.getAnyType()) {
+      return false
+    }
 
-    const seen = new Map<ts.Type, number>()
-    const parts: unknown[] = []
+    const parts: (string | RenderedType)[] = []
+    const spend = (work: number) => (entry.work += work) <= maxRenderingWork
+    const members =
+      type.flags & tsModule.TypeFlags.Object ? type.getProperties() : []
+    if (!spend(members.length)) return false
     const render = (node: ts.Node | undefined): boolean => {
       if (!node) return false
       const text = printer.printNode(
@@ -97,45 +124,38 @@ function resolvedTypeRenderer(
       )
       // The compiler can emit elision comments even with NoTruncation.
       if (
+        !spend(1 + Math.ceil(text.length / 32)) ||
         /\/\*\s*(?:unresolved|elided|\.\.\. \d+ more elided \.\.\.)\s*\*\//.test(
           text,
         )
-      ) {
+      )
         return false
-      }
       parts.push(text)
       return true
     }
-    const visit = (type: ts.Type): boolean => {
-      if (
-        type.flags & tsModule.TypeFlags.Any &&
-        type !== checker.getAnyType()
-      ) {
-        return false
-      }
-      const id = seen.get(type)
-      if (id !== undefined) {
-        parts.push(id)
-        return true
-      }
-      seen.set(type, seen.size)
-
-      if (!render(checker.typeToTypeNode(type, undefined, flags))) return false
-      if (type.isUnionOrIntersection()) return type.types.every(visit)
-      if (!(type.flags & tsModule.TypeFlags.Object)) return true
-
-      for (const member of type.getProperties()) {
-        parts.push([
-          member.getName(),
-          member.flags & tsModule.SymbolFlags.Optional,
-          member.valueDeclaration &&
-            tsModule.getCombinedModifierFlags(member.valueDeclaration),
-        ])
-        if (!visit(checker.getTypeOfSymbol(member))) return false
+    if (!render(checker.typeToTypeNode(type, undefined, flags))) return false
+    if (type.isUnionOrIntersection()) {
+      if (!spend(type.types.length)) return false
+      for (const constituent of type.types) parts.push(entryFor(constituent))
+    } else if (type.flags & tsModule.TypeFlags.Object) {
+      for (const member of members) {
+        parts.push(
+          JSON.stringify([
+            member.getName(),
+            member.flags & tsModule.SymbolFlags.Optional,
+            member.valueDeclaration &&
+              tsModule.getCombinedModifierFlags(member.valueDeclaration),
+          ]),
+          entryFor(checker.getTypeOfSymbol(member)),
+        )
       }
       for (const index of checker.getIndexInfosOfType(type)) {
-        parts.push(index.isReadonly)
-        if (!visit(index.keyType) || !visit(index.type)) return false
+        if (!spend(3)) return false
+        parts.push(
+          String(index.isReadonly),
+          entryFor(index.keyType),
+          entryFor(index.type),
+        )
       }
       for (const kind of [
         tsModule.SignatureKind.Call,
@@ -146,7 +166,9 @@ function resolvedTypeRenderer(
             ? tsModule.SyntaxKind.CallSignature
             : tsModule.SyntaxKind.ConstructSignature
         for (const signature of checker.getSignaturesOfType(type, kind)) {
+          const parameters = signature.getParameters()
           if (
+            !spend(parameters.length + 1) ||
             !render(
               checker.signatureToSignatureDeclaration(
                 signature,
@@ -154,28 +176,103 @@ function resolvedTypeRenderer(
                 undefined,
                 flags,
               ),
-            ) ||
-            !signature
-              .getParameters()
-              .every((parameter) =>
-                visit(checker.getTypeOfSymbol(parameter)),
-              ) ||
-            !visit(signature.getReturnType())
+            )
           )
             return false
+          for (const parameter of parameters)
+            parts.push(entryFor(checker.getTypeOfSymbol(parameter)))
+          parts.push(entryFor(signature.getReturnType()))
         }
       }
-      return true
+    }
+    entry.parts = parts
+    return true
+  }
+
+  return (type) => {
+    const root = entryFor(type)
+    if (root.complete) return root
+    if (rejectedRoots.has(type)) return undefined
+
+    let remaining = maxRenderingWork
+    const spend = (work = 1) => (remaining -= work) >= 0
+    const visited = new Set<RenderedType>()
+    const activeSymbols = new Map<ts.Symbol, number>()
+    const visit = (entry: RenderedType, depth: number): boolean => {
+      if (!spend()) return false
+      if (entry.complete || visited.has(entry)) return true
+      if (depth >= maxRenderingDepth) return false
+
+      // A growing recursive type can have a fresh Type at every step.
+      const symbol = entry.type.getSymbol()
+      const active = symbol ? (activeSymbols.get(symbol) ?? 0) : 0
+      if (
+        active >= maxActiveInstantiations ||
+        !renderParts(entry) ||
+        !spend(entry.work)
+      )
+        return false
+      if (symbol) activeSymbols.set(symbol, active + 1)
+      visited.add(entry)
+      const complete = entry.parts!.every(
+        (part) => typeof part === 'string' || visit(part, depth + 1),
+      )
+      if (symbol) {
+        if (active === 0) activeSymbols.delete(symbol)
+        else activeSymbols.set(symbol, active)
+      }
+      return complete
     }
 
-    let rendered: string | undefined
     try {
-      if (visit(root)) rendered = JSON.stringify(parts)
+      if (visit(root, 0)) {
+        // Publish completeness together so a cycle cannot cache a partial rendering.
+        for (const entry of visited) entry.complete = true
+        return root
+      }
     } catch {
-      // An incomplete rendering cannot establish that the copied type is stable.
+      // Incomplete renderings cannot establish that a copied type is stable.
     }
-    cache.set(root, rendered)
-    return rendered
+    rejectedRoots.add(type)
+    return undefined
+  }
+}
+
+/** Compares complete renderings and reuses matching subgraphs across probes. */
+function renderingComparator() {
+  const matched = new WeakMap<RenderedType, WeakSet<RenderedType>>()
+  return (left: RenderedType, right: RenderedType): boolean | undefined => {
+    const visited = new Map<RenderedType, Set<RenderedType>>()
+    const pending: [RenderedType, RenderedType][] = [[left, right]]
+    let remaining = maxRenderingWork
+    while (pending.length) {
+      const [a, b] = pending.pop()!
+      if (a === b || matched.get(a)?.has(b) || visited.get(a)?.has(b)) continue
+      const aParts = a.parts!
+      const bParts = b.parts!
+      if (aParts.length !== bParts.length) return false
+      if ((remaining -= aParts.length + 1) < 0) return undefined
+
+      let partners = visited.get(a)
+      if (!partners) visited.set(a, (partners = new Set()))
+      partners.add(b)
+      for (const [index, part] of aParts.entries()) {
+        const other = bParts[index]!
+        if (typeof part === 'string' || typeof other === 'string') {
+          if (part !== other) return false
+        } else {
+          pending.push([part, other])
+        }
+      }
+    }
+
+    // Pairs reached through back edges are only proven after all edges match.
+    for (const [entry, partners] of visited) {
+      let confirmed = matched.get(entry)
+      if (!confirmed) matched.set(entry, (confirmed = new WeakSet()))
+      for (const partner of partners) confirmed.add(partner)
+    }
+    return true
   }
 }
 
@@ -207,6 +304,7 @@ export function prepareTypeParameterDefaultComparisons(
     newSource,
     tsModule,
   )
+  const renderingsMatch = renderingComparator()
   const pending: DefaultComparison[] = []
   const seen = new Set<TypeParameterInfo>()
   const usedNames = new Set<string>()
@@ -254,7 +352,9 @@ export function prepareTypeParameterDefaultComparisons(
         newAnalysis.checker.getTypeFromTypeNode(newDeclaration.default),
       )
       if (newRendering === undefined) continue
-      if (oldRendering === newRendering) {
+      const unchanged = renderingsMatch(oldRendering, newRendering)
+      if (unchanged === undefined) continue
+      if (unchanged) {
         defaultComparisonResults.set(newTypeParameter, true)
         continue
       }
@@ -375,8 +475,10 @@ export function prepareTypeParameterDefaultComparisons(
       const previousType = checker.getTypeFromTypeNode(
         previousDeclaration.default,
       )
+      const previousRendering = renderProbe(previousType)
       if (
-        renderProbe(previousType) !== comparison.oldRendering ||
+        !previousRendering ||
+        !renderingsMatch(comparison.oldRendering, previousRendering) ||
         renderProbe(currentType) === undefined
       ) {
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)

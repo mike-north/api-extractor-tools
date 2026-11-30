@@ -46,6 +46,91 @@ const genericDeclarationKinds: GenericDeclarationKind[] = [
   'function',
 ]
 
+const recursiveDefault = (childArgument: string) => {
+  const before = `export {}; interface Tree<T> { value: T; children: Tree<${childArgument}>[] }
+    export interface Shape<T = Tree<string>> { readonly value: T }`
+  return [
+    before,
+    before.replace('T = Tree<string>', 'T = Tree<string> & object'),
+  ]
+}
+
+function sharedDefaultSchemas(
+  operations: number,
+  fields: number,
+  refactor = false,
+) {
+  const sequence = (length: number, declaration: (index: number) => string) =>
+    Array.from({ length }, (_, index) => declaration(index)).join('\n')
+  const schemaField = refactor
+    ? (index: number) =>
+        `event${index}: { topic: "event${index}"; options: { requestId: string; region?: string } }`
+    : (index: number) => `field${index}: Field`
+  const declarations = `
+    export {};
+    interface Field { requestId: string; count?: number }
+    interface EventSchemas { ${sequence(fields, schemaField)} }
+    ${refactor ? 'interface RouteOptions<R extends string> { schemas: EventSchemas; route: R }' : ''}
+    ${sequence(operations, (index) =>
+      refactor
+        ? `interface Options${index} extends RouteOptions<"route${index}"> {}`
+        : `interface Options${index} { schemas: EventSchemas; route: "route${index}" }`,
+    )}
+  `
+  return [false, true].map(
+    (after) =>
+      declarations +
+      sequence(operations, (index) => {
+        const type = !after
+          ? `Options${index}`
+          : refactor
+            ? `RouteOptions<"route${index}">`
+            : `Options${index} & object`
+        return `export interface Operation${index}<T = ${type}> { readonly options: T }`
+      }),
+  )
+}
+
+function countDefaultRenderingWork(
+  declarations: string[],
+  typeNodeLimit = Infinity,
+) {
+  let typeNodes = 0
+  let memberLookups = 0
+  const instrumentedTs = Object.create(ts, {
+    createProgram: {
+      value: (...args: Parameters<typeof ts.createProgram>) => {
+        const program = ts.createProgram(...args)
+        const checker = program.getTypeChecker()
+        const instrumentedChecker = Object.create(checker, {
+          typeToTypeNode: {
+            value: (...args: Parameters<typeof checker.typeToTypeNode>) => {
+              if (++typeNodes > typeNodeLimit)
+                throw new Error('Type rendering work limit exceeded')
+              return checker.typeToTypeNode(...args)
+            },
+          },
+          getTypeOfSymbol: {
+            value: (...args: Parameters<typeof checker.getTypeOfSymbol>) => {
+              memberLookups++
+              return checker.getTypeOfSymbol(...args)
+            },
+          },
+        }) as ts.TypeChecker
+        return Object.create(program, {
+          getTypeChecker: { value: () => instrumentedChecker },
+        }) as ts.Program
+      },
+    },
+  }) as typeof ts
+  const { releaseType } = analyzeChanges(
+    declarations[0]!,
+    declarations[1]!,
+    instrumentedTs,
+  )
+  return { releaseType, typeNodes, memberLookups }
+}
+
 function genericDeclaration(
   kind: GenericDeclarationKind,
   typeParameters: string,
@@ -1773,6 +1858,24 @@ const compatibleFixtures: Fixture[] = [
 const preservedRatingFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  ...['T[]', '[T, T]'].map((argument): [string, string[], string, string] => [
+    `a recursive Tree default expands to ${argument}`,
+    recursiveDefault(argument),
+    'import { Shape } from "./api"; declare const shape: Shape; const child: string = shape.value.children[0].value[0]',
+    'minor',
+  ]),
+  [
+    'distinct defaults reach a shared event schema',
+    sharedDefaultSchemas(4, 12),
+    'import { Operation0, Operation3 } from "./api"; declare const first: Operation0, last: Operation3; const a: string = first.options.schemas.field0.requestId, b: string = last.options.schemas.field0.requestId',
+    'minor',
+  ],
+  [
+    'distinct route defaults switch to their shared generic base',
+    sharedDefaultSchemas(4, 12, true),
+    'import { Operation0, Operation3 } from "./api"; declare const first: Operation0, last: Operation3; const a: string = first.options.schemas.event0.options.requestId, b: string = last.options.schemas.event0.options.requestId',
+    'major',
+  ],
   ...(
     [
       [
@@ -2499,6 +2602,30 @@ it('visits qualified default symbols linearly when defaults share a type', () =>
   const largerWork = countSymbolLookups(40)
   expect(largerWork).toBeLessThanOrEqual(smallerWork * 3)
 })
+
+it('renders shared schemas once per checker across distinct defaults', () => {
+  const small = countDefaultRenderingWork(sharedDefaultSchemas(20, 60))
+  const large = countDefaultRenderingWork(sharedDefaultSchemas(40, 120))
+
+  expect(small.releaseType).toBe('minor')
+  expect(large.releaseType).toBe('minor')
+  expect(small.memberLookups).toBeGreaterThanOrEqual(60)
+  expect(large.memberLookups).toBeLessThanOrEqual(small.memberLookups * 3)
+  expect(large.memberLookups).toBeLessThanOrEqual(4 * (120 + 4 * 40))
+})
+
+it.each(['T[]', '[T, T]'])(
+  'bounds rendering work for recursive Tree<%s> defaults',
+  (argument) => {
+    const limit = 48
+    const work = countDefaultRenderingWork(recursiveDefault(argument), limit)
+
+    expect(work.releaseType).toBe('minor')
+    expect(work.typeNodes).toBeGreaterThan(0)
+    expect(work.typeNodes).toBeLessThanOrEqual(limit)
+    expect(work.memberLookups).toBeLessThanOrEqual(limit)
+  },
+)
 
 it(
   'checks an unresolved default probe without whole-file diagnostics',
