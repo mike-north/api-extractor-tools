@@ -1656,6 +1656,94 @@ type PolicyFixture = [
   filename?: string,
 ]
 
+const inaccessibleClassConsumer =
+  'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Hidden is private\nAPI.Hidden'
+const inaccessibleNestedClassConsumer =
+  'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Internal is private\nAPI.Internal.Hidden'
+
+const inaccessibleClassFixtures: PolicyFixture[] = [
+  [
+    'required property added to a private source namespace class',
+    [
+      'export namespace API { const ok = 0 as const; class Hidden {} export { ok }; }',
+      'export namespace API { const ok = 0 as const; class Hidden { name!: string } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'abstract method added to a private source namespace class',
+    [
+      'export namespace API { const ok = 0 as const; abstract class Hidden {} export { ok }; }',
+      'export namespace API { const ok = 0 as const; abstract class Hidden { abstract run(): void } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'required property added below a private source namespace',
+    [
+      'export namespace API { const ok = 0 as const; namespace Internal { export class Hidden {} } export { ok }; }',
+      'export namespace API { const ok = 0 as const; namespace Internal { export class Hidden { name!: string } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'abstract method added below a private source namespace',
+    [
+      'export namespace API { const ok = 0 as const; namespace Internal { export abstract class Hidden {} } export { ok }; }',
+      'export namespace API { const ok = 0 as const; namespace Internal { export abstract class Hidden { abstract run(): void } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+    [],
+    'index.ts',
+  ],
+  [
+    'required property added to a private ambient namespace class',
+    [
+      'export declare namespace API { const ok: 0; class Hidden {} export { ok }; }',
+      'export declare namespace API { const ok: 0; class Hidden { name: string } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+  ],
+  [
+    'abstract method added to a private ambient namespace class',
+    [
+      'export declare namespace API { const ok: 0; abstract class Hidden {} export { ok }; }',
+      'export declare namespace API { const ok: 0; abstract class Hidden { abstract run(): void } export { ok }; }',
+    ],
+    inaccessibleClassConsumer,
+    'minor',
+  ],
+  [
+    'required property added below a private ambient namespace',
+    [
+      'export declare namespace API { const ok: 0; namespace Internal { export class Hidden {} } export { ok }; }',
+      'export declare namespace API { const ok: 0; namespace Internal { export class Hidden { name: string } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+  ],
+  [
+    'abstract method added below a private ambient namespace',
+    [
+      'export declare namespace API { const ok: 0; namespace Internal { export abstract class Hidden {} } export { ok }; }',
+      'export declare namespace API { const ok: 0; namespace Internal { export abstract class Hidden { abstract run(): void } } export { ok }; }',
+    ],
+    inaccessibleNestedClassConsumer,
+    'minor',
+  ],
+]
+
 const policyFixtures: PolicyFixture[] = [
   [
     'enum member addition',
@@ -1777,6 +1865,52 @@ const policyFixtures: PolicyFixture[] = [
     ],
     'import { API } from "./api"; const value: 0 = API.ok; const key: keyof typeof API = "ok"; // @ts-expect-error Hidden is private\nAPI.Hidden.Key.X',
     'none',
+  ],
+  [
+    'private class and enum bindings rename together',
+    [
+      'declare class C { private brand } declare const enum E { X } export { C as Widget, E as Key };',
+      'declare class D { private brand } declare const enum F { X } export { D as Widget, F as Key };',
+    ],
+    'import { Widget, Key } from "./api"; const widget: Widget = new Widget(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'self-referencing private class and enum bindings rename together',
+    [
+      'declare class C { private brand; clone(): C } declare const enum E { X } export { C as Widget, E as Key };',
+      'declare class D { private brand; clone(): D } declare const enum F { X } export { D as Widget, F as Key };',
+    ],
+    'import { Widget, Key } from "./api"; const widget = new Widget(); const clone: Widget = widget.clone(); const key: Key = Key.X',
+    'none',
+  ],
+  [
+    'private unique symbol and enum bindings rename together',
+    [
+      'declare const a: unique symbol; declare const enum E { X } export { a as token, E as Key };',
+      'declare const b: unique symbol; declare const enum F { X } export { b as token, F as Key };',
+    ],
+    'import { token, Key } from "./api"; const value: typeof token = token; const key: Key = Key.X',
+    'none',
+  ],
+  ...inaccessibleClassFixtures,
+  [
+    'default class redeclares an inherited property with the same type',
+    [
+      'declare class Parent { p: string } export default class Child extends Parent {}',
+      'declare class Parent { p: string } export default class Child extends Parent { p: string }',
+    ],
+    'import Child from "./api"; const shape: Child = { p: "x" }; const value: string = new Child().p; class Existing extends Child { p = "x" }',
+    'minor',
+  ],
+  [
+    'default abstract class redeclares an inherited abstract method',
+    [
+      'declare abstract class Parent { abstract run(): void } export default abstract class Child extends Parent {}',
+      'declare abstract class Parent { abstract run(): void } export default abstract class Child extends Parent { abstract run(): void }',
+    ],
+    'import Child from "./api"; class Existing extends Child { run() {} }',
+    'minor',
   ],
 ]
 

@@ -22,8 +22,8 @@ import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
 import { preferPublicPaths } from './duplicate-paths.js'
 import {
+  analyzePrivateBindingRenames,
   exportAssignmentBinding,
-  onlyPrivateBindingRenames,
 } from './private-binding-renames.js'
 import { sameDeclarationSpelling } from './member-syntax.js'
 import {
@@ -93,9 +93,15 @@ function enumShape(node: AnalyzableNode): string | undefined {
   ])
 }
 
-function enumPartitionChanges(
+interface EnumPartitionWork {
+  aliasEntries: number
+  groupMembers: number
+}
+
+export function enumPartitionChanges(
   oldAnalysis: ModuleAnalysisWithTypes,
   newAnalysis: ModuleAnalysisWithTypes,
+  work?: EnumPartitionWork,
 ) {
   const oldNodes = publicNodes(oldAnalysis)
   const newNodes = publicNodes(newAnalysis)
@@ -143,6 +149,7 @@ function enumPartitionChanges(
         old: oldIdentity.path,
         new: newIdentity.path,
       })
+      if (work) work.aliasEntries += 1
     }
   }
   const oldToNew = new Map<string, string>()
@@ -150,6 +157,7 @@ function enumPartitionChanges(
   const changedOld = new Set<string>()
   const changedNew = new Set<string>()
   for (const identity of identities) {
+    if (work) work.groupMembers += 1
     const previousNew = oldToNew.get(identity.old)
     const previousOld = newToOld.get(identity.new)
     if (previousNew !== undefined && previousNew !== identity.new) {
@@ -167,6 +175,7 @@ function enumPartitionChanges(
   }
   const changed = new Set<string>()
   for (const identity of identities) {
+    if (work) work.groupMembers += 1
     if (changedOld.has(identity.old) || changedNew.has(identity.new)) {
       changed.add(identity.path)
     }
@@ -468,7 +477,13 @@ export function diffModules(
 ): ApiChange[] {
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
-  if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
+  const privateRenames = analyzePrivateBindingRenames(oldAnalysis, newAnalysis)
+  if (privateRenames.onlyPrivateBindingRenames && !privateRenames.enumRenamed) {
+    return changes
+  }
+  const compatibleNonEnumRenamePaths = privateRenames.onlyPrivateBindingRenames
+    ? privateRenames.nonEnumPaths
+    : new Set<string>()
   const oldAssignment = exportAssignmentBinding(oldAnalysis)
   const newAssignment = exportAssignmentBinding(newAnalysis)
   if (
@@ -501,6 +516,7 @@ export function diffModules(
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    newPublicPaths: new Set(publicNodes(newAnalysis).keys()),
     enumPartitionChanges: enumPartitionChanges(oldAnalysis, newAnalysis),
     bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
       /\.d\.(?:[cm]?ts)$/i.test(filename),
@@ -590,6 +606,7 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
+    if (compatibleNonEnumRenamePaths.has(oldNode.path)) continue
     const oldIdentity = declarationIdentity(oldNode)
     const newIdentity = declarationIdentity(newNode)
     const stableIdentity =
