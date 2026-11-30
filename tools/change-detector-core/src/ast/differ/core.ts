@@ -58,8 +58,15 @@ function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
 
 interface DeclarationReference {
   whole: boolean
-  paths: Map<string, string[]>
+  paths: Map<string, IndexedAccessKey[]>
   declaration?: ts.InterfaceDeclaration
+}
+
+interface IndexedAccessKey {
+  id: string
+  name: string
+  propertyName: string
+  display: string
 }
 
 /** Finds local declarations exposed through the types of public exports. */
@@ -110,7 +117,7 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
           : analysis.checker.getSymbolAtLocation(node)
       for (const referenced of symbol?.getDeclarations() ?? []) {
         if (!sourceFiles.has(referenced.getSourceFile())) continue
-        const paths = indexedAccessPaths(node)
+        const paths = indexedAccessPaths(analysis.checker, node)
         let topLevel: ts.Node = referenced
         const referencedSourceFile = referenced.getSourceFile()
         while (topLevel.parent && topLevel.parent !== referencedSourceFile) {
@@ -118,15 +125,17 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
         }
         const name = (topLevel as ts.NamedDeclaration).name
         if (name && ts.isIdentifier(name)) {
-          const current = references.get(name.text) ?? {
+          const current: DeclarationReference = references.get(name.text) ?? {
             whole: false,
-            paths: new Map<string, string[]>(),
+            paths: new Map(),
           }
           if (ts.isInterfaceDeclaration(topLevel)) {
             current.declaration = topLevel
           }
           if (paths) {
-            for (const path of paths) current.paths.set(path.join('\0'), path)
+            for (const path of paths) {
+              current.paths.set(path.map(({ id }) => id).join('\0'), path)
+            }
           } else {
             current.whole = true
           }
@@ -153,9 +162,12 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
   return references
 }
 
-function indexedAccessPaths(node: ts.Node): string[][] | undefined {
+function indexedAccessPaths(
+  checker: ts.TypeChecker,
+  node: ts.Node,
+): IndexedAccessKey[][] | undefined {
   let current = node
-  let paths: string[][] = [[]]
+  let paths: IndexedAccessKey[][] = [[]]
   let selected = false
   while (true) {
     while (current.parent) {
@@ -180,7 +192,7 @@ function indexedAccessPaths(node: ts.Node): string[][] | undefined {
     ) {
       break
     }
-    const keys = literalIndexKeys(parent.indexType)
+    const keys = literalIndexKeys(checker, parent.indexType)
     if (!keys) return undefined
     paths = paths.flatMap((path) => keys.map((key) => [...path, key]))
     selected = true
@@ -189,37 +201,68 @@ function indexedAccessPaths(node: ts.Node): string[][] | undefined {
   return selected ? paths : undefined
 }
 
-function literalIndexKeys(node: ts.TypeNode): string[] | undefined {
-  if (ts.isParenthesizedTypeNode(node)) return literalIndexKeys(node.type)
-  if (ts.isUnionTypeNode(node)) {
-    const keys: string[] = []
-    for (const type of node.types) {
-      const nested = literalIndexKeys(type)
-      if (!nested) return undefined
-      keys.push(...nested)
+function literalIndexKeys(
+  checker: ts.TypeChecker,
+  node: ts.TypeNode,
+): IndexedAccessKey[] | undefined {
+  let type = checker.getTypeAtLocation(node)
+  if (type.flags & ts.TypeFlags.TypeParameter) {
+    const constraint = checker.getBaseConstraintOfType(type)
+    if (!constraint) return undefined
+    type = constraint
+  }
+
+  const keys: IndexedAccessKey[] = []
+  const add = (candidate: ts.Type): boolean => {
+    if (candidate.isUnion()) return candidate.types.every(add)
+    if (candidate.isStringLiteral()) {
+      keys.push({
+        id: `string:${candidate.value}`,
+        name: candidate.value,
+        propertyName: candidate.value,
+        display: JSON.stringify(candidate.value),
+      })
+      return true
     }
-    return keys
+    if (candidate.isNumberLiteral()) {
+      const value = String(candidate.value)
+      keys.push({
+        id: `number:${value}`,
+        name: value,
+        propertyName: value,
+        display: value,
+      })
+      return true
+    }
+    if (candidate.flags & ts.TypeFlags.UniqueESSymbol) {
+      const name = checker.symbolToString(candidate.symbol, node)
+      keys.push({
+        id: `symbol:${name}`,
+        name,
+        propertyName: String(candidate.symbol.escapedName),
+        display: `typeof ${name}`,
+      })
+      return true
+    }
+    return false
   }
-  if (
-    ts.isLiteralTypeNode(node) &&
-    (ts.isStringLiteral(node.literal) || ts.isNumericLiteral(node.literal))
-  ) {
-    return [node.literal.text]
-  }
-  return undefined
+
+  return add(type)
+    ? Array.from(new Map(keys.map((key) => [key.id, key])).values())
+    : undefined
 }
 
 function selectedDeclaration(
   checker: ts.TypeChecker,
   declaration: ts.InterfaceDeclaration,
-  path: string[],
+  path: IndexedAccessKey[],
 ): ts.Declaration | undefined {
   const symbol = checker.getSymbolAtLocation(declaration.name)
   if (!symbol) return undefined
   let type = checker.getDeclaredTypeOfSymbol(symbol)
   let selected: ts.Declaration | undefined
   for (const key of path) {
-    const property = type.getProperty(key)
+    const property = type.getProperty(key.propertyName)
     selected = property?.valueDeclaration ?? property?.declarations?.[0]
     if (!property || !selected) return undefined
     type = checker.getTypeOfSymbolAtLocation(property, selected)
@@ -231,7 +274,7 @@ function selectIndexedMembers(
   analysis: ModuleAnalysisWithTypes,
   node: AnalyzableNode,
   declaration: ts.InterfaceDeclaration | undefined,
-  paths: Iterable<string[]>,
+  paths: Iterable<IndexedAccessKey[]>,
 ): AnalyzableNode {
   const children = new Map<string, AnalyzableNode>()
   for (const path of paths) {
@@ -241,14 +284,14 @@ function selectIndexedMembers(
         )
       : undefined
     for (const key of path) {
-      const property = type?.getProperty(key)
+      const property = type?.getProperty(key.propertyName)
       const member = property?.valueDeclaration ?? property?.declarations?.[0]
       type =
         property && member
           ? analysis.checker.getTypeOfSymbolAtLocation(property, member)
           : undefined
     }
-    const suffix = path.map((key) => `[${JSON.stringify(key)}]`).join('')
+    const suffix = path.map((key) => `[${key.display}]`).join('')
     const signature = type
       ? analysis.checker.typeToString(
           type,
@@ -256,9 +299,9 @@ function selectIndexedMembers(
           ts.TypeFormatFlags.NoTruncation,
         )
       : 'missing'
-    children.set(path.join('\0'), {
+    children.set(path.map(({ id }) => id).join('\0'), {
       path: `${node.path}${suffix}`,
-      name: path.at(-1)!,
+      name: path.at(-1)!.name,
       kind: 'property',
       location: node.location,
       parent: node.path,

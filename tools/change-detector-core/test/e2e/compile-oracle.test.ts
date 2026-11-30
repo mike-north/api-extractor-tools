@@ -1009,6 +1009,60 @@ const fixtures: Fixture[] = [
     ),
     'import { get } from "./api"; const value: string = get()',
   ],
+  ...[
+    ['a template literal key', 'Hidden[`stable`]'],
+    [
+      'a type parameter constrained to a literal key',
+      'Pick<"stable">',
+      'type Pick<K extends "stable"> = Hidden[K];',
+    ],
+    [
+      'a unique symbol key',
+      'Hidden[typeof key]',
+      'declare const key: unique symbol;',
+      '[key]',
+    ],
+  ].map(
+    ([keyKind, returnType, prefix = '', member = 'stable']): Fixture => [
+      `selected member reached through ${keyKind} changes type`,
+      pair(
+        (type) =>
+          `${prefix} interface Hidden { ${member}: ${type}; run(): void } export declare function get(): ${returnType};`,
+        'string',
+        'number',
+      ),
+      'import { get } from "./api"; const value: string = get()',
+    ],
+  ),
+  [
+    'type parameter constrained to all interface keys',
+    pair(
+      (member) =>
+        `interface Hidden { stable: string; ${member} } export declare function get<K extends keyof Hidden>(key: K): Hidden[K];`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; get("run")()',
+  ],
+  [
+    'string index type changes',
+    pair(
+      (type) =>
+        `interface Hidden { [key: string]: ${type} } export declare function get(): Hidden[string];`,
+      'string',
+      'number',
+    ),
+    'import { get } from "./api"; const value: string = get()',
+  ],
+  [
+    'union key including a non-literal changes its selected type',
+    pair(
+      (type) =>
+        `interface Hidden { [key: string]: string | ${type}; [key: number]: ${type}; stable: string } export declare function get(): Hidden["stable" | number];`,
+      'boolean',
+      'number',
+    ),
+    'import { get } from "./api"; const value: string | boolean = get()',
+  ],
   [
     'keyof exposes every member of a private interface',
     pair(
@@ -1047,6 +1101,31 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  ...[
+    ['a template literal key', 'Hidden[`stable`]', '', 'stable'],
+    [
+      'a type parameter constrained to a literal key',
+      'Pick<"stable">',
+      'type Pick<K extends "stable"> = Hidden[K];',
+      'stable',
+    ],
+    [
+      'a unique symbol key',
+      'Hidden[typeof key]',
+      'declare const key: unique symbol;',
+      '[key]',
+    ],
+  ].map(
+    ([keyKind, returnType, prefix, member]): Fixture => [
+      `unselected private interface member removal through ${keyKind}`,
+      pair(
+        (other) =>
+          `${prefix} interface Hidden { ${member}: string; ${other} } export declare function get(): ${returnType};`,
+        'run(): void',
+      ),
+      'import { get } from "./api"; const value: string = get()',
+    ],
+  ),
   [
     'unselected private interface member removal',
     pair(
