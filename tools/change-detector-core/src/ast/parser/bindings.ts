@@ -75,6 +75,37 @@ export function exportPath(name: string, parent?: string): string {
   return `${parent ?? ''}[${JSON.stringify(name)}]`
 }
 
+function rebaseNamespaceExport(
+  node: BoundNode,
+  name: string,
+  parent: string,
+  parentIsNamespace = true,
+  ancestors = new Set<AnalyzableNode['astNode']>(),
+): BoundNode {
+  const path = parentIsNamespace
+    ? exportPath(name, parent)
+    : `${parent}.${name}`
+  const children = new Map<string, AnalyzableNode>()
+  if (node.astNode && ancestors.has(node.astNode)) {
+    return { ...node, name, path, parent, children }
+  }
+  if (node.astNode) ancestors.add(node.astNode)
+  for (const [key, child] of node.children) {
+    children.set(
+      key,
+      rebaseNamespaceExport(
+        child,
+        child.name,
+        path,
+        node.kind === 'namespace',
+        ancestors,
+      ),
+    )
+  }
+  if (node.astNode) ancestors.delete(node.astNode)
+  return { ...node, name, path, parent, children }
+}
+
 export function resolveExport(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,
@@ -113,7 +144,9 @@ export function bindDeclarations(
   tsModule: typeof ts,
 ): void {
   const byName = new Map<number, BoundNode>()
+  const byPath = new Map<string, BoundNode>()
   function index(node: AnalyzableNode): void {
+    byPath.set(node.path, node)
     const ast = node.astNode
     const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
     if (name) byName.set(name.range[0], node)
@@ -124,9 +157,23 @@ export function bindDeclarations(
   }
 
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
-  function visit(declaration: ts.Node): void {
+  function visit(declaration: ts.Node, namespacePath?: string): void {
     const name = (declaration as ts.NamedDeclaration).name
-    const node = name && byName.get(name.getStart(sourceFile))
+    const moduleName =
+      tsModule.isModuleDeclaration(declaration) &&
+      (tsModule.isIdentifier(declaration.name) ||
+        tsModule.isStringLiteral(declaration.name))
+        ? declaration.name.text
+        : undefined
+    const modulePath = moduleName
+      ? namespacePath
+        ? `${namespacePath}.${moduleName}`
+        : moduleName
+      : undefined
+    const node =
+      name &&
+      (byName.get(name.getStart(sourceFile)) ||
+        (modulePath ? byPath.get(modulePath) : undefined))
     if (node) {
       const flags = tsModule.TypeFormatFlags.NoTruncation
       if (tsModule.isEnumMember(declaration)) {
@@ -176,12 +223,14 @@ export function bindDeclarations(
         }
       }
     }
-    tsModule.forEachChild(declaration, visit)
+    tsModule.forEachChild(declaration, (child) =>
+      visit(child, modulePath ?? namespacePath),
+    )
   }
   visit(sourceFile)
 
   // Keep all declarations and give aliased declarations their public paths.
-  for (const { node, symbol } of namespaces) {
+  for (const { node, symbol } of namespaces.reverse()) {
     const entries = checker.getExportsOfModule(symbol)
     const names = new Set(entries.map((entry) => entry.getName()))
     for (const entry of entries) {
@@ -207,7 +256,10 @@ export function bindDeclarations(
       }
       if (local.parent === node.path && !names.has(local.name))
         node.children.delete(local.name)
-      const exported = { ...local, name, modifiers }
+      const exported = {
+        ...rebaseNamespaceExport(local, name, node.path),
+        modifiers,
+      }
       bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
       node.children.set(name, exported)
     }

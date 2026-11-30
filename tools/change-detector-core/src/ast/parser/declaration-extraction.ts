@@ -20,6 +20,12 @@ function getDeclarationName(node: TSESTree.Node): string | undefined {
     if (node.id.type === AST_NODE_TYPES.Identifier) {
       return node.id.name
     }
+    if (
+      node.id.type === AST_NODE_TYPES.Literal &&
+      typeof node.id.value === 'string'
+    ) {
+      return node.id.value
+    }
   }
   if ('name' in node) {
     if (typeof node.name === 'string') {

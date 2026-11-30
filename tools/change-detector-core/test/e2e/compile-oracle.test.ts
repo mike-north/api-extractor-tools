@@ -614,6 +614,79 @@ const fixtures: Fixture[] = [
     pair((m) => n(shape(`value: "${m}"`)), 'a  b', 'a b'),
     take('const shape: API.Shape = { value: "a  b" }'),
   ],
+  [
+    'class alias in a namespace merged with a class',
+    pair(
+      (m) =>
+        `declare class Local { ${m} } export declare class API {} export declare namespace API { export { Local as Public }; }`,
+      'run(): void',
+    ),
+    take('new API.Public().run()'),
+  ],
+  [
+    'class aliases in a namespace merged with a function',
+    pair(
+      (m) =>
+        `declare class Local { ${m} } export declare function API(): void; export declare namespace API { export { Local as Public, Local as "Public.Inner" }; }`,
+      'run(): void',
+    ),
+    take('new API.Public().run(); new API["Public.Inner"]().run()'),
+  ],
+  [
+    'private namespace shadowed by a public alias',
+    pair(
+      (m) =>
+        `declare namespace Hidden { interface Shape { ${m} } } interface Decoy { marker: string } export { Decoy as Hidden }; export declare function get(): Hidden.Shape;`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'private interface returned by a top-level function',
+    pair(
+      (m) => `interface Hidden { ${m} } export declare function get(): Hidden;`,
+      'run(): void',
+    ),
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'interface in a quoted ambient module',
+    pair(
+      (m) => `declare module "pkg" { export interface Shape { ${m} } }`,
+      'run(): void',
+    ),
+    'import { Shape } from "pkg"; declare const shape: Shape; shape.run()',
+  ],
+]
+
+const unchangedFixtures: Array<
+  [name: string, declarations: string, consumer: string]
+> = [
+  [
+    'class alias in a namespace merged with a class',
+    'declare class Local { run(): void } export declare class API {} export declare namespace API { export { Local as Public }; }',
+    take('new API.Public().run()'),
+  ],
+  [
+    'class aliases in a namespace merged with a function',
+    'declare class Local { run(): void } export declare function API(): void; export declare namespace API { export { Local as Public, Local as "Public.Inner" }; }',
+    take('new API.Public().run(); new API["Public.Inner"]().run()'),
+  ],
+  [
+    'private namespace shadowed by a public alias',
+    'declare namespace Hidden { interface Shape { run(): void } } interface Decoy { marker: string } export { Decoy as Hidden }; export declare function get(): Hidden.Shape;',
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'private interface returned by a top-level function',
+    'interface Hidden { run(): void } export declare function get(): Hidden;',
+    'import { get } from "./api"; get().run()',
+  ],
+  [
+    'interface in a quoted ambient module',
+    'declare module "pkg" { export interface Shape { run(): void } }',
+    'import { Shape } from "pkg"; declare const shape: Shape; shape.run()',
+  ],
 ]
 
 const compilerOptions: ts.CompilerOptions = {
@@ -695,6 +768,30 @@ it.each(fixtures)(
     expect(['major', 'forbidden']).toContain(result.releaseType)
   },
 )
+
+it.each(unchangedFixtures)(
+  '%s recommends no release when the declarations are unchanged',
+  (_, declarations, consumer) => {
+    expect(consumerErrors(declarations, consumer, 'index.d.ts')).toEqual([])
+    const result = analyzeChanges(declarations, declarations, ts)
+    expect(result.releaseType).toBe('none')
+  },
+)
+
+it('compares every path exported from a function and namespace merge', () => {
+  const declarations = (member: string) =>
+    `declare class Local { ${member} } export declare function API(): void; export declare namespace API { export { Local as Public, Local as "Public.Inner" }; }`
+  const result = analyzeChanges(
+    declarations('run(): void'),
+    declarations(''),
+    ts,
+  )
+  const report = createASTComparisonReport(result.results)
+
+  expect(report.byReleaseType.major.map(({ path }) => path)).toEqual(
+    expect.arrayContaining(['API.Public.run', 'API["Public.Inner"].run']),
+  )
+})
 
 it('reports a deep break on the deepest compared ancestor', () => {
   const [before, after] = pair((member) =>

@@ -2,6 +2,7 @@
  * Core differ functionality - main entry points.
  */
 
+import type * as ts from 'typescript'
 import type {
   ModuleAnalysisWithTypes,
   ApiChange,
@@ -27,17 +28,64 @@ import {
 function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
   const roots = new Map(analysis.exports)
   const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
+  const referenced = referencedTopLevelDeclarations(analysis)
   for (const [name, node] of analysis.nodes) {
     if (
       !node.parent &&
-      node.kind === 'namespace' &&
-      !exported.has(node.astNode) &&
-      !roots.has(name)
+      (node.kind === 'namespace' ||
+        (node.kind === 'interface' && referenced.has(name))) &&
+      !exported.has(node.astNode)
     ) {
-      roots.set(name, node)
+      let key = name
+      while (roots.has(key)) key = `\0${key}`
+      roots.set(key, node)
     }
   }
   return roots
+}
+
+/** Finds local declarations exposed through the types of public exports. */
+function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
+  const names = new Set<string>()
+  if (!analysis.symbols || !analysis.checker) return names
+  const sourceFiles = new Set(
+    Array.from(analysis.symbols.values()).flatMap((symbol) =>
+      (symbol.getDeclarations() ?? []).map((declaration) =>
+        declaration.getSourceFile(),
+      ),
+    ),
+  )
+  const queue = Array.from(analysis.symbols.values()).flatMap(
+    (symbol) => symbol.getDeclarations() ?? [],
+  )
+  const seen = new Set<ts.Node>()
+
+  while (queue.length) {
+    const declaration = queue.pop()!
+    if (seen.has(declaration)) continue
+    seen.add(declaration)
+
+    const sourceFile = declaration.getSourceFile()
+    const visit = (node: ts.Node): void => {
+      const symbol = analysis.checker.getSymbolAtLocation(node)
+      for (const referenced of symbol?.getDeclarations() ?? []) {
+        if (sourceFiles.has(referenced.getSourceFile())) queue.push(referenced)
+      }
+      for (const child of node.getChildren(sourceFile)) visit(child)
+    }
+    visit(declaration)
+
+    let topLevel: ts.Node = declaration
+    while (topLevel.parent && topLevel.parent !== sourceFile) {
+      topLevel = topLevel.parent
+    }
+    const name = (topLevel as ts.NamedDeclaration).name
+    if (name && 'text' in name && typeof name.text === 'string') {
+      names.add(name.text)
+    }
+  }
+
+  return names
 }
 
 /**
