@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript'
 import { z } from 'zod'
 import { parseModuleWithTypes } from '../../src/ast/parser'
@@ -485,6 +487,24 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsMarkdown', () => {
+    it('formats many separate backticks within a bounded heap and output size', () => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--max-old-space-size=128',
+          fileURLToPath(
+            new URL('../fixtures/markdown-memory-stress.ts', import.meta.url),
+          ),
+        ],
+        { encoding: 'utf8', timeout: 120_000 },
+      )
+
+      expect(result.status, result.stderr).toBe(0)
+      const { length } = JSON.parse(result.stdout) as { length: number }
+      // origin/main emits 6,400,268 characters for this input.
+      expect(length).toBeLessThanOrEqual(6_401_292)
+    })
+
     it.each([
       ['a long backtick run', '`'.repeat(200_000), 1],
       ['a backtick run at the Markdown delimiter limit', '`'.repeat(80), 1],
@@ -518,7 +538,7 @@ export interface Product { sku: string; }`,
 
       const markdown = formatASTReportAsMarkdown(report)
       expect(markdown).toContain(
-        '**[MAJOR]** `["`&#96;`' + runs.slice(1) + '&amp;"]` (function)',
+        '**[MAJOR]** `["`\\``' + runs.slice(1) + '&amp;"]` (function)',
       )
     })
 

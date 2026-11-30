@@ -155,15 +155,14 @@ export function formatAPIChangesAsMarkdown(
 }
 
 function escapeMarkdownText(value: string): string {
-  // Keep punctuation and line endings literal without expanding long runs.
-  return value.replace(
-    /`+|[\r\n\x21-\x2f\x3a-\x40\x5b-\x5f\x7b-\x7e]/g,
-    (character) => {
-      if (character.length > 1) return wrapCodeSpan(character, '`')
-      if (character === '\r') return '&#92;r'
-      if (character === '\n') return '&#92;n'
-      return `&#${character.charCodeAt(0)};`
-    },
+  const text = /[\r\n]/.test(value) ? JSON.stringify(value) : value
+  const runs = scanBacktickRuns(text)
+  if (runs.firstStart === text.length) return escapeMarkdownPunctuation(text)
+
+  return (
+    escapeMarkdownPunctuation(text.slice(0, runs.firstStart)) +
+    formatScannedCodeSpan(text, runs, runs.firstStart, runs.lastEnd) +
+    escapeMarkdownPunctuation(text.slice(runs.lastEnd))
   )
 }
 
@@ -175,26 +174,83 @@ function formatInlineCode(value: string): string {
       ? JSON.stringify(value)
       : value
 
-  // cmark-gfm accepts at most 80 backticks in a code span delimiter.
+  return formatScannedCodeSpan(label, scanBacktickRuns(label), 0, label.length)
+}
+
+interface BacktickRuns {
+  positions: Uint32Array
+  lengths: Uint8Array
+  count: number
+  ticksByRunLength: Uint32Array
+  firstStart: number
+  lastEnd: number
+}
+
+function scanBacktickRuns(value: string): BacktickRuns {
   const maxDelimiterLength = 80
-  const ticksByRunLength = new Map<number, number>()
-  for (const [run] of label.matchAll(/`+/g)) {
-    const length = run.length
-    if (length <= maxDelimiterLength) {
-      ticksByRunLength.set(length, (ticksByRunLength.get(length) ?? 0) + length)
+  const firstStart = value.indexOf('`')
+  const ticksByRunLength = new Uint32Array(maxDelimiterLength + 1)
+  if (firstStart === -1) {
+    return {
+      positions: new Uint32Array(),
+      lengths: new Uint8Array(),
+      count: 0,
+      ticksByRunLength,
+      firstStart: value.length,
+      lastEnd: value.length,
     }
   }
+
+  const capacity = Math.ceil((value.length - firstStart) / 2)
+  const positions = new Uint32Array(capacity)
+  const lengths = new Uint8Array(capacity)
+  let count = 0
+  let lastEnd = firstStart
+  let index = firstStart
+  while (index < value.length) {
+    const start = index
+    while (index < value.length && value.charCodeAt(index) === 96) index++
+    const length = index - start
+    lastEnd = index
+    if (length <= maxDelimiterLength) {
+      positions[count] = start
+      lengths[count] = length
+      count++
+      ticksByRunLength[length]! += length
+    }
+    index = value.indexOf('`', index)
+    if (index === -1) break
+  }
+
+  return {
+    positions,
+    lengths,
+    count,
+    ticksByRunLength,
+    firstStart,
+    lastEnd,
+  }
+}
+
+function formatScannedCodeSpan(
+  value: string,
+  runs: BacktickRuns,
+  rangeStart: number,
+  rangeEnd: number,
+): string {
+  // cmark-gfm accepts at most 80 backticks in a code span delimiter.
+  const maxDelimiterLength = 80
 
   // Prefer an unused delimiter. If all lengths occur, split around the runs
   // that require the fewest escapes and keep the rest inside code spans.
   let delimiterLength = 1
-  let escapedTicks = ticksByRunLength.get(1) ?? 0
+  let escapedTicks = runs.ticksByRunLength[1]!
   for (
     let length = 2;
     length <= maxDelimiterLength && escapedTicks > 0;
     length++
   ) {
-    const ticks = ticksByRunLength.get(length) ?? 0
+    const ticks = runs.ticksByRunLength[length]!
     if (ticks < escapedTicks) {
       delimiterLength = length
       escapedTicks = ticks
@@ -202,21 +258,34 @@ function formatInlineCode(value: string): string {
   }
 
   const delimiter = '`'.repeat(delimiterLength)
-  if (escapedTicks === 0) return wrapCodeSpan(label, delimiter)
+  if (escapedTicks === 0)
+    return wrapCodeSpan(value.slice(rangeStart, rangeEnd), delimiter)
 
   const parts: string[] = []
-  const escapedDelimiter = '&#96;'.repeat(delimiterLength)
-  let start = 0
-  for (const { 0: run, index } of label.matchAll(/`+/g)) {
-    if (run.length !== delimiterLength) continue
+  let start = rangeStart
+  for (let runIndex = 0; runIndex < runs.count; runIndex++) {
+    if (runs.lengths[runIndex] !== delimiterLength) continue
+    const index = runs.positions[runIndex]!
+    if (index < rangeStart || index >= rangeEnd) continue
     if (index > start)
-      parts.push(wrapCodeSpan(label.slice(start, index), delimiter))
-    parts.push(escapedDelimiter)
+      parts.push(wrapCodeSpan(value.slice(start, index), delimiter))
+    parts.push('\\`'.repeat(delimiterLength))
     start = index + delimiterLength
   }
-  if (start < label.length)
-    parts.push(wrapCodeSpan(label.slice(start), delimiter))
+  if (start < rangeEnd)
+    parts.push(wrapCodeSpan(value.slice(start, rangeEnd), delimiter))
   return parts.join('')
+}
+
+function escapeMarkdownPunctuation(value: string): string {
+  return value.replace(
+    /[\r\n\x21-\x2f\x3a-\x40\x5b-\x5f\x7b-\x7e]/g,
+    (character) => {
+      if (character === '\r') return '&#92;r'
+      if (character === '\n') return '&#92;n'
+      return `&#${character.charCodeAt(0)};`
+    },
+  )
 }
 
 function wrapCodeSpan(label: string, delimiter: string): string {

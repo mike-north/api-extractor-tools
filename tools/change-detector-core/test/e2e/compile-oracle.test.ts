@@ -776,7 +776,7 @@ const markdownPathFixtures = [
     paths: whitespaceAliases.map((alias) => `API[${alias}].run`),
     spans: whitespacePrefixes.map(
       (prefix) =>
-        '`API["' + prefix + '`&#96;`x' + remainingBacktickRuns + '&"].run`',
+        '`API["' + prefix + '`\\``x' + remainingBacktickRuns + '&"].run`',
     ),
   },
   {

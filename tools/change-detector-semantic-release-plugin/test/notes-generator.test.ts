@@ -3,9 +3,11 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { compareDeclarations } from '@api-extractor-tools/change-detector'
 import type {
   ASTComparisonReport,
@@ -86,6 +88,24 @@ function createEmptyReport(): ASTComparisonReport {
 }
 
 describe('formatAPIChangesAsMarkdown', () => {
+  it('formats many separate backticks within a bounded heap and output size', () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--max-old-space-size=128',
+        fileURLToPath(
+          new URL('./fixtures/markdown-memory-stress.ts', import.meta.url),
+        ),
+      ],
+      { encoding: 'utf8', timeout: 120_000 },
+    )
+
+    expect(result.status, result.stderr).toBe(0)
+    const { length } = JSON.parse(result.stdout) as { length: number }
+    // origin/main emits 6,400,175 characters for this input.
+    expect(length).toBeLessThanOrEqual(6_401_199)
+  })
+
   it.each([
     ['API["a`x&"].run', '``API["a`x&"].run``'],
     ['API["a`x&amp;"].run', '``API["a`x&amp;"].run``'],
@@ -141,11 +161,7 @@ describe('formatAPIChangesAsMarkdown', () => {
     const markdown = formatAPIChangesAsMarkdown(report)
     for (const prefix of prefixes) {
       expect(markdown).toContain(
-        '**function** `' +
-          prefix +
-          '`&#96;`' +
-          runs.slice(1) +
-          '&amp;`: Removed',
+        '**function** `' + prefix + '`\\``' + runs.slice(1) + '&amp;`: Removed',
       )
     }
   })
