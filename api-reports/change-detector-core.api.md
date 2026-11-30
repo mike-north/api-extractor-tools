@@ -1263,6 +1263,7 @@ export interface TypeParameterInfo {
     location: SourceRange;
     name: string;
     normalizedName: string;
+    variance?: 'in' | 'out' | 'in-out';
 }
 
 // @alpha

@@ -103,6 +103,8 @@ export interface TypeParameterInfo {
   name: string
   /** Normalized name (T0, T1, etc.) for comparison */
   normalizedName: string
+  /** Explicit variance annotation, if any */
+  variance?: 'in' | 'out' | 'in-out'
   /** Constraint type, if any */
   constraint?: string
   /** Default type, if any */

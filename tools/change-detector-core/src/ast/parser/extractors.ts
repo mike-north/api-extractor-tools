@@ -98,6 +98,13 @@ function extractTypeParameterInfo(
   return {
     name,
     normalizedName: `T${index}`,
+    variance: param.in
+      ? param.out
+        ? 'in-out'
+        : 'in'
+      : param.out
+        ? 'out'
+        : undefined,
     constraint,
     default: defaultType,
     location: toSourceRange(param),

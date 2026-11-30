@@ -37,6 +37,87 @@ const client = (member: string) => `export declare class Client { ${member} }`
 const useClient = (consumer: string) =>
   `import { Client } from './api'; ${consumer}`
 
+type GenericDeclarationKind = 'interface' | 'type alias' | 'class' | 'function'
+
+const genericDeclarationKinds: GenericDeclarationKind[] = [
+  'interface',
+  'type alias',
+  'class',
+  'function',
+]
+
+function genericDeclaration(
+  kind: GenericDeclarationKind,
+  typeParameters: string,
+  parameterName = 'T',
+): string {
+  switch (kind) {
+    case 'interface':
+      return n(
+        `interface Shape<${typeParameters}> { readonly value: ${parameterName} }`,
+      )
+    case 'type alias':
+      return n(
+        `type Shape<${typeParameters}> = { readonly value: ${parameterName} }`,
+      )
+    case 'class':
+      return n(
+        `class Shape<${typeParameters}> { readonly value: ${parameterName} }`,
+      )
+    case 'function':
+      return n(`function shape<${typeParameters}>(): ${parameterName}`)
+  }
+}
+
+function genericConsumer(
+  kind: GenericDeclarationKind,
+  typeArguments = '',
+): string {
+  return kind === 'function'
+    ? typeArguments
+      ? take(`const value: string = API.shape${typeArguments}()`)
+      : take('API.shape().toUpperCase()')
+    : take(
+        `declare const shape: API.Shape${typeArguments}; const value: string = shape.value`,
+      )
+}
+
+const breakingGenericFixtures: Fixture[] = [
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} type parameter default changes`,
+      [
+        genericDeclaration(kind, 'T = string'),
+        genericDeclaration(kind, 'T = number'),
+      ],
+      genericConsumer(kind),
+    ],
+  ),
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} type parameter default is removed`,
+      [genericDeclaration(kind, 'T = string'), genericDeclaration(kind, 'T')],
+      genericConsumer(kind),
+    ],
+  ),
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} gains a required type parameter`,
+      [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'T, U')],
+      genericConsumer(kind, '<string>'),
+    ],
+  ),
+  ...(['interface', 'type alias', 'class'] as const).map(
+    (kind): Fixture => [
+      `${kind} type parameter becomes invariant`,
+      [genericDeclaration(kind, 'out T'), genericDeclaration(kind, 'in out T')],
+      take(
+        `declare const literal: API.Shape<"literal">; const widened: API.Shape<string> = literal`,
+      ),
+    ],
+  ),
+]
+
 const aliasMemberTypes = [
   ['parameter', '(value: Value): void', 'new Client().run("")'],
   ['return type', '(): Value', 'const value: string = new Client().run()'],
@@ -50,6 +131,7 @@ const aliasMemberTypes = [
 ] as const
 
 const fixtures: Fixture[] = [
+  ...breakingGenericFixtures,
   [
     'a private rename rebinds a public typeof reference',
     [
@@ -1207,6 +1289,16 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} type parameter default has equivalent whitespace`,
+      [
+        genericDeclaration(kind, 'T=string'),
+        genericDeclaration(kind, 'T = string'),
+      ],
+      genericConsumer(kind),
+    ],
+  ),
   ...[
     ['a template literal key', 'Hidden[`stable`]', '', 'stable'],
     [
@@ -1418,6 +1510,11 @@ const equivalentFixtures: Fixture[] = [
 const unchangedFixtures: Array<
   [name: string, declarations: string, consumer: string]
 > = [
+  ...genericDeclarationKinds.map((kind): [string, string, string] => [
+    `unchanged generic ${kind}`,
+    genericDeclaration(kind, 'T = string'),
+    genericConsumer(kind),
+  ]),
   [
     'class alias in a namespace merged with a class',
     'declare class Local { run(): void } export declare class API {} export declare namespace API { export { Local as Public }; }',
@@ -1479,6 +1576,23 @@ const compatibleFixtures: Fixture[] = [
     'import { API } from "./api"; declare const value: API.Widget; value.run()',
     'index.ts',
   ],
+]
+
+const ratingPreservationFixtures: Array<
+  [name: string, declarations: string[], consumer: string, releaseType: string]
+> = [
+  ...genericDeclarationKinds.map((kind): [string, string[], string, string] => [
+    `${kind} gains a defaulted type parameter`,
+    [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'T, U = unknown')],
+    genericConsumer(kind, '<string>'),
+    kind === 'function' ? 'major' : 'minor',
+  ]),
+  ...genericDeclarationKinds.map((kind): [string, string[], string, string] => [
+    `${kind} type parameter is consistently renamed`,
+    [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'U', 'U')],
+    genericConsumer(kind, '<string>'),
+    'major',
+  ]),
 ]
 
 const compilerOptions: ts.CompilerOptions = {
@@ -1724,6 +1838,15 @@ it.each(compatibleFixtures)(
       parseOptions: { filename },
     })
     expect(result.releaseType).toBe('none')
+  },
+)
+
+it.each(ratingPreservationFixtures)(
+  '%s preserves its release rating when consumers compile against both versions',
+  (_, [before, after], consumer, releaseType) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+    expect(analyzeChanges(before!, after!, ts).releaseType).toBe(releaseType)
   },
 )
 

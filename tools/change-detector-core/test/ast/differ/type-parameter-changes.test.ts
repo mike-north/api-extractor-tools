@@ -133,4 +133,44 @@ describe('AST Differ - Type Parameter Changes', () => {
       expect(typeParamChange!.explanation).toContain('Removed default type')
     })
   })
+
+  describe('variance changes', () => {
+    it.each(['interface', 'type', 'class'])(
+      'detects a %s type parameter becoming invariant',
+      (kind) => {
+        const declaration = (variance: string) =>
+          kind === 'type'
+            ? `export type Shape<${variance} T> = { readonly value: T }`
+            : `export ${kind} Shape<${variance} T> { readonly value: T }`
+        const changes = diffModules(
+          parseModule(declaration('out')),
+          parseModule(declaration('in out')),
+        )
+
+        const varianceChange = changes.find(
+          ({ descriptor }) =>
+            descriptor.target === 'type-parameter' &&
+            descriptor.action === 'modified' &&
+            descriptor.aspect === 'type',
+        )
+        expect(varianceChange).toBeDefined()
+        expect(varianceChange!.descriptor.impact).toBe('narrowing')
+      },
+    )
+
+    it.each([
+      ['in out', 'out'],
+      ['', 'out'],
+      ['out', ''],
+    ])('ignores a non-restrictive change from %s to %s', (before, after) => {
+      const declaration = (variance: string) =>
+        `export interface Shape<${variance} T> { readonly value: T }`
+      const changes = diffModules(
+        parseModule(declaration(before)),
+        parseModule(declaration(after)),
+      )
+
+      expect(changes).toEqual([])
+    })
+  })
 })
