@@ -20,6 +20,7 @@ import type { ChangeDetail } from './change-details.js'
 import { sameTokens, tokenKey } from './syntax.js'
 import { declarationIdentity, hasNamespaceValue } from '../parser/bindings.js'
 import {
+  computedSymbolIdentity,
   declarationForComparison,
   memberSpellings,
   overloadImplementation,
@@ -179,7 +180,12 @@ export function* describeChanges(
   const target = nodeKindToTarget(oldNode.kind)
   const oldSpellings = memberSpellings(oldNode)
   const newSpellings = memberSpellings(newNode)
+  const oldSymbol = computedSymbolIdentity(oldNode)
+  const sameSymbol =
+    typeof oldSymbol === 'string' &&
+    oldSymbol === computedSymbolIdentity(newNode)
   if (
+    !sameSymbol &&
     oldSpellings &&
     newSpellings &&
     (oldSpellings.size !== newSpellings.size ||

@@ -17,6 +17,7 @@ import {
   describeUnchanged,
 } from './change-classification.js'
 import { withChangeDetails } from './change-details.js'
+import { memberLookupName } from '../parser/declaration-extraction.js'
 import { memberDisplayPath } from '../parser/source-location.js'
 
 /**
@@ -54,7 +55,8 @@ export function detectNestedChanges(
     const hasInstanceCounterpart =
       classMembers &&
       child.modifiers.has('static') &&
-      oldNode.children.get(child.name)?.modifiers.has('static') === false
+      oldNode.children.get(memberLookupName(child))?.modifiers.has('static') ===
+        false
     const label = hasInstanceCounterpart
       ? 'Static member'
       : memberDisplayPath(child) !== child.path
@@ -106,7 +108,7 @@ export function detectNestedChanges(
     const newSides = indexClassMembers(newNode.children)
     const additions = new Set(added)
     const oppositeSide = (member: AnalyzableNode) =>
-      classMemberKey(member.name, !member.modifiers.has('static'))
+      classMemberKey(memberLookupName(member), !member.modifiers.has('static'))
     const describeSideChange = (
       before: AnalyzableNode,
       after: AnalyzableNode,

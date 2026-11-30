@@ -20,11 +20,23 @@ import { extractNodeMetadata } from './metadata-extraction.js'
 const implementation = Symbol('overload implementation')
 const lastCallable = Symbol('last callable declaration')
 const memberSpelling = Symbol('member key spelling')
+const computedSymbol = Symbol('computed member symbol identity')
+
+export interface ResolvedComputedName {
+  name: string
+  symbol?: string
+}
+
+interface MemberName {
+  name: string
+  symbol?: string | null
+}
 
 type CallableNode = AnalyzableNode & {
   [implementation]?: AnalyzableNode
   [lastCallable]?: { node: AnalyzableNode; compareTogether: boolean }
   [memberSpelling]?: Set<string>
+  [computedSymbol]?: string | null
 }
 
 export function overloadImplementation(
@@ -37,6 +49,17 @@ export function memberSpellings(
   node: CallableNode,
 ): ReadonlySet<string> | undefined {
   return node[memberSpelling]
+}
+
+export function computedSymbolIdentity(
+  node: CallableNode,
+): string | null | undefined {
+  return node[computedSymbol]
+}
+
+export function memberLookupName(node: CallableNode): string {
+  const symbol = computedSymbolIdentity(node)
+  return typeof symbol === 'string' ? `\0${symbol}` : node.name
 }
 
 /** Provides the callable declaration used by the ordinary declaration comparison. */
@@ -138,25 +161,29 @@ function getMemberName(
   source: string,
   member: TSESTree.TypeElement | TSESTree.ClassElement,
   spelling: string,
-  computedNames?: ReadonlyMap<number, string>,
-): string {
-  if (!('key' in member) || !member.key) return spelling
+  computedNames?: ReadonlyMap<number, ResolvedComputedName>,
+): MemberName {
+  if (!('key' in member) || !member.key) return { name: spelling }
   const { key } = member
   if (
     key.type === AST_NODE_TYPES.Literal &&
     (typeof key.value === 'string' || typeof key.value === 'number')
   ) {
-    return exportPath(String(key.value))
+    return { name: exportPath(String(key.value)) }
   }
-  if (!member.computed) return spelling
+  if (!member.computed) return { name: spelling }
   if (
     key.type === AST_NODE_TYPES.TemplateLiteral &&
     key.expressions.length === 0
   ) {
-    return exportPath(key.quasis[0]!.value.cooked ?? key.quasis[0]!.value.raw)
+    return {
+      name: exportPath(key.quasis[0]!.value.cooked ?? key.quasis[0]!.value.raw),
+    }
   }
-  const name = computedNames?.get(key.range[0])
-  return name === undefined ? `[${getNodeText(source, key)}]` : exportPath(name)
+  const resolved = computedNames?.get(key.range[0])
+  if (!resolved) return { name: `[${getNodeText(source, key)}]`, symbol: null }
+  if (resolved.symbol === undefined) return { name: exportPath(resolved.name) }
+  return { name: `[${resolved.name}]`, symbol: resolved.symbol }
 }
 
 function memberPath(parent: string, name: string): string {
@@ -220,7 +247,7 @@ function processMember(
   source: string,
   member: TSESTree.TypeElement | TSESTree.ClassElement,
   parentPath: string,
-  name: string,
+  { name, symbol }: MemberName,
   spelling: string,
   extractMetadataOpt: boolean,
 ): CallableNode {
@@ -303,6 +330,7 @@ function processMember(
     children: new Map(),
     astNode: member,
     [memberSpelling]: new Set([spelling]),
+    [computedSymbol]: symbol,
   }
 }
 
@@ -316,7 +344,7 @@ function processDeclaration(
   isExported: boolean,
   isDefaultExport: boolean,
   extractMetadataOpt: boolean,
-  computedNames?: ReadonlyMap<number, string>,
+  computedNames?: ReadonlyMap<number, ResolvedComputedName>,
 ): AnalyzableNode | undefined {
   const name = getDeclarationName(node)
   if (!name) {
@@ -386,7 +414,10 @@ function processDeclaration(
           spelling,
           extractMetadataOpt,
         )
-        const key = childNode.modifiers.has('static') ? `static ${name}` : name
+        const lookupName = memberLookupName(childNode)
+        const key = childNode.modifiers.has('static')
+          ? `static ${lookupName}`
+          : lookupName
         setCallable(
           analyzableNode.children,
           key,
@@ -427,14 +458,15 @@ function processDeclaration(
       }
     }
     for (const [key, member] of analyzableNode.children) {
-      if (key === member.name || !member.modifiers.has('static')) continue
-      const instance = analyzableNode.children.get(member.name)
+      const name = memberLookupName(member)
+      if (key === name || !member.modifiers.has('static')) continue
+      const instance = analyzableNode.children.get(name)
       if (instance) {
         markStaticCounterpart(instance)
       } else if (!parentPath) {
         // Preserve lookup by name when the static member has no instance counterpart.
         analyzableNode.children.delete(key)
-        analyzableNode.children.set(member.name, member)
+        analyzableNode.children.set(name, member)
       }
     }
   } else if (node.type === AST_NODE_TYPES.TSEnumDeclaration) {
@@ -493,7 +525,7 @@ export function processStatement(
   parentPath: string | undefined,
   extractMetadataOpt: boolean,
   outputMap: Map<string, AnalyzableNode>,
-  computedNames?: ReadonlyMap<number, string>,
+  computedNames?: ReadonlyMap<number, ResolvedComputedName>,
 ): void {
   if (statement.type === AST_NODE_TYPES.ExportNamedDeclaration) {
     if (statement.declaration) {

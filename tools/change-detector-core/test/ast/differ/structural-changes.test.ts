@@ -9,6 +9,31 @@ import { diffModules } from '../../../src/ast/differ'
 import { parseModule } from './helpers'
 
 describe('AST Differ - Structural Changes', () => {
+  describe('computed members with external symbols', () => {
+    const declaration = 'export interface Client { [key](): void; }'
+    const symbol = 'export declare const a: unique symbol;'
+    const local = `${symbol} declare const key: typeof a; ${declaration}`
+    const external = `${symbol} import { key } from "./external"; ${declaration}`
+
+    it.each([
+      [local, external],
+      [external, local],
+    ])(
+      'matches by the source spelling when one symbol identity is unavailable',
+      (before, after) => {
+        expect(diffModules(parseModule(before), parseModule(after))).toEqual([])
+      },
+    )
+
+    it('reports a removal when an unresolved computed key changes spelling', () => {
+      const renamed = external.replaceAll('key', 'renamed')
+      const changes = diffModules(parseModule(external), parseModule(renamed))
+      expect(
+        changes[0]?.nestedChanges.map(({ descriptor }) => descriptor.action),
+      ).toContain('removed')
+    })
+  })
+
   describe('interface extends clause', () => {
     it('detects added extends clause on interface', () => {
       const oldSource = `export interface User { id: number; }`

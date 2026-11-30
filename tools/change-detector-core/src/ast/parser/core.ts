@@ -16,6 +16,7 @@ import type {
 import {
   finalizeOverloads,
   processStatement,
+  type ResolvedComputedName,
 } from './declaration-extraction.js'
 import {
   bindDeclarationIdentity,
@@ -60,7 +61,7 @@ export function parseModule(
 function parseDeclarations(
   source: string,
   options: ParseOptions,
-  computedNames?: ReadonlyMap<number, string>,
+  computedNames?: ReadonlyMap<number, ResolvedComputedName>,
 ): ModuleAnalysis {
   const { filename = 'input.d.ts', extractMetadata = true } = options
 
@@ -287,15 +288,40 @@ export function parseModuleWithTypes(
 
   const checker = program.getTypeChecker()
   const sourceFile = program.getSourceFile(filename)
-  const computedNames = new Map<number, string>()
+  const moduleSymbol = sourceFile && checker.getSymbolAtLocation(sourceFile)
+  const moduleQualifier =
+    moduleSymbol && `${checker.getFullyQualifiedName(moduleSymbol)}.`
+  const computedNames = new Map<number, ResolvedComputedName>()
+  const uniqueSymbols = new Map<ts.Symbol, ResolvedComputedName>()
   function collectComputedNames(node: ts.Node): void {
     if (tsModule.isComputedPropertyName(node)) {
       const type = checker.getTypeAtLocation(node.expression)
+      const offset = node.expression.getStart(sourceFile)
       if (type.isStringLiteral() || type.isNumberLiteral()) {
-        computedNames.set(
-          node.expression.getStart(sourceFile),
-          String(type.value),
-        )
+        computedNames.set(offset, { name: String(type.value) })
+      } else if (type.flags & tsModule.TypeFlags.UniqueESSymbol) {
+        const symbol = type.getSymbol()
+        if (symbol?.getDeclarations()?.length) {
+          let resolved = uniqueSymbols.get(symbol)
+          if (!resolved) {
+            // The checker assigns symbol IDs per program. Use the declaration's qualified name across versions.
+            const qualifiedName = checker.getFullyQualifiedName(symbol)
+            const local =
+              moduleQualifier &&
+              qualifiedName.startsWith(moduleQualifier) &&
+              symbol
+                .getDeclarations()
+                ?.some(
+                  (declaration) => declaration.getSourceFile() === sourceFile,
+                )
+            const name = local
+              ? qualifiedName.slice(moduleQualifier.length)
+              : qualifiedName
+            resolved = { name, symbol: JSON.stringify([Boolean(local), name]) }
+            uniqueSymbols.set(symbol, resolved)
+          }
+          computedNames.set(offset, resolved)
+        }
       }
     }
     tsModule.forEachChild(node, collectComputedNames)
@@ -317,7 +343,6 @@ export function parseModuleWithTypes(
         basicAnalysis.nodes.set(key, rebaseExport(node, node.name))
       }
     }
-    const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
       const moduleExports = checker.getExportsOfModule(moduleSymbol)
       const publicNames = new Set(

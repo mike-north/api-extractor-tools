@@ -1066,6 +1066,69 @@ it('equivalent union overloads preserve the type observed by Parameters', () => 
   expect(analyzeChanges(before!, after!, ts).releaseType).toBe('none')
 })
 
+const uniqueSymbolMembers = [
+  [
+    'an interface method',
+    (key: string) => `export interface Client { [${key}](): void; }`,
+    'declare const cli: Client; cli[a]();',
+  ],
+  [
+    'overloaded interface methods',
+    (key: string) =>
+      `export interface Client { [${key}](s: string): void; [${key}](n: number): void; }`,
+    'declare const cli: Client; cli[a]("x"); cli[a](1);',
+  ],
+  [
+    'overloaded static class methods',
+    (key: string) =>
+      client(
+        `static [${key}](s: string): void; static [${key}](n: number): void;`,
+      ),
+    'Client[a]("x"); Client[a](1);',
+  ],
+] as const
+
+it.each(uniqueSymbolMembers)(
+  'retargeting a private unique-symbol alias removes %s',
+  (_, declaration, calls) => {
+    const [before, after] = pair(
+      (target) =>
+        `export declare const a: unique symbol; export declare const b: unique symbol; declare const key: typeof ${target}; ${declaration('key')}`,
+      'a',
+      'b',
+    )
+    const consumer = `import { Client, a } from './api'; ${calls}`
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    const diagnostics = consumerErrors(after!, consumer, 'index.d.ts')
+    expect(diagnostics.length).toBeGreaterThan(0)
+    expect(new Set(diagnostics)).toEqual(new Set([7053]))
+
+    const analysis = analyzeChanges(before!, after!, ts)
+    expect(analysis.releaseType).toBe('major')
+    const report = createASTComparisonReport(analysis.results)
+    expect(
+      report.byReleaseType.major.map(({ descriptor }) => descriptor.action),
+    ).toContain('removed')
+  },
+)
+
+it.each(uniqueSymbolMembers)(
+  'renaming a private unique-symbol alias preserves %s',
+  (_, declaration, calls) => {
+    const [before, after] = pair(
+      (key) =>
+        `export declare const a: unique symbol; declare const ${key}: typeof a; ${declaration(key)}`,
+      'key',
+      'renamed',
+    )
+    const consumer = `import { Client, a } from './api'; ${calls}`
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+
+    expect(analyzeChanges(before!, after!, ts).releaseType).toBe('none')
+  },
+)
+
 it.each([
   ['members', 'static run(): void; run(): void;', '', '', 'removed'],
   [
