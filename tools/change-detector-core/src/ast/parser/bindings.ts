@@ -7,9 +7,16 @@ const declarationTypes = new WeakMap<
   DeclarationNode,
   () => string | undefined
 >()
+const declarationSymbols = new WeakMap<DeclarationNode, ts.Symbol>()
 
 export function declarationType(node: DeclarationNode): string | undefined {
   return declarationTypes.get(node)?.()
+}
+
+export function declarationSymbol(
+  node: DeclarationNode,
+): ts.Symbol | undefined {
+  return declarationSymbols.get(node)
 }
 
 const namespaceValue = Symbol('namespace value')
@@ -232,6 +239,7 @@ export function bindDeclarations(
     if (node) {
       const symbol = checker.getSymbolAtLocation(name)
       if (symbol) {
+        if (node.astNode) declarationSymbols.set(node.astNode, symbol)
         declarations.set(symbol, name)
         boundSymbols.set(symbol, node)
         if (tsModule.isClassDeclaration(declaration)) {

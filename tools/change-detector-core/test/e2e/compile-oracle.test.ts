@@ -51,6 +51,138 @@ const aliasMemberTypes = [
 
 const fixtures: Fixture[] = [
   [
+    'a namespace value type widens',
+    pair((type) => n(`const value: ${type};`), 'string', 'string | number'),
+    take('const value: string = API.value'),
+  ],
+  [
+    'an interface property type widens',
+    pair(
+      (type) => n(`interface Shape { value: ${type} }`),
+      'string',
+      'string | number',
+    ),
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+  ],
+  [
+    'a class property type widens',
+    pair(
+      (type) => n(`class Shape { value: ${type} }`),
+      'string',
+      'string | number',
+    ),
+    take('const value: string = new API.Shape().value'),
+  ],
+  [
+    'a class getter type widens',
+    pair(
+      (type) => n(`class Shape { get value(): ${type} }`),
+      'string',
+      'string | number',
+    ),
+    take('const value: string = new API.Shape().value'),
+  ],
+  [
+    'a namespace value widens to unknown',
+    pair((type) => n(`const value: ${type};`), 'string', 'string | unknown'),
+    take('const value: string = API.value'),
+  ],
+  [
+    'a unique symbol value type widens',
+    pair(
+      (suffix) =>
+        n(`const token: unique symbol; const value: typeof token ${suffix};`),
+      '',
+      '| string',
+    ),
+    take('const value: typeof API.token = API.value'),
+  ],
+  [
+    'a private-brand class value type widens',
+    pair(
+      (suffix) =>
+        n(
+          `class Brand { private brand: string } const value: Brand ${suffix};`,
+        ),
+      '',
+      '| number',
+    ),
+    take('const value: API.Brand = API.value'),
+  ],
+  [
+    'a generic property type widens',
+    pair(
+      (suffix) => n(`interface Shape<T> { value: T ${suffix} }`),
+      '',
+      '| number',
+    ),
+    take(
+      'declare const shape: API.Shape<string>; const value: string = shape.value',
+    ),
+  ],
+  [
+    'an enum value type widens',
+    pair(
+      (suffix) => n(`enum Status { Ready } const value: Status ${suffix};`),
+      '',
+      '| string',
+    ),
+    take('const value: API.Status = API.value'),
+  ],
+  [
+    'a class value widens with an unrelated class',
+    pair(
+      (suffix) =>
+        n(
+          `class Base { base: string } class Other { other: string } const value: Base ${suffix};`,
+        ),
+      '',
+      '| Other',
+    ),
+    take('const value: API.Base = API.value'),
+  ],
+  [
+    'a public property becomes protected',
+    pair(
+      (visibility) => n(`class Shape { ${visibility} value: string }`),
+      'public',
+      'protected',
+    ),
+    take('new API.Shape().value'),
+  ],
+  [
+    'a public property becomes private while its type widens',
+    pair(
+      (member) => n(`class Shape { ${member} }`),
+      'public value: string',
+      'private value: string | number',
+    ),
+    take('const value: string = new API.Shape().value'),
+  ],
+  [
+    'a mutable property type narrows',
+    pair(
+      (type) => n(`class Shape { value: ${type} }`),
+      'string | number',
+      'string',
+    ),
+    take('new API.Shape().value = 1'),
+  ],
+  [
+    'a property becomes readonly',
+    pair(
+      (modifier) => n(`interface Shape { ${modifier} value: string }`),
+      '',
+      'readonly',
+    ),
+    take('declare const shape: API.Shape; shape.value = "updated"'),
+  ],
+  [
+    'a namespace variable becomes const',
+    pair((kind) => n(`export ${kind} value: string;`), 'let', 'const'),
+    take('API.value = "updated"'),
+  ],
+  [
     'a private rename rebinds a public typeof reference',
     [
       'declare class Internal { private brand; } export { Internal as Widget }; export declare const factory: typeof Internal;',
@@ -1684,6 +1816,158 @@ const compatibleFixtures: Fixture[] = [
   ],
 ]
 
+const preservedRatingFixtures: Array<
+  [name: string, declarations: string[], consumer: string, releaseType: string]
+> = [
+  ...(
+    [
+      ['a redundant literal union member', 'string | "value"'],
+      ['a redundant never union member', 'string | never'],
+      ['an any union member', 'string | any'],
+      ['a duplicate union constituent', 'string | string'],
+    ] as const
+  ).map(([name, after]): [string, string[], string, string] => [
+    name,
+    pair((type) => n(`const value: ${type};`), 'string', after),
+    take('const value: string = API.value'),
+    'minor',
+  ]),
+  [
+    'a redundant never union member on a unique symbol',
+    pair(
+      (suffix) =>
+        n(`const token: unique symbol; const value: typeof token ${suffix};`),
+      '',
+      '| never',
+    ),
+    take('const value: typeof API.token = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant never union member on a private-brand class',
+    pair(
+      (suffix) =>
+        n(
+          `class Brand { private brand: string } const value: Brand ${suffix};`,
+        ),
+      '',
+      '| never',
+    ),
+    take('const value: API.Brand = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant never union member on a generic property',
+    pair(
+      (suffix) => n(`interface Shape<T> { value: T ${suffix} }`),
+      '',
+      '| never',
+    ),
+    take(
+      'declare const shape: API.Shape<string>; const value: string = shape.value',
+    ),
+    'minor',
+  ],
+  [
+    'a redundant never union member on an enum value',
+    pair(
+      (suffix) => n(`enum Status { Ready } const value: Status ${suffix};`),
+      '',
+      '| never',
+    ),
+    take('const value: API.Status = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant class subtype union member',
+    pair(
+      (suffix) =>
+        n(
+          `class Base { base: string } class Derived extends Base { child: string } const value: Base ${suffix};`,
+        ),
+      '',
+      '| Derived',
+    ),
+    take('const value: API.Base = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant interface subtype union member',
+    pair(
+      (suffix) =>
+        n(
+          `interface Base { base: string } interface Derived extends Base { child: string } const value: Base ${suffix};`,
+        ),
+      '',
+      '| Derived',
+    ),
+    take('const value: API.Base = API.value'),
+    'minor',
+  ],
+  [
+    'a redundant anonymous structural subtype union member',
+    pair(
+      (suffix) => n(`const value: { base: string } ${suffix};`),
+      '',
+      '| { base: string; child: string }',
+    ),
+    take('const value: { base: string } = API.value'),
+    'minor',
+  ],
+  [
+    'a parameter type widens',
+    pair(
+      (type) => n(`function accept(value: ${type}): void;`),
+      'string',
+      'string | number',
+    ),
+    take('API.accept("value")'),
+    'major',
+  ],
+  [
+    'readonly is removed from a property',
+    pair(
+      (modifier) => n(`interface Shape { ${modifier} value: string }`),
+      'readonly',
+      '',
+    ),
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+    'major',
+  ],
+  [
+    'a protected property becomes public',
+    pair(
+      (visibility) => n(`class Shape { ${visibility} value: string }`),
+      'protected',
+      'public',
+    ),
+    take('class Derived extends API.Shape { read() { return this.value } }'),
+    'major',
+  ],
+  [
+    'a namespace constant becomes mutable',
+    pair((kind) => n(`export ${kind} value: string;`), 'const', 'let'),
+    take('const value: string = API.value'),
+    'none',
+  ],
+  [
+    'an optional interface property is added',
+    pair(
+      (member) => n(`interface Shape { stable: string; ${member} }`),
+      '',
+      'value?: string;',
+    ),
+    take('const shape: API.Shape = { stable: "value" }'),
+    'none',
+  ],
+  [
+    'a class property is unchanged',
+    [n('class Shape { value: string }'), n('class Shape { value: string }')],
+    take('const value: string = new API.Shape().value'),
+    'none',
+  ],
+]
+
 const compilerOptions: ts.CompilerOptions = {
   strict: true,
   target: ts.ScriptTarget.ESNext,
@@ -1948,6 +2232,15 @@ it.each(compatibleFixtures)(
       parseOptions: { filename },
     })
     expect(result.releaseType).toBe('none')
+  },
+)
+
+it.each(preservedRatingFixtures)(
+  '%s keeps its existing release recommendation when the consumer still compiles',
+  (_, [before, after], consumer, releaseType) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+    expect(analyzeChanges(before!, after!, ts).releaseType).toBe(releaseType)
   },
 )
 

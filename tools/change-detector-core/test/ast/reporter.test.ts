@@ -261,22 +261,22 @@ export interface Product { sku: string; }`,
       const options = { includeUnchanged: false }
       for (const format of [formatASTReportAsText, formatASTReportAsMarkdown]) {
         const output = format(report, options)
-        const [breaking, minor] = output.split('Minor Changes (2)')
-        expect(breaking).toContain('Breaking Changes (2)')
+        const [breaking, minor] = output.split('Minor Changes (1)')
+        expect(breaking).toContain('Breaking Changes (3)')
         expect(breaking).toContain('API.Shape.run')
         expect(breaking).toContain('API.Shape.stop')
+        expect(breaking).toContain('API.Shape.value')
         expect(breaking).not.toContain('API.Shape.start')
         expect(minor).toContain('API.Shape.start')
-        expect(minor).toContain('API.Shape.value')
       }
       const json = formatASTReportAsJSON(report, options)
       expect(json.changes.major.map(({ path }) => path)).toEqual([
         'API.Shape.run',
         'API.Shape.stop',
+        'API.Shape.value',
       ])
       expect(json.changes.minor.map(({ path }) => path)).toEqual([
         'API.Shape.start',
-        'API.Shape.value',
       ])
     })
 
