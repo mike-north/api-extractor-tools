@@ -93,6 +93,15 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('major'),
   )
 
+  .addRule(
+    rule('required-type-param-addition')
+      .target('type-parameter')
+      .action('added')
+      .hasTag('now-required')
+      .rationale('Adding required type parameters breaks generic instantiation')
+      .returns('major'),
+  )
+
   // Required interface member addition - breaking for implementers
   .addRule(
     rule('required-member-addition')
@@ -252,12 +261,31 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Default type change - minor
+  // Adding a default makes an existing type parameter optional
   .addRule(
-    rule('default-type-change')
+    rule('default-type-equivalent')
       .aspect('default-type')
-      .rationale('Default type parameter changes are usually compatible')
+      .impact('equivalent')
+      .rationale('Equivalent default type spellings preserve compatibility')
       .returns('minor'),
+  )
+
+  .addRule(
+    rule('default-type-added')
+      .aspect('default-type')
+      .impact('widening')
+      .rationale('Adding a default type parameter is backward compatible')
+      .returns('minor'),
+  )
+
+  // Removing or changing a default can change an implicit type argument
+  .addRule(
+    rule('default-type-changed')
+      .aspect('default-type')
+      .rationale(
+        'Removing or changing a default type parameter breaks implicit type arguments',
+      )
+      .returns('major'),
   )
 
   // Default value removal - minor (must now provide explicitly)

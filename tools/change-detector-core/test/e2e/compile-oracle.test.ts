@@ -37,6 +37,201 @@ const client = (member: string) => `export declare class Client { ${member} }`
 const useClient = (consumer: string) =>
   `import { Client } from './api'; ${consumer}`
 
+type GenericDeclarationKind = 'interface' | 'type alias' | 'class' | 'function'
+
+const genericDeclarationKinds: GenericDeclarationKind[] = [
+  'interface',
+  'type alias',
+  'class',
+  'function',
+]
+
+const recursiveDefault = (childArgument: string) => {
+  const before = `export {}; interface Tree<T> { value: T; children: Tree<${childArgument}>[] }
+    export interface Shape<T = Tree<string>> { readonly value: T }`
+  return [
+    before,
+    before.replace('T = Tree<string>', 'T = Tree<string> & object'),
+  ]
+}
+
+function sharedDefaultSchemas(
+  operations: number,
+  fields: number,
+  refactor = false,
+) {
+  const sequence = (length: number, declaration: (index: number) => string) =>
+    Array.from({ length }, (_, index) => declaration(index)).join('\n')
+  const schemaField = refactor
+    ? (index: number) =>
+        `event${index}: { topic: "event${index}"; options: { requestId: string; region?: string } }`
+    : (index: number) => `field${index}: Field`
+  const declarations = `
+    export {};
+    interface Field { requestId: string; count?: number }
+    interface EventSchemas { ${sequence(fields, schemaField)} }
+    ${refactor ? 'interface RouteOptions<R extends string> { schemas: EventSchemas; route: R }' : ''}
+    ${sequence(operations, (index) =>
+      refactor
+        ? `interface Options${index} extends RouteOptions<"route${index}"> {}`
+        : `interface Options${index} { schemas: EventSchemas; route: "route${index}" }`,
+    )}
+  `
+  return [false, true].map(
+    (after) =>
+      declarations +
+      sequence(operations, (index) => {
+        const type = !after
+          ? `Options${index}`
+          : refactor
+            ? `RouteOptions<"route${index}">`
+            : `Options${index} & object`
+        return `export interface Operation${index}<T = ${type}> { readonly options: T }`
+      }),
+  )
+}
+
+function countDefaultRenderingWork(
+  declarations: string[],
+  typeNodeLimit = Infinity,
+) {
+  let typeNodes = 0
+  let memberLookups = 0
+  const instrumentedTs = Object.create(ts, {
+    createProgram: {
+      value: (...args: Parameters<typeof ts.createProgram>) => {
+        const program = ts.createProgram(...args)
+        const checker = program.getTypeChecker()
+        const instrumentedChecker = Object.create(checker, {
+          typeToTypeNode: {
+            value: (...args: Parameters<typeof checker.typeToTypeNode>) => {
+              if (++typeNodes > typeNodeLimit)
+                throw new Error('Type rendering work limit exceeded')
+              return checker.typeToTypeNode(...args)
+            },
+          },
+          getTypeOfSymbol: {
+            value: (...args: Parameters<typeof checker.getTypeOfSymbol>) => {
+              memberLookups++
+              return checker.getTypeOfSymbol(...args)
+            },
+          },
+        }) as ts.TypeChecker
+        return Object.create(program, {
+          getTypeChecker: { value: () => instrumentedChecker },
+        }) as ts.Program
+      },
+    },
+  }) as typeof ts
+  const { releaseType } = analyzeChanges(
+    declarations[0]!,
+    declarations[1]!,
+    instrumentedTs,
+  )
+  return { releaseType, typeNodes, memberLookups }
+}
+
+function genericDeclaration(
+  kind: GenericDeclarationKind,
+  typeParameters: string,
+  parameterName = 'T',
+): string {
+  switch (kind) {
+    case 'interface':
+      return n(
+        `interface Shape<${typeParameters}> { readonly value: ${parameterName} }`,
+      )
+    case 'type alias':
+      return n(
+        `type Shape<${typeParameters}> = { readonly value: ${parameterName} }`,
+      )
+    case 'class':
+      return n(
+        `class Shape<${typeParameters}> { readonly value: ${parameterName} }`,
+      )
+    case 'function':
+      return n(`function shape<${typeParameters}>(): ${parameterName}`)
+  }
+}
+
+function genericConsumer(
+  kind: GenericDeclarationKind,
+  typeArguments = '',
+): string {
+  return kind === 'function'
+    ? typeArguments
+      ? take(`const value: string = API.shape${typeArguments}()`)
+      : take('API.shape().toUpperCase()')
+    : take(
+        `declare const shape: API.Shape${typeArguments}; const value: string = shape.value`,
+      )
+}
+
+const breakingGenericFixtures: Fixture[] = [
+  [
+    'indexed namespace default changes to an incompatible object',
+    [
+      'export {}; declare namespace Defaults { const options: { path: string } } declare namespace Defaults { const version: string } export interface Shape<T = (typeof Defaults)["options"]> { readonly value: T }',
+      'export {}; declare namespace Defaults { const options: { path: string } } declare namespace Defaults { const version: string } export interface Shape<T = { url: string }> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+  ],
+  [
+    'covariant type parameter becomes explicitly invariant',
+    [
+      'export interface Shape<out T> { readonly value: T }',
+      'export interface Shape<in out T> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const literal: Shape<"literal">; const widened: Shape<string> = literal',
+    '/fixture/index.d.ts',
+  ],
+  [
+    'type parameter default changes between distinct interface types',
+    [
+      n(
+        'interface Internal { x: string } interface Other { y: number } interface Shape<T = Internal> { readonly value: T }',
+      ),
+      n(
+        'interface Internal { x: string } interface Other { y: number } interface Shape<T = Other> { readonly value: T }',
+      ),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value.x'),
+  ],
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} type parameter default changes`,
+      [
+        genericDeclaration(kind, 'T = string'),
+        genericDeclaration(kind, 'T = number'),
+      ],
+      genericConsumer(kind),
+    ],
+  ),
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} type parameter default is removed`,
+      [genericDeclaration(kind, 'T = string'), genericDeclaration(kind, 'T')],
+      genericConsumer(kind),
+    ],
+  ),
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} gains a required type parameter`,
+      [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'T, U')],
+      genericConsumer(kind, '<string>'),
+    ],
+  ),
+  ...(['interface', 'type alias', 'class'] as const).map(
+    (kind): Fixture => [
+      `${kind} type parameter becomes invariant`,
+      [genericDeclaration(kind, 'out T'), genericDeclaration(kind, 'in out T')],
+      take(
+        `declare const literal: API.Shape<"literal">; const widened: API.Shape<string> = literal`,
+      ),
+    ],
+  ),
+]
+
 const aliasMemberTypes = [
   ['parameter', '(value: Value): void', 'new Client().run("")'],
   ['return type', '(): Value', 'const value: string = new Client().run()'],
@@ -50,6 +245,7 @@ const aliasMemberTypes = [
 ] as const
 
 const fixtures: Fixture[] = [
+  ...breakingGenericFixtures,
   [
     'a namespace value type widens',
     pair((type) => n(`const value: ${type};`), 'string', 'string | number'),
@@ -1339,6 +1535,47 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  [
+    'conditional type keeps its rating when covariance is made explicit',
+    [
+      'export type Shape<T extends string | number> = { value: T extends number ? T : string }',
+      'export type Shape<out T extends string | number> = { value: T extends number ? T : string }',
+    ],
+    'import { Shape } from "./api"; declare const one: Shape<1>; const wide: Shape<string | number> = one',
+    '/fixture/index.d.ts',
+  ],
+  [
+    'numeric conditional type keeps its rating when covariance is made explicit',
+    [
+      'export type Shape<T extends number> = { value: T extends number ? T : never }',
+      'export type Shape<out T extends number> = { value: T extends number ? T : never }',
+    ],
+    'import { Shape } from "./api"; declare const one: Shape<1>; const wide: Shape<number> = one',
+    '/fixture/index.d.ts',
+  ],
+  ...(['interface', 'type alias', 'class'] as const).map((kind): Fixture => {
+    const declaration = (variance: string) => {
+      const body = `${kind === 'type alias' ? 'type Shape' : `${kind} Shape`}<${variance}T> ${kind === 'type alias' ? '= ' : ''}{ get: () => T; set: (value: T) => void }`
+      return n(body)
+    }
+    return [
+      `${kind} keeps its effective invariant variance`,
+      [declaration(''), declaration('in out ')],
+      take(
+        'declare const shape: API.Shape<string>; const value: string = shape.get(); shape.set(value)',
+      ),
+    ]
+  }),
+  ...genericDeclarationKinds.map(
+    (kind): Fixture => [
+      `${kind} type parameter default has equivalent whitespace`,
+      [
+        genericDeclaration(kind, 'T=string'),
+        genericDeclaration(kind, 'T = string'),
+      ],
+      genericConsumer(kind),
+    ],
+  ),
   ...[
     ['a template literal key', 'Hidden[`stable`]', '', 'stable'],
     [
@@ -1550,6 +1787,11 @@ const equivalentFixtures: Fixture[] = [
 const unchangedFixtures: Array<
   [name: string, declarations: string, consumer: string]
 > = [
+  ...genericDeclarationKinds.map((kind): [string, string, string] => [
+    `unchanged generic ${kind}`,
+    genericDeclaration(kind, 'T = string'),
+    genericConsumer(kind),
+  ]),
   [
     'class alias in a namespace merged with a class',
     'declare class Local { run(): void } export declare class API {} export declare namespace API { export { Local as Public }; }',
@@ -1616,6 +1858,233 @@ const compatibleFixtures: Fixture[] = [
 const preservedRatingFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  ...['T[]', '[T, T]'].map((argument): [string, string[], string, string] => [
+    `a recursive Tree default expands to ${argument}`,
+    recursiveDefault(argument),
+    'import { Shape } from "./api"; declare const shape: Shape; const child: string = shape.value.children[0].value[0]',
+    'minor',
+  ]),
+  [
+    'distinct defaults reach a shared event schema',
+    sharedDefaultSchemas(4, 12),
+    'import { Operation0, Operation3 } from "./api"; declare const first: Operation0, last: Operation3; const a: string = first.options.schemas.field0.requestId, b: string = last.options.schemas.field0.requestId',
+    'minor',
+  ],
+  [
+    'distinct route defaults switch to their shared generic base',
+    sharedDefaultSchemas(4, 12, true),
+    'import { Operation0, Operation3 } from "./api"; declare const first: Operation0, last: Operation3; const a: string = first.options.schemas.event0.options.requestId, b: string = last.options.schemas.event0.options.requestId',
+    'major',
+  ],
+  ...(
+    [
+      [
+        'indexed namespace member',
+        (field: string) =>
+          `declare namespace Defaults { const options: { ${field}: string } }`,
+        '(typeof Defaults)["options"]',
+      ],
+      [
+        'namespace-merged class instance',
+        (field: string) => `declare class Defaults { ${field}: string }`,
+        'Defaults',
+      ],
+      [
+        'indexed static member of a namespace-merged class',
+        (field: string) =>
+          `declare class Defaults { static options: { ${field}: string } }`,
+        '(typeof Defaults)["options"]',
+      ],
+    ] as const
+  ).map(([name, setup, oldDefault]): [string, string[], string, string] => {
+    const prefix = (field: string) =>
+      `export {}; ${setup(field)} declare namespace Defaults { const version: string }`
+    return [
+      `default migration from a changed ${name} preserves the old shape`,
+      [
+        `${prefix('path')} export interface Shape<T = ${oldDefault}> { readonly value: T }`,
+        `${prefix('url')} interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }`,
+      ],
+      'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+      'minor',
+    ]
+  }),
+  ...(['interface', 'type alias', 'class'] as const).map(
+    (kind): [string, string[], string, string] => {
+      const shape = (defaultType: string) =>
+        kind === 'interface'
+          ? `export interface Shape<T = ${defaultType}> { readonly value: T }`
+          : kind === 'type alias'
+            ? `export type Shape<T = ${defaultType}> = { readonly value: T }`
+            : `export declare class Shape<T = ${defaultType}> { readonly value: T }`
+      return [
+        `${kind} default ignores a changed transitive private alias`,
+        [
+          `export {}; type B = { x: string; y: number }; type A = B; ${shape('A')}`,
+          `export {}; type B = number; type A = B; ${shape('{ y: number; x: string }')}`,
+        ],
+        'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.value.x',
+        'minor',
+      ]
+    },
+  ),
+  [
+    'typeof default ignores a changed transitive private alias',
+    [
+      'export {}; type B = { x: string; y: number }; declare const value: B; export interface Shape<T = typeof value> { readonly result: T }',
+      'export {}; type B = number; declare const value: B; export interface Shape<T = { y: number; x: string }> { readonly result: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.result.x',
+    'minor',
+  ],
+  [
+    'qualified typeof default ignores a changed container instantiation',
+    [
+      'export interface Box<T> { value: T } declare const defaults: Box<{ path: string }>; export interface Shape<T = typeof defaults.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare const defaults: Box<{ url: string }>; interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'nested qualified typeof default ignores a changed container instantiation',
+    [
+      'export interface Box<T> { value: T } declare const defaults: { request: Box<{ path: string }> }; export interface Shape<T = typeof defaults.request.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare const defaults: { request: Box<{ url: string }> }; interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'merged namespace typeof default ignores a changed container instantiation',
+    [
+      'export interface Box<T> { value: T } declare namespace Defaults { const options: Box<{ path: string }> } declare namespace Defaults { const version: string } export interface Shape<T = typeof Defaults.options.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare namespace Defaults { const options: Box<{ url: string }> } declare namespace Defaults { const version: string } interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'qualified typeof migration can expose the new container instantiation',
+    [
+      'export interface Box<T> { value: T } declare const defaults: Box<{ path: string }>; export interface Shape<T = typeof defaults.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare const defaults: Box<{ url: string }>; interface LegacyOptions { path: string } export declare function createOptions(): typeof defaults.value; export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'equivalent default ignores an escaped probe-name decoy',
+    [
+      'export {}; export interface Shape<T = { "x": string; "y": number }> { readonly value: T } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault0 = number> {}',
+      'export {}; export interface Shape<T = { "y": number; "x": string }> { readonly value: T } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault0 = number> {}',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.value.x',
+    'minor',
+  ],
+  [
+    'equivalent defaults ignore an escaped decoy beside a second parameter',
+    [
+      'export {}; export interface Shape<T = { "x": string; "y": number }, U = { "a": string; "b": number },> { readonly value: [T, U] } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault1 = number> {}',
+      'export {}; export interface Shape<T = { "y": number; "x": string }, U = { "b": number; "a": string },> { readonly value: [T, U] } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault1 = number> {}',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const x: string = shape.value[0].x; const a: string = shape.value[1].a',
+    'minor',
+  ],
+  ...(['interface', 'type alias', 'class'] as const).map(
+    (kind): [string, string[], string, string] => {
+      const declaration = (aliasType: string, defaultType: string) => {
+        const shape =
+          kind === 'interface'
+            ? `export interface Shape<T = ${defaultType}> { readonly value: T }`
+            : kind === 'type alias'
+              ? `export type Shape<T = ${defaultType}> = { readonly value: T }`
+              : `export declare class Shape<T = ${defaultType}> { readonly value: T }`
+        return `export {}; type A = ${aliasType}; ${shape}`
+      }
+      return [
+        `${kind} default keeps its type when a private alias changes`,
+        [declaration('string', 'A'), declaration('number', 'string')],
+        'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.value',
+        'minor',
+      ]
+    },
+  ),
+  [
+    'an interface default gains an equivalent object intersection',
+    [
+      n(
+        'interface Internal { x: string } interface Shape<T = Internal> { readonly value: T }',
+      ),
+      n(
+        'interface Internal { x: string } interface Shape<T = Internal & object> { readonly value: T }',
+      ),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value.x'),
+    'minor',
+  ],
+  [
+    'a merged interface default gains an equivalent object intersection',
+    [
+      n(
+        'interface Internal { x: string } interface Internal { y: number } interface Shape<T = Internal> { readonly value: T }',
+      ),
+      n(
+        'interface Internal { x: string } interface Internal { y: number } interface Shape<T = Internal & object> { readonly value: T }',
+      ),
+    ],
+    take(
+      'declare const shape: API.Shape; const x: string = shape.value.x; const y: number = shape.value.y',
+    ),
+    'minor',
+  ],
+  [
+    'a default is respelled from a direct alias',
+    [
+      n('type Text = string; interface Shape<T = Text> { value: T }'),
+      n('type Text = string; interface Shape<T = string> { value: T }'),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+    'minor',
+  ],
+  [
+    'a default is respelled from an alias of an alias',
+    [
+      n(
+        'type Base = string; type Text = Base; interface Shape<T = Text> { value: T }',
+      ),
+      n(
+        'type Base = string; type Text = Base; interface Shape<T = string> { value: T }',
+      ),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+    'minor',
+  ],
+  [
+    'an object default is respelled from an alias',
+    [
+      n('type Text = { text: string }; interface Shape<T = Text> { value: T }'),
+      n(
+        'type Text = { text: string }; interface Shape<T = { text: string }> { value: T }',
+      ),
+    ],
+    take(
+      'declare const shape: API.Shape; const value: string = shape.value.text',
+    ),
+    'minor',
+  ],
+  ...genericDeclarationKinds.map((kind): [string, string[], string, string] => [
+    `${kind} gains a defaulted type parameter`,
+    [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'T, U = unknown')],
+    genericConsumer(kind, '<string>'),
+    kind === 'function' ? 'major' : 'minor',
+  ]),
+  ...genericDeclarationKinds.map((kind): [string, string[], string, string] => [
+    `${kind} type parameter is consistently renamed`,
+    [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'U', 'U')],
+    genericConsumer(kind, '<string>'),
+    'major',
+  ]),
   ...(
     [
       ['a redundant literal union member', 'string | "value"'],
@@ -2017,6 +2486,190 @@ it.each(preservedRatingFixtures)(
     expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
     expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
     expect(analyzeChanges(before!, after!, ts).releaseType).toBe(releaseType)
+  },
+)
+
+it(
+  'compares 500 equivalent generic defaults within bounded time',
+  { timeout: 20_000 },
+  () => {
+    const api = (defaultType: string) =>
+      `type Text = string;\n${Array.from(
+        { length: 500 },
+        (_, index) =>
+          `export interface Shape${index}<T = ${defaultType}> { readonly value: T }`,
+      ).join('\n')}`
+    let programCount = 0
+    const instrumentedTs = Object.create(ts, {
+      createProgram: {
+        value: (...args: Parameters<typeof ts.createProgram>) => {
+          programCount++
+          return Reflect.apply(ts.createProgram, ts, args)
+        },
+      },
+    }) as typeof ts
+
+    const start = performance.now()
+    const result = analyzeChanges(api('Text'), api('string'), instrumentedTs)
+    const duration = performance.now() - start
+
+    expect(result.releaseType).toBe('minor')
+    expect(programCount).toBeLessThanOrEqual(3)
+    expect(duration).toBeLessThan(10_000)
+  },
+)
+
+it('does not create variance probe files when annotations are unchanged', () => {
+  let varianceProbeFiles = 0
+  const instrumentedTs = Object.create(ts, {
+    createSourceFile: {
+      value: (...args: Parameters<typeof ts.createSourceFile>) => {
+        if (args[0].includes('__api-extractor-tools-variance-probes')) {
+          varianceProbeFiles++
+        }
+        return Reflect.apply(ts.createSourceFile, ts, args)
+      },
+    },
+  }) as typeof ts
+  const declaration = (defaultType: string) =>
+    `type Text = string; ${Array.from(
+      { length: 25 },
+      (_, index) =>
+        `export interface Shape${index}<T = ${defaultType}> { readonly value: T }`,
+    ).join('\n')}`
+
+  analyzeChanges(declaration('Text'), declaration('string'), instrumentedTs)
+
+  expect(varianceProbeFiles).toBe(0)
+})
+
+it('visits qualified default symbols linearly when defaults share a type', () => {
+  const countSymbolLookups = (count: number) => {
+    let symbolLookups = 0
+    const instrumentedTs = Object.create(ts, {
+      createProgram: {
+        value: (...args: Parameters<typeof ts.createProgram>) => {
+          const program = Reflect.apply(ts.createProgram, ts, args)
+          return Object.create(program, {
+            getTypeChecker: {
+              value: () => {
+                const checker = program.getTypeChecker()
+                return Object.create(checker, {
+                  getSymbolAtLocation: {
+                    value: (
+                      ...symbolArgs: Parameters<
+                        typeof checker.getSymbolAtLocation
+                      >
+                    ) => {
+                      symbolLookups++
+                      return checker.getSymbolAtLocation(...symbolArgs)
+                    },
+                  },
+                }) as ts.TypeChecker
+              },
+            },
+          }) as ts.Program
+        },
+      },
+    }) as typeof ts
+    const declaration = (defaultType: string) => `
+      export {};
+      declare namespace Models {
+        interface Options { requestId: string }
+        ${Array.from(
+          { length: count },
+          (_, index) =>
+            `interface Model${index} { id: string; name: string; enabled?: boolean }`,
+        ).join('\n')}
+      }
+      ${Array.from(
+        { length: count },
+        (_, index) =>
+          `export interface Operation${index}<T = ${defaultType}> { readonly options: T }`,
+      ).join('\n')}
+    `
+
+    const result = analyzeChanges(
+      declaration('Models.Options'),
+      declaration('Models.Options & object'),
+      instrumentedTs,
+    )
+    expect(result.releaseType).toBe('minor')
+    return symbolLookups
+  }
+
+  const smallerWork = countSymbolLookups(20)
+  const largerWork = countSymbolLookups(40)
+  expect(largerWork).toBeLessThanOrEqual(smallerWork * 3)
+})
+
+it('renders shared schemas once per checker across distinct defaults', () => {
+  const small = countDefaultRenderingWork(sharedDefaultSchemas(20, 60))
+  const large = countDefaultRenderingWork(sharedDefaultSchemas(40, 120))
+
+  expect(small.releaseType).toBe('minor')
+  expect(large.releaseType).toBe('minor')
+  expect(small.memberLookups).toBeGreaterThanOrEqual(60)
+  expect(large.memberLookups).toBeLessThanOrEqual(small.memberLookups * 3)
+  expect(large.memberLookups).toBeLessThanOrEqual(4 * (120 + 4 * 40))
+})
+
+it.each(['T[]', '[T, T]'])(
+  'bounds rendering work for recursive Tree<%s> defaults',
+  (argument) => {
+    const limit = 48
+    const work = countDefaultRenderingWork(recursiveDefault(argument), limit)
+
+    expect(work.releaseType).toBe('minor')
+    expect(work.typeNodes).toBeGreaterThan(0)
+    expect(work.typeNodes).toBeLessThanOrEqual(limit)
+    expect(work.memberLookups).toBeLessThanOrEqual(limit)
+  },
+)
+
+it(
+  'checks an unresolved default probe without whole-file diagnostics',
+  { timeout: 20_000 },
+  () => {
+    let semanticDiagnosticRequests = 0
+    const instrumentedTs = Object.create(ts, {
+      createProgram: {
+        value: (...args: Parameters<typeof ts.createProgram>) => {
+          const program = Reflect.apply(ts.createProgram, ts, args)
+          return Object.create(program, {
+            getSemanticDiagnostics: {
+              value: (
+                ...diagnosticArgs: Parameters<
+                  typeof program.getSemanticDiagnostics
+                >
+              ) => {
+                semanticDiagnosticRequests++
+                return program.getSemanticDiagnostics(...diagnosticArgs)
+              },
+            },
+          }) as ts.Program
+        },
+      },
+    }) as typeof ts
+    const prefix = `
+      export {};
+      type Without<A, B> = A extends B ? never : A;
+      type Permutations<A, B = A> = [A] extends [never]
+        ? []
+        : B extends B
+          ? [B, ...Permutations<Without<A, B>>]
+          : never;
+      type Check<T extends [number, number, number, number, number, number, number, number]> = T;
+      type Checked = Check<Permutations<0 | 1 | 2 | 3 | 4 | 5 | 6 | 7>>;
+    `
+    const result = analyzeChanges(
+      `${prefix} type Old = { "x": string; "y": number }; export declare function read<T = Old>(): T;`,
+      `${prefix} export declare function read<T = { "y": number; "x": string }>(): T;`,
+      instrumentedTs,
+    )
+
+    expect(result.releaseType).toBe('major')
+    expect(semanticDiagnosticRequests).toBe(0)
   },
 )
 

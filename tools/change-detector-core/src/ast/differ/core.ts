@@ -27,6 +27,10 @@ import {
 } from './private-binding-renames.js'
 import { sameDeclarationSpelling } from './member-syntax.js'
 import {
+  prepareTypeParameterDefaultComparisons,
+  prepareTypeParameterVarianceComparisons,
+} from '../parser/core.js'
+import {
   changesBelowLimit,
   limitNestingDepth,
   setChangesBelowLimit,
@@ -356,6 +360,8 @@ export function diffModules(
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
   if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
+  prepareTypeParameterVarianceComparisons(oldAnalysis, newAnalysis)
+  prepareTypeParameterDefaultComparisons(oldAnalysis, newAnalysis)
   const oldAssignment = exportAssignmentBinding(oldAnalysis)
   const newAssignment = exportAssignmentBinding(newAnalysis)
   if (

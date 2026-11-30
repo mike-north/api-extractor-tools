@@ -7,8 +7,10 @@ import type {
   ChangeDescriptor,
   ChangeImpact,
   TypeParameterInfo,
+  ChangeTag,
 } from '../types.js'
 import type { ChangeDetail } from './change-details.js'
+import { typeParameterDefaultsEquivalent } from '../parser/core.js'
 import { sameTokens } from './syntax.js'
 
 function sameType(before?: string, after?: string): boolean {
@@ -21,10 +23,16 @@ function sameType(before?: string, after?: string): boolean {
 }
 
 interface TypeParameterChange {
-  kind: 'added' | 'removed' | 'constraint-changed' | 'default-changed'
+  kind:
+    | 'added'
+    | 'removed'
+    | 'constraint-changed'
+    | 'default-changed'
+    | 'variance-changed'
   name: string
   oldValue?: string
   newValue?: string
+  impact?: ChangeImpact
 }
 
 /**
@@ -63,6 +71,7 @@ function detectTypeParameterChanges(
       changes.push({
         kind: 'added',
         name: newTp.name,
+        newValue: newTp.default,
       })
     }
   }
@@ -82,13 +91,66 @@ function detectTypeParameterChanges(
       })
     }
 
+    const varianceAllows = (
+      variance: TypeParameterInfo['effectiveVariance'],
+    ): [narrowToWide: boolean, wideToNarrow: boolean] | undefined => {
+      switch (variance) {
+        case 'out':
+          return [true, false]
+        case 'in':
+          return [false, true]
+        case 'in-out':
+          return [false, false]
+        case 'bivariant':
+          return [true, true]
+        default:
+          return undefined
+      }
+    }
+    const oldAssignability = varianceAllows(oldTp.effectiveVariance)
+    const newAssignability = varianceAllows(newTp.effectiveVariance)
+    const effectiveVarianceBecameRestrictive =
+      oldAssignability !== undefined &&
+      newAssignability !== undefined &&
+      oldAssignability.some(
+        (allowed, index) => allowed && !newAssignability[index],
+      )
+    const varianceBecameInvariant =
+      newTp.variance === 'in-out' && oldTp.variance !== 'in-out'
+    const varianceChangedDirection =
+      oldTp.variance !== undefined &&
+      newTp.variance !== undefined &&
+      oldTp.variance !== 'in-out' &&
+      newTp.variance !== 'in-out' &&
+      oldTp.variance !== newTp.variance
+    const annotationChanged = oldTp.variance !== newTp.variance
+    if (
+      annotationChanged &&
+      (effectiveVarianceBecameRestrictive ||
+        (oldTp.effectiveVariance === undefined &&
+          newTp.effectiveVariance === undefined &&
+          (varianceBecameInvariant || varianceChangedDirection)))
+    ) {
+      changes.push({
+        kind: 'variance-changed',
+        name: oldTp.name,
+        oldValue: oldTp.variance,
+        newValue: newTp.variance,
+      })
+    }
+
     // Default change
     if (!sameType(oldTp.default, newTp.default)) {
+      const defaultsMatch =
+        oldTp.default !== undefined && newTp.default !== undefined
+          ? typeParameterDefaultsEquivalent(newTp)
+          : false
       changes.push({
         kind: 'default-changed',
         name: oldTp.name,
         oldValue: oldTp.default,
         newValue: newTp.default,
+        impact: defaultsMatch === false ? undefined : 'equivalent',
       })
     }
   }
@@ -102,7 +164,7 @@ function detectTypeParameterChanges(
 function createSimpleDescriptor(
   target: 'type-parameter',
   action: 'added' | 'removed',
-  tags: Array<'affects-type-parameter'> = [],
+  tags: ChangeTag[] = [],
 ): ChangeDescriptor {
   return {
     target,
@@ -116,7 +178,7 @@ function createSimpleDescriptor(
  */
 function createModifiedDescriptor(
   target: 'type-parameter',
-  aspect: 'constraint' | 'default-type',
+  aspect: 'constraint' | 'default-type' | 'type',
   impact: ChangeImpact,
   tags: Array<'affects-type-parameter'> = [],
 ): ChangeDescriptor {
@@ -147,6 +209,9 @@ function describeTypeParameterChange(
       return {
         descriptor: createSimpleDescriptor('type-parameter', 'added', [
           'affects-type-parameter',
+          ...(change.newValue
+            ? (['has-default'] as const)
+            : (['now-required'] as const)),
         ]),
         explanation: `Added type parameter '${change.name}' to '${path}'`,
       }
@@ -184,11 +249,13 @@ function describeTypeParameterChange(
     case 'default-changed': {
       // Adding a default is widening (type parameter becomes optional)
       // Removing a default is narrowing (type parameter becomes required)
-      const impact: ChangeImpact = !change.oldValue
-        ? 'widening' // Added default
-        : !change.newValue
-          ? 'narrowing' // Removed default
-          : 'undetermined' // Changed default
+      const impact: ChangeImpact =
+        change.impact ??
+        (!change.oldValue
+          ? 'widening' // Added default
+          : !change.newValue
+            ? 'narrowing' // Removed default
+            : 'undetermined') // Changed default
 
       return {
         descriptor: createModifiedDescriptor(
@@ -203,6 +270,17 @@ function describeTypeParameterChange(
             : change.newValue
               ? `Added default type '${change.newValue}' to type parameter '${change.name}' in '${path}'`
               : `Removed default type from type parameter '${change.name}' in '${path}' (was '${change.oldValue}')`,
+      }
+    }
+    case 'variance-changed': {
+      const impact: ChangeImpact =
+        change.newValue === 'in-out' ? 'narrowing' : 'unrelated'
+
+      return {
+        descriptor: createModifiedDescriptor('type-parameter', 'type', impact, [
+          'affects-type-parameter',
+        ]),
+        explanation: `Changed variance of type parameter '${change.name}' in '${path}' from '${change.oldValue ?? 'inferred'}' to '${change.newValue ?? 'inferred'}'`,
       }
     }
   }
