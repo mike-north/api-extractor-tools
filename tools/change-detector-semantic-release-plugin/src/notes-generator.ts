@@ -155,6 +155,8 @@ export function formatAPIChangesAsMarkdown(
 }
 
 function escapeMarkdownText(value: string): string {
+  if (/[\r\n]/.test(value) && !value.includes('`'))
+    return wrapCodeSpan(value, '`')
   const text = /[\r\n]/.test(value) ? JSON.stringify(value) : value
   const runs = scanBacktickRuns(text)
   if (runs.firstStart === text.length) return escapeMarkdownPunctuation(text)
@@ -278,14 +280,12 @@ function formatScannedCodeSpan(
 }
 
 function escapeMarkdownPunctuation(value: string): string {
-  return value.replace(
-    /[\r\n\x21-\x2f\x3a-\x40\x5b-\x5f\x7b-\x7e]/g,
-    (character) => {
-      if (character === '\r') return '&#92;r'
-      if (character === '\n') return '&#92;n'
-      return `&#${character.charCodeAt(0)};`
-    },
-  )
+  const punctuation = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g
+  let count = 0
+  for (const _ of value.matchAll(punctuation)) {
+    if (++count > 1024) return wrapCodeSpan(value, '`')
+  }
+  return value.replace(punctuation, '\\$&')
 }
 
 function wrapCodeSpan(label: string, delimiter: string): string {

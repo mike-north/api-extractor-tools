@@ -107,6 +107,31 @@ describe('formatAPIChangesAsMarkdown', () => {
   })
 
   it.each([
+    // Measured from origin/main with the same fixture and heap limit.
+    ['HTML entities', 'entities', 11_000_175],
+    ['line breaks', 'lines', 1_000_175],
+  ] as const)(
+    'formats an alias containing many %s within a bounded heap and output size',
+    (_, scenario, mainLength) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--max-old-space-size=128',
+          fileURLToPath(
+            new URL('./fixtures/markdown-memory-stress.ts', import.meta.url),
+          ),
+          scenario,
+        ],
+        { encoding: 'utf8', timeout: 120_000 },
+      )
+
+      expect(result.status, result.stderr).toBe(0)
+      const { length } = JSON.parse(result.stdout) as { length: number }
+      expect(length).toBeLessThanOrEqual(mainLength + 1024)
+    },
+  )
+
+  it.each([
     ['API["a`x&"].run', '``API["a`x&"].run``'],
     ['API["a`x&amp;"].run', '``API["a`x&amp;"].run``'],
     ['API["a`x&amp;amp;"].run', '``API["a`x&amp;amp;"].run``'],

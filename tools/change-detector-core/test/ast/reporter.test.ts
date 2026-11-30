@@ -506,6 +506,31 @@ export interface Product { sku: string; }`,
     })
 
     it.each([
+      // Measured from origin/main with the same fixture and heap limit.
+      ['HTML entities', 'entities', 11_000_268],
+      ['line breaks', 'lines', 1_000_268],
+    ] as const)(
+      'formats an alias containing many %s within a bounded heap and output size',
+      (_, scenario, mainLength) => {
+        const result = spawnSync(
+          process.execPath,
+          [
+            '--max-old-space-size=128',
+            fileURLToPath(
+              new URL('../fixtures/markdown-memory-stress.ts', import.meta.url),
+            ),
+            scenario,
+          ],
+          { encoding: 'utf8', timeout: 120_000 },
+        )
+
+        expect(result.status, result.stderr).toBe(0)
+        const { length } = JSON.parse(result.stdout) as { length: number }
+        expect(length).toBeLessThanOrEqual(mainLength + 1024)
+      },
+    )
+
+    it.each([
       ['a long backtick run', '`'.repeat(200_000), 1],
       ['a backtick run at the Markdown delimiter limit', '`'.repeat(80), 1],
       ['many separate backtick runs', '`x'.repeat(200_000), 2],
