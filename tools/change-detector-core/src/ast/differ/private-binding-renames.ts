@@ -1,7 +1,7 @@
 import type * as ts from 'typescript'
 import { SyntaxKind } from 'typescript'
-import { declarationIdentity } from '../parser/bindings.js'
-import type { ModuleAnalysisWithTypes } from '../types.js'
+import { declarationIdentity, declarationSymbol } from '../parser/bindings.js'
+import type { AnalyzableNode, ModuleAnalysisWithTypes } from '../types.js'
 
 /** Returns true when the only source changes rename stable exported bindings. */
 export function onlyPrivateBindingRenames(
@@ -30,8 +30,10 @@ export function onlyPrivateBindingRenames(
     renamed = true
   }
 
-  for (const [name, oldNode] of before.exports) {
-    const newNode = after.exports.get(name)
+  const oldBindings = publicBindings(before)
+  const newBindings = publicBindings(after)
+  for (const [path, oldNode] of oldBindings) {
+    const newNode = newBindings.get(path)
     const oldIdentity = declarationIdentity(oldNode)
     const newIdentity = newNode && declarationIdentity(newNode)
     if (!oldIdentity || !newIdentity || oldIdentity.path === newIdentity.path)
@@ -39,8 +41,8 @@ export function onlyPrivateBindingRenames(
     if (
       before.nodes.has(newIdentity.path) ||
       after.nodes.has(oldIdentity.path) ||
-      before.exports.has(oldIdentity.path) ||
-      after.exports.has(newIdentity.path)
+      oldBindings.has(newIdentity.path) ||
+      newBindings.has(oldIdentity.path)
     ) {
       return false
     }
@@ -53,14 +55,36 @@ export function onlyPrivateBindingRenames(
   )
 }
 
+function publicBindings(
+  analysis: ModuleAnalysisWithTypes,
+): Map<string, AnalyzableNode> {
+  const bindings = new Map<string, AnalyzableNode>()
+  const visit = (node: AnalyzableNode): void => {
+    if (bindings.has(node.path)) return
+    bindings.set(node.path, node)
+    for (const child of node.children.values()) {
+      if (child.modifiers.has('exported')) visit(child)
+    }
+  }
+  for (const node of analysis.exports.values()) visit(node)
+  return bindings
+}
+
 function exportMarkers(
   analysis: ModuleAnalysisWithTypes,
 ): Map<ts.Symbol, string> {
   const names = new Map<ts.Symbol, string[]>()
-  for (const [name, symbol] of analysis.symbols) {
+  const add = (symbol: ts.Symbol, path: string) => {
     const paths = names.get(symbol) ?? []
-    paths.push(name)
+    paths.push(path)
     names.set(symbol, paths)
+  }
+  for (const [name, symbol] of analysis.symbols) {
+    add(symbol, name)
+  }
+  for (const node of publicBindings(analysis).values()) {
+    const symbol = node.astNode && declarationSymbol(node.astNode)
+    if (symbol) add(symbol, node.path)
   }
   const assignment = exportAssignmentBinding(analysis)
   if (assignment) names.set(assignment.symbol, ['export='])

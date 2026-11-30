@@ -3,6 +3,7 @@
  */
 
 import * as ts from 'typescript'
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type {
   AnalyzableNode,
   ModuleAnalysisWithTypes,
@@ -36,20 +37,31 @@ import {
   setChangesBelowLimit,
 } from './depth.js'
 
-function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
+function comparisonRoots(
+  analysis: ModuleAnalysisWithTypes,
+  referenced: ReadonlyMap<string, DeclarationReference>,
+  sharedPrivateNamespaces: ReadonlySet<string>,
+) {
   const roots = new Map(analysis.exports)
   const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
   const assignment = roots.get('export=')
-  const referenced = referencedTopLevelDeclarations(analysis)
   for (const [name, node] of analysis.nodes) {
     const reference = referenced.get(name)
+    const assignmentTarget =
+      node.kind === 'namespace' &&
+      node.astNode !== undefined &&
+      assignment?.astNode === node.astNode
+    const ambientExternalModule =
+      node.astNode?.type === AST_NODE_TYPES.TSModuleDeclaration &&
+      node.astNode.id.type === AST_NODE_TYPES.Literal
     if (
       !node.parent &&
       (node.kind === 'namespace' || (node.kind === 'interface' && reference)) &&
-      (!exported.has(node.astNode) ||
-        (node.kind === 'namespace' &&
-          node.astNode &&
-          assignment?.astNode === node.astNode))
+      (!exported.has(node.astNode) || assignmentTarget) &&
+      (node.kind !== 'namespace' ||
+        assignmentTarget ||
+        ambientExternalModule ||
+        sharedPrivateNamespaces.has(name))
     ) {
       let key = name
       while (roots.has(key)) key = `\0${key}`
@@ -420,9 +432,14 @@ export function diffModules(
   }
 
   // Compare namespace declarations even if they have no public export.
+  const oldReferences = referencedTopLevelDeclarations(oldAnalysis)
+  const newReferences = referencedTopLevelDeclarations(newAnalysis)
+  const sharedPrivateNamespaces = new Set(
+    [...oldReferences.keys()].filter((name) => newReferences.has(name)),
+  )
   const { matched, removed, added } = matchNodes(
-    comparisonRoots(oldAnalysis),
-    comparisonRoots(newAnalysis),
+    comparisonRoots(oldAnalysis, oldReferences, sharedPrivateNamespaces),
+    comparisonRoots(newAnalysis, newReferences, sharedPrivateNamespaces),
   )
 
   // Detect renames among removed/added

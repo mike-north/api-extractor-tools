@@ -2728,6 +2728,42 @@ const policyFixtures: PolicyFixture[] = [
     'import { API } from "./api"; const value: typeof API.Outer.token = API.Outer.token',
     'none',
   ],
+  [
+    'deeper nested private class binding rename',
+    [
+      'export declare namespace API { export namespace Outer { export namespace Inner { class C { private brand } export { C as Widget } } } }',
+      'export declare namespace API { export namespace Outer { export namespace Inner { class D { private brand } export { D as Widget } } } }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Inner.Widget = new API.Outer.Inner.Widget()',
+    'none',
+  ],
+  [
+    'deeper private class binding rename below an aliased namespace',
+    [
+      'export declare namespace API { namespace N { export namespace Inner { class C { private brand } export { C as Widget } } } export { N as Outer } }',
+      'export declare namespace API { namespace N { export namespace Inner { class D { private brand } export { D as Widget } } } export { N as Outer } }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Inner.Widget = new API.Outer.Inner.Widget()',
+    'none',
+  ],
+  [
+    'deeper private class binding rename below an import-equals namespace',
+    [
+      'export declare namespace API { namespace N { export namespace Inner { class C { private brand } export { C as Widget } } } export import Outer = N }',
+      'export declare namespace API { namespace N { export namespace Inner { class D { private brand } export { D as Widget } } } export import Outer = N }',
+    ],
+    'import { API } from "./api"; const widget: API.Outer.Inner.Widget = new API.Outer.Inner.Widget()',
+    'none',
+  ],
+  [
+    'deeper nested private unique symbol binding rename',
+    [
+      'export declare namespace API { export namespace Outer { export namespace Inner { const a: unique symbol; export { a as token } } } }',
+      'export declare namespace API { export namespace Outer { export namespace Inner { const b: unique symbol; export { b as token } } } }',
+    ],
+    'import { API } from "./api"; const value: typeof API.Outer.Inner.token = API.Outer.Inner.token',
+    'none',
+  ],
   ...inaccessibleClassFixtures,
   [
     'default class redeclares an inherited property with the same type',
@@ -2970,6 +3006,24 @@ const preservedRatingFixtures: Array<
     [
       'export interface Box<T> { value: T } declare namespace Defaults { const options: Box<{ path: string }> } declare namespace Defaults { const version: string } export interface Shape<T = typeof Defaults.options.value> { readonly value: T }',
       'export interface Box<T> { value: T } declare namespace Defaults { const options: Box<{ url: string }> } declare namespace Defaults { const version: string } interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'nested merged namespace indexed default preserves the old shape',
+    [
+      'export {}; declare namespace Defaults { namespace Inner { const options: { path: string } } } declare namespace Defaults { const version: string } export interface Shape<T = (typeof Defaults.Inner)["options"]> { readonly value: T }',
+      'export {}; declare namespace Defaults { namespace Inner { const options: { url: string } } } declare namespace Defaults { const version: string } interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+    'minor',
+  ],
+  [
+    'dotted merged namespace typeof default preserves the old shape',
+    [
+      'export interface Box<T> { value: T } declare namespace Defaults.Inner { const options: Box<{ path: string }> } declare namespace Defaults { const version: string } export interface Shape<T = typeof Defaults.Inner.options.value> { readonly value: T }',
+      'export interface Box<T> { value: T } declare namespace Defaults.Inner { const options: Box<{ url: string }> } declare namespace Defaults { const version: string } interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }',
     ],
     'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
     'minor',
