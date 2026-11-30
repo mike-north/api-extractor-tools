@@ -155,17 +155,43 @@ export function formatAPIChangesAsMarkdown(
 }
 
 function escapeMarkdownText(value: string): string {
-  if (/[\r\n]/.test(value) && !value.includes('`'))
-    return wrapCodeSpan(value, '`')
-  const text = /[\r\n]/.test(value) ? JSON.stringify(value) : value
-  const runs = scanBacktickRuns(text)
-  if (runs.firstStart === text.length) return escapeMarkdownPunctuation(text)
+  const runs = scanBacktickRuns(value)
+  if (runs.firstStart === value.length)
+    return escapeMarkdownPunctuation(escapeMarkdownLineEndings(value))
 
   return (
-    escapeMarkdownPunctuation(text.slice(0, runs.firstStart)) +
-    formatScannedCodeSpan(text, runs, runs.firstStart, runs.lastEnd) +
-    escapeMarkdownPunctuation(text.slice(runs.lastEnd))
+    escapeMarkdownPunctuation(
+      escapeMarkdownLineEndings(value.slice(0, runs.firstStart)),
+    ) +
+    formatScannedCodeSpan(value, runs, runs.firstStart, runs.lastEnd, true) +
+    escapeMarkdownPunctuation(
+      escapeMarkdownLineEndings(value.slice(runs.lastEnd)),
+    )
   )
+}
+
+function escapeMarkdownLineEndings(value: string): string {
+  if (!/[¬§¶\r\n]/.test(value)) return value
+
+  const chunks: string[] = []
+  const chunkSize = 4 * 1024
+  const characters = new Uint16Array(chunkSize * 2)
+  for (let offset = 0; offset < value.length; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, value.length)
+    let outputLength = 0
+    for (let index = offset; index < end; index++) {
+      const character = value.charCodeAt(index)
+      if (character === 13) characters[outputLength++] = 167
+      else if (character === 10) characters[outputLength++] = 182
+      else {
+        if (character === 172 || character === 167 || character === 182)
+          characters[outputLength++] = 172
+        characters[outputLength++] = character
+      }
+    }
+    chunks.push(String.fromCharCode(...characters.subarray(0, outputLength)))
+  }
+  return chunks.join('')
 }
 
 function formatInlineCode(value: string): string {
@@ -239,6 +265,7 @@ function formatScannedCodeSpan(
   runs: BacktickRuns,
   rangeStart: number,
   rangeEnd: number,
+  escapeLineEndings: boolean = false,
 ): string {
   // cmark-gfm accepts at most 80 backticks in a code span delimiter.
   const maxDelimiterLength = 80
@@ -260,8 +287,12 @@ function formatScannedCodeSpan(
   }
 
   const delimiter = '`'.repeat(delimiterLength)
-  if (escapedTicks === 0)
-    return wrapCodeSpan(value.slice(rangeStart, rangeEnd), delimiter)
+  const wrap = (text: string) =>
+    wrapCodeSpan(
+      escapeLineEndings ? escapeMarkdownLineEndings(text) : text,
+      delimiter,
+    )
+  if (escapedTicks === 0) return wrap(value.slice(rangeStart, rangeEnd))
 
   const parts: string[] = []
   let start = rangeStart
@@ -269,13 +300,11 @@ function formatScannedCodeSpan(
     if (runs.lengths[runIndex] !== delimiterLength) continue
     const index = runs.positions[runIndex]!
     if (index < rangeStart || index >= rangeEnd) continue
-    if (index > start)
-      parts.push(wrapCodeSpan(value.slice(start, index), delimiter))
+    if (index > start) parts.push(wrap(value.slice(start, index)))
     parts.push('\\`'.repeat(delimiterLength))
     start = index + delimiterLength
   }
-  if (start < rangeEnd)
-    parts.push(wrapCodeSpan(value.slice(start, rangeEnd), delimiter))
+  if (start < rangeEnd) parts.push(wrap(value.slice(start, rangeEnd)))
   return parts.join('')
 }
 

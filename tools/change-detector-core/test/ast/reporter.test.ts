@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript'
 import { z } from 'zod'
+import { analyzeChanges } from '../../src/index'
 import { parseModuleWithTypes } from '../../src/ast/parser'
 import { diffModules, flattenChanges } from '../../src/ast/differ'
 import {
@@ -598,6 +599,37 @@ export interface Product { sku: string; }`,
       expect(markdown).not.toMatch(/^\s*(?:~{3,}|`{3,})/m)
       expect(markdown).toMatch(/Removed: .*a.*~~~.*b/)
       expect(markdown).toContain('### Summary')
+    })
+
+    it('keeps a generated multiline explanation inside its change row', () => {
+      const name = 'a\n~~~ fence'
+      const source = (member: string) =>
+        `declare class C { ${member} } export { C as ${JSON.stringify(name)} };`
+      const analysis = analyzeChanges(source('run(): void;'), source(''), ts)
+      const report = createASTComparisonReport(analysis.results)
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(markdown).not.toContain('\n~~~ fence')
+      expect(markdown).toContain('¶\\~\\~\\~ fence')
+      expect(markdown).toContain('### Summary')
+    })
+
+    it('keeps generated explanations distinct across the punctuation threshold', () => {
+      const punctuation = '!'.repeat(1_025)
+      const names = [`a${punctuation}  \nx`, `a${punctuation}   x`]
+      const source = (member: string) =>
+        `declare class C { ${member} } export { ${names
+          .map((name) => `C as ${JSON.stringify(name)}`)
+          .join(', ')} };`
+      const analysis = analyzeChanges(source('run(): void;'), source(''), ts)
+      const report = createASTComparisonReport(analysis.results)
+
+      const explanations = formatASTReportAsMarkdown(report)
+        .split('\n')
+        .filter((line) => line.startsWith('  - '))
+      expect(explanations).toHaveLength(2)
+      expect(explanations[0]).toContain('¶')
+      expect(new Set(explanations).size).toBe(2)
     })
 
     it('formats report with breaking changes', () => {
