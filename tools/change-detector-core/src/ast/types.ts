@@ -105,10 +105,14 @@ export interface TypeParameterInfo {
   normalizedName: string
   /** Explicit variance annotation, if any */
   variance?: 'in' | 'out' | 'in-out'
+  /** Variance observed from assignability between representative instantiations */
+  effectiveVariance?: 'in' | 'out' | 'in-out' | 'bivariant'
   /** Constraint type, if any */
   constraint?: string
   /** Default type, if any */
   default?: string
+  /** Default type after resolving aliases, if any */
+  resolvedDefault?: string
   /** Source location of the type parameter */
   location: SourceRange
 }

@@ -195,6 +195,17 @@ describe('Built-in Policies', () => {
     })
 
     describe('default type changes', () => {
+      it('preserves the minor rating for an equivalent default spelling', () => {
+        const change = makeChange({
+          target: 'type-parameter',
+          aspect: 'default-type',
+          impact: 'equivalent',
+        })
+        expect(classifyChange(change, semverDefaultPolicy).releaseType).toBe(
+          'minor',
+        )
+      })
+
       it('classifies an added default type as minor', () => {
         const change = makeChange({
           target: 'type-parameter',

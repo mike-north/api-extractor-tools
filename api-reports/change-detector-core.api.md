@@ -1260,9 +1260,11 @@ export interface TypeInfo {
 export interface TypeParameterInfo {
     constraint?: string;
     default?: string;
+    effectiveVariance?: 'in' | 'out' | 'in-out' | 'bivariant';
     location: SourceRange;
     name: string;
     normalizedName: string;
+    resolvedDefault?: string;
     variance?: 'in' | 'out' | 'in-out';
 }
 

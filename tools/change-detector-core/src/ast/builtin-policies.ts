@@ -243,6 +243,14 @@ export const semverDefaultPolicy: Policy = createPolicy(
 
   // Adding a default makes an existing type parameter optional
   .addRule(
+    rule('default-type-equivalent')
+      .aspect('default-type')
+      .impact('equivalent')
+      .rationale('Equivalent default type spellings preserve compatibility')
+      .returns('minor'),
+  )
+
+  .addRule(
     rule('default-type-added')
       .aspect('default-type')
       .impact('widening')

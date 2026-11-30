@@ -132,6 +132,21 @@ describe('AST Differ - Type Parameter Changes', () => {
       expect(typeParamChange!.descriptor.impact).toBe('narrowing')
       expect(typeParamChange!.explanation).toContain('Removed default type')
     })
+
+    it('recognizes a default respelled through a type alias', () => {
+      const before = parseModule(
+        'export type Text = string; export interface Shape<T = Text> { value: T }',
+      )
+      const after = parseModule(
+        'export type Text = string; export interface Shape<T = string> { value: T }',
+      )
+
+      const defaultChange = diffModules(before, after).find(
+        ({ descriptor }) => descriptor.aspect === 'default-type',
+      )
+      expect(defaultChange).toBeDefined()
+      expect(defaultChange!.descriptor.impact).toBe('equivalent')
+    })
   })
 
   describe('variance changes', () => {

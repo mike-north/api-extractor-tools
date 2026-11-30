@@ -1289,6 +1289,19 @@ const fixtures: Fixture[] = [
 ]
 
 const equivalentFixtures: Fixture[] = [
+  ...(['interface', 'type alias', 'class'] as const).map((kind): Fixture => {
+    const declaration = (variance: string) => {
+      const body = `${kind === 'type alias' ? 'type Shape' : `${kind} Shape`}<${variance}T> ${kind === 'type alias' ? '= ' : ''}{ get: () => T; set: (value: T) => void }`
+      return n(body)
+    }
+    return [
+      `${kind} keeps its effective invariant variance`,
+      [declaration(''), declaration('in out ')],
+      take(
+        'declare const shape: API.Shape<string>; const value: string = shape.get(); shape.set(value)',
+      ),
+    ]
+  }),
   ...genericDeclarationKinds.map(
     (kind): Fixture => [
       `${kind} type parameter default has equivalent whitespace`,
@@ -1581,6 +1594,41 @@ const compatibleFixtures: Fixture[] = [
 const ratingPreservationFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  [
+    'a default is respelled from a direct alias',
+    [
+      n('type Text = string; interface Shape<T = Text> { value: T }'),
+      n('type Text = string; interface Shape<T = string> { value: T }'),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+    'minor',
+  ],
+  [
+    'a default is respelled from an alias of an alias',
+    [
+      n(
+        'type Base = string; type Text = Base; interface Shape<T = Text> { value: T }',
+      ),
+      n(
+        'type Base = string; type Text = Base; interface Shape<T = string> { value: T }',
+      ),
+    ],
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+    'minor',
+  ],
+  [
+    'an object default is respelled from an alias',
+    [
+      n('type Text = { text: string }; interface Shape<T = Text> { value: T }'),
+      n(
+        'type Text = { text: string }; interface Shape<T = { text: string }> { value: T }',
+      ),
+    ],
+    take(
+      'declare const shape: API.Shape; const value: string = shape.value.text',
+    ),
+    'minor',
+  ],
   ...genericDeclarationKinds.map((kind): [string, string[], string, string] => [
     `${kind} gains a defaulted type parameter`,
     [genericDeclaration(kind, 'T'), genericDeclaration(kind, 'T, U = unknown')],

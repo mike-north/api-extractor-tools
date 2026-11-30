@@ -12,6 +12,7 @@ import type {
   ModuleAnalysis,
   ModuleAnalysisWithTypes,
   ParseOptions,
+  TypeParameterInfo,
 } from '../types.js'
 import { processStatement } from './declaration-extraction.js'
 import { rememberSourceTokens } from './source-location.js'
@@ -225,6 +226,51 @@ export function parseModuleWithTypes(
   // First, get the basic AST analysis
   const basicAnalysis = parseModule(source, options)
 
+  const varianceProbes = [...basicAnalysis.nodes.values()]
+    .filter(
+      (node) =>
+        (node.kind === 'interface' ||
+          node.kind === 'type-alias' ||
+          node.kind === 'class') &&
+        node.typeInfo.typeParameters?.length &&
+        /^(?:[A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)*$/.test(node.path),
+    )
+    .flatMap((node, nodeIndex) =>
+      node.typeInfo.typeParameters!.map((_, typeParameterIndex) => {
+        const prefix = `__apiExtractorToolsVariance${nodeIndex}_${typeParameterIndex}`
+        const typeArguments = node.typeInfo.typeParameters!.map((__, index) =>
+          index === typeParameterIndex ? 'TYPE' : 'any',
+        )
+        return {
+          node,
+          typeParameterIndex,
+          narrowName: `${prefix}Narrow`,
+          wideName: `${prefix}Wide`,
+          narrowToWideName: `${prefix}NarrowToWide`,
+          wideToNarrowName: `${prefix}WideToNarrow`,
+          narrow: `declare const ${prefix}Narrow: Public.${node.path}<${typeArguments.join(', ').replace('TYPE', '"a"')}>;`,
+          wide: `declare const ${prefix}Wide: Public.${node.path}<${typeArguments.join(', ').replace('TYPE', 'string')}>;`,
+          narrowToWide: `const ${prefix}NarrowToWide: typeof ${prefix}Wide = ${prefix}Narrow;`,
+          wideToNarrow: `const ${prefix}WideToNarrow: typeof ${prefix}Narrow = ${prefix}Wide;`,
+        }
+      }),
+    )
+  const probeFilename = '__api-extractor-tools-variance-probes.ts'
+  const modulePath = filename
+    .replace(/\\/g, '/')
+    .replace(/^(?!\.)/, './')
+    .replace(/(?:\.d)?\.[cm]?ts$/i, '')
+  const probeSource = varianceProbes.length
+    ? `import type * as Public from ${JSON.stringify(modulePath)};\n${varianceProbes
+        .flatMap(({ narrow, wide, narrowToWide, wideToNarrow }) => [
+          narrow,
+          wide,
+          narrowToWide,
+          wideToNarrow,
+        ])
+        .join('\n')}`
+    : undefined
+
   // Create a TypeScript program for type resolution
   const toVirtualPath = (path: string) =>
     tsModule.resolveTripleslashReference(path, '/input.d.ts')
@@ -234,6 +280,9 @@ export function parseModuleWithTypes(
     [toVirtualPath(libPath), virtualLib],
     [sourcePath, source],
   ])
+  if (probeSource !== undefined) {
+    files.set(toVirtualPath(probeFilename), probeSource)
+  }
 
   const compilerHost: ts.CompilerHost = {
     getSourceFile: (fileName, languageVersion) => {
@@ -260,7 +309,7 @@ export function parseModuleWithTypes(
   }
 
   const program = tsModule.createProgram(
-    [filename],
+    probeSource === undefined ? [filename] : [filename, probeFilename],
     {
       target: tsModule.ScriptTarget.Latest,
       module: tsModule.ModuleKind.ESNext,
@@ -284,6 +333,75 @@ export function parseModuleWithTypes(
       checker,
       tsModule,
     )
+
+    const typeParametersByOffset = new Map<number, TypeParameterInfo[]>()
+    for (const node of basicAnalysis.nodes.values()) {
+      for (const typeParameter of node.typeInfo.typeParameters ?? []) {
+        const matches = typeParametersByOffset.get(
+          typeParameter.location.start.offset,
+        )
+        if (matches) matches.push(typeParameter)
+        else
+          typeParametersByOffset.set(typeParameter.location.start.offset, [
+            typeParameter,
+          ])
+      }
+    }
+    const resolveDefaults = (node: ts.Node): void => {
+      if (tsModule.isTypeParameterDeclaration(node) && node.default) {
+        const resolvedDefault = checker.typeToString(
+          checker.getTypeFromTypeNode(node.default),
+          undefined,
+          tsModule.TypeFormatFlags.NoTruncation |
+            tsModule.TypeFormatFlags.InTypeAlias,
+        )
+        for (const typeParameter of typeParametersByOffset.get(
+          node.getStart(sourceFile),
+        ) ?? []) {
+          typeParameter.resolvedDefault = resolvedDefault
+        }
+      }
+      tsModule.forEachChild(node, resolveDefaults)
+    }
+    resolveDefaults(sourceFile)
+
+    const probeFile = program.getSourceFile(probeFilename)
+    if (probeFile) {
+      const assignments = new Map<string, ts.VariableStatement>()
+      for (const statement of probeFile.statements) {
+        if (!tsModule.isVariableStatement(statement)) continue
+        const name = statement.declarationList.declarations[0]?.name
+        if (name && tsModule.isIdentifier(name)) {
+          assignments.set(name.text, statement)
+        }
+      }
+      const diagnostics = program.getSemanticDiagnostics(probeFile)
+      const assignmentFails = (name: string) => {
+        const statement = assignments.get(name)
+        return (
+          statement === undefined ||
+          diagnostics.some(
+            ({ start }) =>
+              start !== undefined &&
+              start >= statement.getStart(probeFile) &&
+              start < statement.getEnd(),
+          )
+        )
+      }
+      for (const probe of varianceProbes) {
+        const narrowToWide = !assignmentFails(probe.narrowToWideName)
+        const wideToNarrow = !assignmentFails(probe.wideToNarrowName)
+        probe.node.typeInfo.typeParameters![
+          probe.typeParameterIndex
+        ]!.effectiveVariance = narrowToWide
+          ? wideToNarrow
+            ? 'bivariant'
+            : 'out'
+          : wideToNarrow
+            ? 'in'
+            : 'in-out'
+      }
+    }
     for (const [key, node] of basicAnalysis.nodes) {
       if (!node.parent && node.kind === 'namespace') {
         basicAnalysis.nodes.set(key, rebaseExport(node, node.name))

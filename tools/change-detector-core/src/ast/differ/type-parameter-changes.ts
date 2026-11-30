@@ -31,6 +31,7 @@ interface TypeParameterChange {
   name: string
   oldValue?: string
   newValue?: string
+  impact?: ChangeImpact
 }
 
 /**
@@ -89,6 +90,30 @@ function detectTypeParameterChanges(
       })
     }
 
+    const varianceAllows = (
+      variance: TypeParameterInfo['effectiveVariance'],
+    ): [narrowToWide: boolean, wideToNarrow: boolean] | undefined => {
+      switch (variance) {
+        case 'out':
+          return [true, false]
+        case 'in':
+          return [false, true]
+        case 'in-out':
+          return [false, false]
+        case 'bivariant':
+          return [true, true]
+        default:
+          return undefined
+      }
+    }
+    const oldAssignability = varianceAllows(oldTp.effectiveVariance)
+    const newAssignability = varianceAllows(newTp.effectiveVariance)
+    const effectiveVarianceBecameRestrictive =
+      oldAssignability !== undefined &&
+      newAssignability !== undefined &&
+      oldAssignability.some(
+        (allowed, index) => allowed && !newAssignability[index],
+      )
     const varianceBecameInvariant =
       newTp.variance === 'in-out' && oldTp.variance !== 'in-out'
     const varianceChangedDirection =
@@ -97,7 +122,14 @@ function detectTypeParameterChanges(
       oldTp.variance !== 'in-out' &&
       newTp.variance !== 'in-out' &&
       oldTp.variance !== newTp.variance
-    if (varianceBecameInvariant || varianceChangedDirection) {
+    const annotationChanged = oldTp.variance !== newTp.variance
+    if (
+      annotationChanged &&
+      (effectiveVarianceBecameRestrictive ||
+        (oldTp.effectiveVariance === undefined &&
+          newTp.effectiveVariance === undefined &&
+          (varianceBecameInvariant || varianceChangedDirection)))
+    ) {
       changes.push({
         kind: 'variance-changed',
         name: oldTp.name,
@@ -108,11 +140,16 @@ function detectTypeParameterChanges(
 
     // Default change
     if (!sameType(oldTp.default, newTp.default)) {
+      const resolvedDefaultsMatch =
+        oldTp.resolvedDefault !== undefined &&
+        newTp.resolvedDefault !== undefined &&
+        sameType(oldTp.resolvedDefault, newTp.resolvedDefault)
       changes.push({
         kind: 'default-changed',
         name: oldTp.name,
         oldValue: oldTp.default,
         newValue: newTp.default,
+        impact: resolvedDefaultsMatch ? 'equivalent' : undefined,
       })
     }
   }
@@ -211,11 +248,13 @@ function describeTypeParameterChange(
     case 'default-changed': {
       // Adding a default is widening (type parameter becomes optional)
       // Removing a default is narrowing (type parameter becomes required)
-      const impact: ChangeImpact = !change.oldValue
-        ? 'widening' // Added default
-        : !change.newValue
-          ? 'narrowing' // Removed default
-          : 'undetermined' // Changed default
+      const impact: ChangeImpact =
+        change.impact ??
+        (!change.oldValue
+          ? 'widening' // Added default
+          : !change.newValue
+            ? 'narrowing' // Removed default
+            : 'undetermined') // Changed default
 
       return {
         descriptor: createModifiedDescriptor(
