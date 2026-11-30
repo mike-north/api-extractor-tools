@@ -86,6 +86,66 @@ function createEmptyReport(): ASTComparisonReport {
 }
 
 describe('formatAPIChangesAsMarkdown', () => {
+  it.each([
+    ['API["a`x&"].run', '``API["a`x&"].run``'],
+    ['API["a`x&amp;"].run', '``API["a`x&amp;"].run``'],
+    ['API["a`x&amp;amp;"].run', '``API["a`x&amp;amp;"].run``'],
+    ['C.`a\nb`', '`` C.`a\\nb` ``'],
+    ['C.`a\\nb`', '`` C.`a\\\\nb` ``'],
+    ['C.`a b`', '`` C.`a b` ``'],
+  ])('renders the full path %j in a single code span', (path, span) => {
+    const report = createEmptyReport()
+    report.byReleaseType.major.push(
+      createChange(path, 'major', 'removed', 'Removed'),
+    )
+
+    expect(formatAPIChangesAsMarkdown(report)).toContain(
+      `**function** ${span}: Removed`,
+    )
+  })
+
+  it.each([
+    ['a long backtick run', '`'.repeat(200_000), 200_001],
+    ['many separate backtick runs', '`x'.repeat(200_000), 2],
+  ] as const)('formats a public path with %s', (_, name, delimiterLength) => {
+    const path = `["${name}"]`
+    const report = createEmptyReport()
+    report.byReleaseType.major.push(
+      createChange(path, 'major', 'removed', 'Removed'),
+    )
+    const delimiter = '`'.repeat(delimiterLength)
+
+    const markdown = formatAPIChangesAsMarkdown(report)
+    expect(
+      markdown.includes(
+        `**function** ${delimiter}${path}${delimiter}: Removed`,
+      ),
+    ).toBe(true)
+  })
+
+  it('shows the separate public paths of added exports with the same signature', () => {
+    const report = createEmptyReport()
+    for (const alias of ['a`x&', 'a`x&amp;']) {
+      report.byReleaseType.minor.push(
+        createChange(
+          `["${alias}"]`,
+          'minor',
+          'added',
+          'Added',
+          undefined,
+          'function run(): void',
+        ),
+      )
+    }
+
+    const notes = formatAPIChangesAsMarkdown(report)
+
+    expect(notes).toContain('**function** ``["a`x&"]``: `function run(): void`')
+    expect(notes).toContain(
+      '**function** ``["a`x&amp;"]``: `function run(): void`',
+    )
+  })
+
   it('counts a member removal once under its public namespace alias', () => {
     const source = (member: string) => `
       declare namespace Real { class Shape { ${member} } }

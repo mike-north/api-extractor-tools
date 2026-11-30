@@ -4,6 +4,8 @@ import {
   analyzeChanges,
   createASTComparisonReport,
   formatASTReportAsJSON,
+  formatASTReportAsMarkdown,
+  formatASTReportAsText,
 } from '../../src'
 
 type Fixture = [
@@ -693,6 +695,65 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+const markdownPathFixtures = [
+  {
+    name: 'quoted aliases containing backticks and HTML entities',
+    declarations: pair((member) =>
+      n(
+        `class Shape { ${member} } ` +
+          'export { Shape as "a`x&", Shape as "a`x&amp;", Shape as "a`x&amp;amp;" };',
+      ),
+    ),
+    consumer: take(
+      'new API["a`x&"]().run(); new API["a`x&amp;"]().run(); new API["a`x&amp;amp;"]().run();',
+    ),
+    diagnostics: [2339, 2339, 2339],
+    paths: [
+      'API["a`x&"].run',
+      'API["a`x&amp;"].run',
+      'API["a`x&amp;amp;"].run',
+    ],
+    spans: [
+      '``API["a`x&"].run``',
+      '``API["a`x&amp;"].run``',
+      '``API["a`x&amp;amp;"].run``',
+    ],
+  },
+  {
+    name: 'computed names containing a newline or a space',
+    declarations: pair(
+      (members) => `export declare class C { ${members} }`,
+      '[`a\nb`](): void; [`a b`](): void;',
+    ),
+    consumer:
+      'import { C } from "./api"; new C()["a\\nb"](); new C()["a b"]();',
+    diagnostics: [7053, 7053],
+    paths: ['C.`a\nb`', 'C.`a b`'],
+    spans: ['`` C.`a\\nb` ``', '`` C.`a b` ``'],
+  },
+]
+
+it.each(markdownPathFixtures)(
+  'keeps breaking paths distinct in Markdown for $name',
+  ({ declarations: [before, after], consumer, diagnostics, paths, spans }) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual(diagnostics)
+
+    const result = analyzeChanges(before!, after!, ts)
+    expect(result.releaseType).toBe('major')
+    const report = createASTComparisonReport(result.results)
+    expect(
+      formatASTReportAsJSON(report).changes.major.map(({ path }) => path),
+    ).toEqual(paths)
+    const text = formatASTReportAsText(report, { useColors: false })
+    const markdown = formatASTReportAsMarkdown(report)
+    for (const [index, path] of paths.entries()) {
+      expect(text).toContain(`[MAJOR] method: ${path}`)
+      expect(markdown).toContain(`**[MAJOR]** ${spans[index]} (method)`)
+    }
   },
 )
 

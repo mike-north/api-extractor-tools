@@ -13,6 +13,27 @@ import type {
 } from './types.js'
 import { formatReleaseType, groupChangesForDisplay } from './types.js'
 
+function formatPathAsMarkdown(path: string): string {
+  // Markdown turns line endings in code spans into spaces. Escape literal
+  // backslashes too so they cannot be confused with escaped line endings.
+  const value = path
+    .replace(/\\/g, '\\\\')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+  let delimiterLength = 1
+  for (const [run] of value.matchAll(/`+/g)) {
+    delimiterLength = Math.max(delimiterLength, run.length + 1)
+  }
+  const delimiter = '`'.repeat(delimiterLength)
+  const pad =
+    value.startsWith('`') ||
+    value.endsWith('`') ||
+    (value.startsWith(' ') && value.endsWith(' ') && /[^ ]/.test(value))
+      ? ' '
+      : ''
+  return delimiter + pad + value + pad + delimiter
+}
+
 /**
  * Gets an emoji for a release type.
  */
@@ -48,7 +69,7 @@ function formatChangeAsMarkdown(
   const releaseLabel = formatReleaseType(releaseType)
 
   lines.push(
-    `${indent}- ${emoji} **[${releaseLabel}]** \`${change.path}\` (${change.nodeKind})`,
+    `${indent}- ${emoji} **[${releaseLabel}]** ${formatPathAsMarkdown(change.path)} (${change.nodeKind})`,
   )
 
   // Source location as link

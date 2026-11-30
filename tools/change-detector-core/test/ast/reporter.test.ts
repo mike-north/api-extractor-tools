@@ -485,6 +485,25 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsMarkdown', () => {
+    it.each([
+      ['a long backtick run', '`'.repeat(200_000), 200_001],
+      ['many separate backtick runs', '`x'.repeat(200_000), 2],
+    ] as const)('formats a public path with %s', (_, name, delimiterLength) => {
+      const changes = createClassifiedChanges(
+        `declare function run(): void; export { run as "${name}" };`,
+        'export {};',
+      )
+      const report = createASTComparisonReport(changes)
+      const delimiter = '`'.repeat(delimiterLength)
+
+      const markdown = formatASTReportAsMarkdown(report)
+      expect(
+        markdown.includes(
+          `**[MAJOR]** ${delimiter}["${name}"]${delimiter} (function)`,
+        ),
+      ).toBe(true)
+    })
+
     it('formats report with breaking changes', () => {
       const classified = createClassifiedChanges(
         `export interface User { id: number; }`,

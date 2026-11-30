@@ -154,6 +154,27 @@ export function formatAPIChangesAsMarkdown(
   return sections.join('\n')
 }
 
+function formatPathAsMarkdown(path: string): string {
+  // Markdown turns line endings in code spans into spaces. Escape literal
+  // backslashes too so they cannot be confused with escaped line endings.
+  const value = path
+    .replace(/\\/g, '\\\\')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+  let delimiterLength = 1
+  for (const [run] of value.matchAll(/`+/g)) {
+    delimiterLength = Math.max(delimiterLength, run.length + 1)
+  }
+  const delimiter = '`'.repeat(delimiterLength)
+  const pad =
+    value.startsWith('`') ||
+    value.endsWith('`') ||
+    (value.startsWith(' ') && value.endsWith(' ') && /[^ ]/.test(value))
+      ? ' '
+      : ''
+  return delimiter + pad + value + pad + delimiter
+}
+
 /**
  * Formats a list of changes as markdown bullet points.
  */
@@ -162,7 +183,9 @@ function formatChangesAsList(changes: ClassifiedChange[]): string[] {
 
   for (const change of changes) {
     const badge = getNodeKindBadge(change.nodeKind)
-    lines.push(`- ${badge} \`${change.path}\`: ${change.explanation}`)
+    lines.push(
+      `- ${badge} ${formatPathAsMarkdown(change.path)}: ${change.explanation}`,
+    )
 
     // Add before/after if available and useful
     const before = change.oldNode?.typeInfo.signature
@@ -189,12 +212,13 @@ function formatAddedExports(changes: ClassifiedChange[]): string[] {
 
   for (const change of changes) {
     const badge = getNodeKindBadge(change.nodeKind)
+    const path = formatPathAsMarkdown(change.path)
     const signature = change.newNode?.typeInfo.signature
     if (signature) {
       const truncated = truncateSignature(signature)
-      lines.push(`- ${badge} \`${truncated}\``)
+      lines.push(`- ${badge} ${path}: \`${truncated}\``)
     } else {
-      lines.push(`- ${badge} \`${change.path}\``)
+      lines.push(`- ${badge} ${path}`)
     }
   }
 
