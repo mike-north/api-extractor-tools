@@ -8,8 +8,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import * as ts from 'typescript'
 import { compareDeclarations } from '@api-extractor-tools/change-detector'
+import * as ts from '../../change-detector-core/node_modules/typescript/lib/typescript.js'
 import {
   analyzeChanges,
   createASTComparisonReport,

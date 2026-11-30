@@ -1,3 +1,4 @@
+/* eslint-disable tsdoc/syntax */
 import * as ts from 'typescript'
 import {
   analyzeChanges,
@@ -5,14 +6,15 @@ import {
   formatASTReportAsMarkdown,
 } from '../../dist/esm/index.js'
 
-const scenario = process.argv[2] ?? 'backticks'
+const scenario = globalThis.process.argv[2] ?? 'backticks'
 const names = {
   backticks: 'a' + '`x'.repeat(1_600_000) + '&',
   entities: 'a' + '&amp;'.repeat(1_100_000) + '&',
   lines: 'a' + 'x\n'.repeat(200_000) + '&',
 }
-const name = names[scenario]
-if (name === undefined) throw new Error(`Unknown scenario: ${scenario}`)
+if (!(scenario in names)) throw new Error(`Unknown scenario: ${scenario}`)
+const name = names[/** @type {keyof typeof names} */ (scenario)]
+/** @param {string} member */
 const declaration = (member) =>
   `export declare namespace API { class C { ${member} } export { C as ${JSON.stringify(name)} }; }`
 const analysis = analyzeChanges(
@@ -23,4 +25,4 @@ const analysis = analyzeChanges(
 const report = createASTComparisonReport(analysis.results)
 const markdown = formatASTReportAsMarkdown(report, { flattenNested: true })
 
-console.log(JSON.stringify({ length: markdown.length }))
+globalThis.console.log(JSON.stringify({ length: markdown.length }))
