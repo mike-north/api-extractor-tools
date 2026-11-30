@@ -51,6 +51,79 @@ const aliasMemberTypes = [
 
 const fixtures: Fixture[] = [
   [
+    'a namespace value type widens',
+    pair((type) => n(`const value: ${type};`), 'string', 'string | number'),
+    take('const value: string = API.value'),
+  ],
+  [
+    'an interface property type widens',
+    pair(
+      (type) => n(`interface Shape { value: ${type} }`),
+      'string',
+      'string | number',
+    ),
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+  ],
+  [
+    'a class property type widens',
+    pair(
+      (type) => n(`class Shape { value: ${type} }`),
+      'string',
+      'string | number',
+    ),
+    take('const value: string = new API.Shape().value'),
+  ],
+  [
+    'a class getter type widens',
+    pair(
+      (type) => n(`class Shape { get value(): ${type} }`),
+      'string',
+      'string | number',
+    ),
+    take('const value: string = new API.Shape().value'),
+  ],
+  [
+    'a public property becomes protected',
+    pair(
+      (visibility) => n(`class Shape { ${visibility} value: string }`),
+      'public',
+      'protected',
+    ),
+    take('new API.Shape().value'),
+  ],
+  [
+    'a public property becomes private while its type widens',
+    pair(
+      (member) => n(`class Shape { ${member} }`),
+      'public value: string',
+      'private value: string | number',
+    ),
+    take('const value: string = new API.Shape().value'),
+  ],
+  [
+    'a mutable property type narrows',
+    pair(
+      (type) => n(`class Shape { value: ${type} }`),
+      'string | number',
+      'string',
+    ),
+    take('new API.Shape().value = 1'),
+  ],
+  [
+    'a property becomes readonly',
+    pair(
+      (modifier) => n(`interface Shape { ${modifier} value: string }`),
+      '',
+      'readonly',
+    ),
+    take('declare const shape: API.Shape; shape.value = "updated"'),
+  ],
+  [
+    'a namespace variable becomes const',
+    pair((kind) => n(`export ${kind} value: string;`), 'let', 'const'),
+    take('API.value = "updated"'),
+  ],
+  [
     'a private rename rebinds a public typeof reference',
     [
       'declare class Internal { private brand; } export { Internal as Widget }; export declare const factory: typeof Internal;',
@@ -1481,6 +1554,63 @@ const compatibleFixtures: Fixture[] = [
   ],
 ]
 
+const preservedRatingFixtures: Array<
+  [name: string, declarations: string[], consumer: string, releaseType: string]
+> = [
+  [
+    'a parameter type widens',
+    pair(
+      (type) => n(`function accept(value: ${type}): void;`),
+      'string',
+      'string | number',
+    ),
+    take('API.accept("value")'),
+    'major',
+  ],
+  [
+    'readonly is removed from a property',
+    pair(
+      (modifier) => n(`interface Shape { ${modifier} value: string }`),
+      'readonly',
+      '',
+    ),
+    take('declare const shape: API.Shape; const value: string = shape.value'),
+    'major',
+  ],
+  [
+    'a protected property becomes public',
+    pair(
+      (visibility) => n(`class Shape { ${visibility} value: string }`),
+      'protected',
+      'public',
+    ),
+    take('class Derived extends API.Shape { read() { return this.value } }'),
+    'major',
+  ],
+  [
+    'a namespace constant becomes mutable',
+    pair((kind) => n(`export ${kind} value: string;`), 'const', 'let'),
+    take('const value: string = API.value'),
+    'none',
+  ],
+  [
+    'an optional interface property is added',
+    pair(
+      (member) => n(`interface Shape { stable: string; ${member} }`),
+      '',
+      'value?: string;',
+    ),
+    take('const shape: API.Shape = { stable: "value" }'),
+    'none',
+  ],
+  [
+    'a class property is unchanged',
+    [n('class Shape { value: string }'), n('class Shape { value: string }')],
+    take('const value: string = new API.Shape().value'),
+    'none',
+  ],
+]
+
 const compilerOptions: ts.CompilerOptions = {
   strict: true,
   target: ts.ScriptTarget.ESNext,
@@ -1724,6 +1854,15 @@ it.each(compatibleFixtures)(
       parseOptions: { filename },
     })
     expect(result.releaseType).toBe('none')
+  },
+)
+
+it.each(preservedRatingFixtures)(
+  '%s keeps its existing release recommendation when the consumer still compiles',
+  (_, [before, after], consumer, releaseType) => {
+    expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+    expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+    expect(analyzeChanges(before!, after!, ts).releaseType).toBe(releaseType)
   },
 )
 

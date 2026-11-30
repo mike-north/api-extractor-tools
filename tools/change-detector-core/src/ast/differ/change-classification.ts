@@ -333,6 +333,17 @@ export function* describeChanges(
     }
   }
 
+  if (
+    oldNode.kind === 'variable' &&
+    newNode.kind === 'variable' &&
+    addedModifiers.includes('const')
+  ) {
+    yield {
+      descriptor: createModifiedDescriptor(target, 'readonly', 'narrowing'),
+      explanation: `Made '${oldNode.path}' constant`,
+    }
+  }
+
   // Check for optionality changes
   if (addedModifiers.includes('optional')) {
     yield {

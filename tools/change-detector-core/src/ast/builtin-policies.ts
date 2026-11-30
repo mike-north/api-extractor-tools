@@ -205,7 +205,34 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Type widening - minor
+  // Widening values that consumers read is breaking
+  .addRule(
+    rule('output-type-widening')
+      .aspect('type')
+      .impact('widening')
+      .when(({ newNode, nodeKind, oldNode }) => {
+        const astNode = oldNode?.astNode
+        const getter =
+          (astNode?.type === AST_NODE_TYPES.MethodDefinition ||
+            astNode?.type === AST_NODE_TYPES.TSAbstractMethodDefinition) &&
+          astNode.kind === 'get'
+        const oldType = oldNode?.typeInfo.signature.trim()
+        const newType = newNode?.typeInfo.signature.trim()
+        const oldMembers = oldType?.split('|').map((part) => part.trim())
+        const newMembers = newType?.split('|').map((part) => part.trim())
+        return (
+          (getter || ['variable', 'property'].includes(nodeKind)) &&
+          oldMembers !== undefined &&
+          newMembers !== undefined &&
+          newMembers.length > oldMembers.length &&
+          oldMembers.every((member) => newMembers.includes(member))
+        )
+      })
+      .rationale('Consumers reading the value may not handle the wider type')
+      .returns('major'),
+  )
+
+  // Other type widening - minor
   .addRule(
     rule('type-widening')
       .aspect('type')
@@ -214,13 +241,13 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Readonly addition - minor (more restrictive is safe)
+  // Readonly addition - breaking for consumers that assign properties
   .addRule(
     rule('readonly-added')
       .aspect('readonly')
       .impact('narrowing')
-      .rationale('Adding readonly is backward compatible for consumers')
-      .returns('minor'),
+      .rationale('Adding readonly breaks consumers that assign the property')
+      .returns('major'),
   )
 
   // Undeprecation - minor

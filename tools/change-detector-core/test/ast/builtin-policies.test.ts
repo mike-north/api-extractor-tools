@@ -188,9 +188,8 @@ describe('Built-in Policies', () => {
       it('classifies making property readonly as change', () => {
         const change = makeChange({
           target: 'property',
-          aspect: 'type',
+          aspect: 'readonly',
           impact: 'narrowing',
-          tags: new Set(['now-readonly']),
         })
         const result = classifyChange(change, semverDefaultPolicy)
         // Making readonly is a narrowing change
