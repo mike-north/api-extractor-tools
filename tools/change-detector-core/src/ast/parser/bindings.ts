@@ -15,6 +15,7 @@ export function declarationType(node: DeclarationNode): string | undefined {
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
 const shadowedLocal = Symbol('shadowed local declaration')
+const referencedOutsideDeclaration = Symbol('referenced outside declaration')
 
 interface DeclarationIdentity {
   path: string
@@ -25,6 +26,7 @@ type BoundNode = AnalyzableNode & {
   [namespaceValue]?: boolean
   [identity]?: DeclarationIdentity
   [shadowedLocal]?: true
+  [referencedOutsideDeclaration]?: true
 }
 
 export function hasNamespaceValue(node: BoundNode): boolean | undefined {
@@ -39,6 +41,10 @@ export function declarationIdentity(
 
 export function isShadowedLocal(node: BoundNode): boolean {
   return node[shadowedLocal] === true
+}
+
+export function isReferencedOutsideDeclaration(node: BoundNode): boolean {
+  return node[referencedOutsideDeclaration] === true
 }
 
 export function bindDeclarationIdentity(
@@ -191,6 +197,9 @@ export function bindDeclarations(
   }
 
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
+  const declarations = new Map<ts.Symbol, ts.Node>()
+  const boundSymbols = new Map<ts.Symbol, BoundNode>()
+  const privateMembers = new Map<ts.Symbol, BoundNode[]>()
   function visit(declaration: ts.Node, namespacePath?: string): void {
     const name = (declaration as ts.NamedDeclaration).name
     if (
@@ -219,6 +228,19 @@ export function bindDeclarations(
       (byName.get(name.getStart(sourceFile)) ||
         (modulePath ? byPath.get(modulePath) : undefined))
     if (node) {
+      const symbol = checker.getSymbolAtLocation(name)
+      if (symbol) {
+        declarations.set(symbol, name)
+        boundSymbols.set(symbol, node)
+        if (tsModule.isClassDeclaration(declaration)) {
+          privateMembers.set(
+            symbol,
+            [...node.children.values()].filter((child) =>
+              child.modifiers.has('private'),
+            ),
+          )
+        }
+      }
       const flags = tsModule.TypeFormatFlags.NoTruncation
       if (tsModule.isEnumMember(declaration)) {
         const value = checker.getConstantValue(declaration)
@@ -272,6 +294,70 @@ export function bindDeclarations(
     )
   }
   visit(sourceFile)
+
+  function markPrivateMembers(symbol: ts.Symbol | undefined): void {
+    if (!symbol) return
+    for (const member of privateMembers.get(symbol) ?? []) {
+      member[referencedOutsideDeclaration] = true
+    }
+  }
+
+  function markAllPrivateMembers(): void {
+    for (const symbol of privateMembers.keys()) markPrivateMembers(symbol)
+  }
+
+  function resolveReferenceSymbol(symbol: ts.Symbol | undefined) {
+    if (!symbol) return undefined
+    const seen = new Set<ts.Symbol>()
+    while (symbol.flags & tsModule.SymbolFlags.Alias) {
+      if (seen.has(symbol)) return undefined
+      seen.add(symbol)
+      try {
+        const target = checker.getAliasedSymbol(symbol)
+        if (!target || target === symbol) return undefined
+        symbol = target
+      } catch {
+        return undefined
+      }
+    }
+    return symbol
+  }
+
+  function recordReferences(
+    current: ts.Node,
+    insideType = false,
+    containingClass?: ts.Symbol,
+  ): void {
+    insideType ||= tsModule.isTypeNode(current)
+    if (tsModule.isClassDeclaration(current) && current.name) {
+      containingClass = checker.getSymbolAtLocation(current.name)
+    }
+    const symbol = checker.getSymbolAtLocation(current)
+    const resolvedSymbol = resolveReferenceSymbol(symbol)
+    const declaration = symbol && declarations.get(symbol)
+    if (symbol && declaration && current !== declaration) {
+      const node = boundSymbols.get(symbol)
+      if (node) node[referencedOutsideDeclaration] = true
+    }
+    if (insideType) {
+      markPrivateMembers(resolvedSymbol)
+      if (current.kind === tsModule.SyntaxKind.ThisType)
+        markPrivateMembers(containingClass)
+      if (
+        !resolvedSymbol &&
+        (tsModule.isIdentifier(current) ||
+          tsModule.isQualifiedName(current) ||
+          tsModule.isImportTypeNode(current) ||
+          tsModule.isTypeQueryNode(current))
+      ) {
+        markAllPrivateMembers()
+      }
+    }
+    tsModule.forEachChild(current, (child) =>
+      recordReferences(child, insideType, containingClass),
+    )
+  }
+  recordReferences(sourceFile)
 
   // Keep all declarations and give aliased declarations their public paths.
   const namespaceExports: Array<{

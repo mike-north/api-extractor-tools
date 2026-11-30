@@ -10,6 +10,7 @@ import type {
   ChangeDescriptor,
   DiffOptions,
 } from '../types.js'
+import { declarationIdentity } from '../parser/bindings.js'
 import { matchNodes } from './matching.js'
 import { detectRenames } from './rename-detection.js'
 import {
@@ -20,6 +21,10 @@ import {
 import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
 import { preferPublicPaths } from './duplicate-paths.js'
+import {
+  exportAssignmentBinding,
+  onlyPrivateBindingRenames,
+} from './private-binding-renames.js'
 import { sameDeclarationSpelling } from './member-syntax.js'
 import {
   changesBelowLimit,
@@ -350,6 +355,31 @@ export function diffModules(
 ): ApiChange[] {
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
+  if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
+  const oldAssignment = exportAssignmentBinding(oldAnalysis)
+  const newAssignment = exportAssignmentBinding(newAnalysis)
+  if (
+    oldAssignment &&
+    newAssignment &&
+    oldAssignment.node.path !== newAssignment.node.path
+  ) {
+    changes.push({
+      descriptor: createSimpleDescriptor('export', 'renamed'),
+      path: 'export=',
+      nodeKind: oldAssignment.node.kind,
+      oldLocation: oldAssignment.node.location,
+      newLocation: newAssignment.node.location,
+      oldNode: oldAssignment.node,
+      newNode: newAssignment.node,
+      nestedChanges: [],
+      context: {
+        isNested: false,
+        depth: 0,
+        ancestors: [],
+      },
+      explanation: `Export assignment target changed from '${oldAssignment.node.name}' to '${newAssignment.node.name}'`,
+    })
+  }
 
   // Create diff context with each module's TypeChecker for semantic analysis
   const context = {
@@ -446,7 +476,12 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
+    const oldIdentity = declarationIdentity(oldNode)
+    const newIdentity = declarationIdentity(newNode)
+    const stableIdentity =
+      !oldIdentity || !newIdentity || oldIdentity.path === newIdentity.path
     if (
+      stableIdentity &&
       (opts.includeNestedChanges || oldNode.kind === 'type-alias') &&
       sameDeclarationSpelling(oldNode, newNode)
     ) {
