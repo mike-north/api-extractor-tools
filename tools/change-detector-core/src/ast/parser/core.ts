@@ -50,6 +50,11 @@ interface DefaultComparison {
   probeName: string
 }
 
+interface VarianceComparison {
+  node: AnalyzableNode
+  typeParameterIndex: number
+}
+
 function typeParameterDeclarations(
   sourceFile: ts.SourceFile,
   tsModule: typeof ts,
@@ -63,21 +68,6 @@ function typeParameterDeclarations(
   }
   visit(sourceFile)
   return declarations
-}
-
-function diagnosticTouches(
-  diagnostics: readonly ts.Diagnostic[],
-  node: ts.Node,
-  sourceFile: ts.SourceFile,
-): boolean {
-  const start = node.getStart(sourceFile)
-  const end = node.getEnd()
-  return diagnostics.some(
-    (diagnostic) =>
-      diagnostic.start !== undefined &&
-      diagnostic.start >= start &&
-      diagnostic.start < end,
-  )
 }
 
 function renderedDefault(
@@ -140,45 +130,79 @@ function referencedDeclarationsUnchanged(
   newDefault: ts.TypeNode,
   oldChecker: ts.TypeChecker,
   newChecker: ts.TypeChecker,
+  oldSource: ts.SourceFile,
+  newSource: ts.SourceFile,
   tsModule: typeof ts,
 ): boolean {
-  const oldIdentifiers = referencedIdentifiers(oldDefault, tsModule)
-  const newIdentifiers = referencedIdentifiers(newDefault, tsModule)
-  if (
-    oldIdentifiers.length !== newIdentifiers.length ||
-    oldIdentifiers.some(
-      (identifier, index) => identifier.text !== newIdentifiers[index]?.text,
+  const comparedSymbols = new Map<ts.Symbol, Set<ts.Symbol>>()
+
+  const compareNodes = (oldNode: ts.Node, newNode: ts.Node): boolean => {
+    const oldIdentifiers = referencedIdentifiers(oldNode, tsModule)
+    const newIdentifiers = referencedIdentifiers(newNode, tsModule)
+    return (
+      oldIdentifiers.length === newIdentifiers.length &&
+      oldIdentifiers.every((oldIdentifier, index) => {
+        const newIdentifier = newIdentifiers[index]
+        if (!newIdentifier || oldIdentifier.text !== newIdentifier.text) {
+          return false
+        }
+        const oldSymbol = oldChecker.getSymbolAtLocation(oldIdentifier)
+        const newSymbol = newChecker.getSymbolAtLocation(newIdentifier)
+        return (
+          oldSymbol !== undefined &&
+          newSymbol !== undefined &&
+          compareSymbols(oldSymbol, newSymbol)
+        )
+      })
     )
-  ) {
-    return false
   }
 
-  return oldIdentifiers.every((oldIdentifier, index) => {
-    const newIdentifier = newIdentifiers[index]!
-    const oldSymbol = oldChecker.getSymbolAtLocation(oldIdentifier)
-    const newSymbol = newChecker.getSymbolAtLocation(newIdentifier)
-    if (!oldSymbol || !newSymbol) return false
+  const compareSymbols = (
+    oldSymbol: ts.Symbol,
+    newSymbol: ts.Symbol,
+  ): boolean => {
+    const alreadyCompared = comparedSymbols.get(oldSymbol)
+    if (alreadyCompared?.has(newSymbol)) return true
+    if (alreadyCompared) alreadyCompared.add(newSymbol)
+    else comparedSymbols.set(oldSymbol, new Set([newSymbol]))
 
-    const declarationTexts = (candidate: ts.Symbol) =>
-      (candidate.getDeclarations() ?? [])
-        .map((declaration) => declaration.getText())
-        .sort()
-    const oldDeclarations = declarationTexts(oldSymbol)
-    const newDeclarations = declarationTexts(newSymbol)
+    const withText = (symbol: ts.Symbol) =>
+      (symbol.getDeclarations() ?? [])
+        .map((declaration) => ({ declaration, text: declaration.getText() }))
+        .sort((left, right) => left.text.localeCompare(right.text))
+    const oldDeclarations = withText(oldSymbol)
+    const newDeclarations = withText(newSymbol)
     if (
-      oldDeclarations.length === newDeclarations.length &&
-      oldDeclarations.every(
-        (declaration, declarationIndex) =>
-          declaration === newDeclarations[declarationIndex],
-      )
+      !oldDeclarations.length ||
+      oldDeclarations.length !== newDeclarations.length
     ) {
-      return true
+      return false
     }
 
-    const oldRendering = symbolTypeRendering(oldSymbol, oldChecker, tsModule)
-    const newRendering = symbolTypeRendering(newSymbol, newChecker, tsModule)
-    return oldRendering !== undefined && oldRendering === newRendering
-  })
+    const sameDeclarations = oldDeclarations.every(
+      ({ text }, index) => text === newDeclarations[index]?.text,
+    )
+    if (!sameDeclarations) {
+      const oldRendering = symbolTypeRendering(oldSymbol, oldChecker, tsModule)
+      const newRendering = symbolTypeRendering(newSymbol, newChecker, tsModule)
+      if (oldRendering === undefined || oldRendering !== newRendering) {
+        return false
+      }
+    }
+
+    return oldDeclarations.every(({ declaration }, index) => {
+      const newDeclaration = newDeclarations[index]!.declaration
+      if (
+        declaration.getSourceFile() !== oldSource ||
+        newDeclaration.getSourceFile() !== newSource
+      ) {
+        return true
+      }
+      return compareNodes(declaration, newDeclaration)
+    })
+  }
+
+  return compareNodes(oldDefault, newDefault)
 }
 
 /** Prepares semantic default comparisons using at most one additional program. */
@@ -201,6 +225,12 @@ export function prepareTypeParameterDefaultComparisons(
   const newDeclarations = typeParameterDeclarations(newSource, tsModule)
   const pending: DefaultComparison[] = []
   const seen = new Set<TypeParameterInfo>()
+  const usedNames = new Set<string>()
+  const rememberIdentifier = (node: ts.Node): void => {
+    if (tsModule.isIdentifier(node)) usedNames.add(node.text)
+    tsModule.forEachChild(node, rememberIdentifier)
+  }
+  rememberIdentifier(newSource)
   let probeIndex = 0
 
   for (const [path, oldNode] of oldAnalysis.nodes) {
@@ -247,7 +277,8 @@ export function prepareTypeParameterDefaultComparisons(
       }
 
       let probeName = `__ApiExtractorToolsPreviousDefault${probeIndex++}`
-      while (newSource.text.includes(probeName)) probeName += '_'
+      while (usedNames.has(probeName)) probeName += '_'
+      usedNames.add(probeName)
       pending.push({
         oldTypeParameter,
         newTypeParameter,
@@ -259,33 +290,6 @@ export function prepareTypeParameterDefaultComparisons(
   }
   if (!pending.length) return
 
-  const oldDiagnostics = [
-    ...oldAnalysis.program.getSyntacticDiagnostics(oldSource),
-    ...oldAnalysis.program.getSemanticDiagnostics(oldSource),
-  ]
-  const newDiagnostics = [
-    ...newAnalysis.program.getSyntacticDiagnostics(newSource),
-    ...newAnalysis.program.getSemanticDiagnostics(newSource),
-  ]
-  const comparable = pending.filter((comparison) => {
-    const reliable =
-      !diagnosticTouches(
-        oldDiagnostics,
-        comparison.oldDeclaration.default!,
-        oldSource,
-      ) &&
-      !diagnosticTouches(
-        newDiagnostics,
-        comparison.newDeclaration.default!,
-        newSource,
-      )
-    if (!reliable) {
-      defaultComparisonResults.set(comparison.newTypeParameter, undefined)
-    }
-    return reliable
-  })
-  if (!comparable.length) return
-
   const groups = new Map<
     number,
     {
@@ -293,7 +297,7 @@ export function prepareTypeParameterDefaultComparisons(
       comparisons: DefaultComparison[]
     }
   >()
-  for (const comparison of comparable) {
+  for (const comparison of pending) {
     const parameters = (
       comparison.newDeclaration.parent as ts.Node & {
         typeParameters?: ts.NodeArray<ts.TypeParameterDeclaration>
@@ -365,12 +369,7 @@ export function prepareTypeParameterDefaultComparisons(
     for (const declaration of declarations.values()) {
       probes.set(declaration.name.text, declaration)
     }
-    const diagnostics = [
-      ...comparisonProgram.getSyntacticDiagnostics(comparisonSource),
-      ...comparisonProgram.getSemanticDiagnostics(comparisonSource),
-    ]
-
-    for (const comparison of comparable) {
+    for (const comparison of pending) {
       const shift = insertions
         .filter(({ offset }) => offset < comparison.newDeclaration.getStart())
         .reduce((total, { text }) => total + text.length, 0)
@@ -383,22 +382,17 @@ export function prepareTypeParameterDefaultComparisons(
         continue
       }
       if (
-        diagnosticTouches(
-          diagnostics,
-          currentDeclaration.default,
-          comparisonSource,
-        ) ||
-        diagnosticTouches(
-          diagnostics,
-          previousDeclaration.default,
-          comparisonSource,
-        ) ||
         !referencedDeclarationsUnchanged(
           comparison.oldDeclaration.default!,
           previousDeclaration.default,
           oldAnalysis.checker,
           checker,
+          oldSource,
+          comparisonSource,
           tsModule,
+        ) ||
+        referencedIdentifiers(currentDeclaration.default, tsModule).some(
+          (identifier) => checker.getSymbolAtLocation(identifier) === undefined,
         )
       ) {
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)
@@ -418,7 +412,7 @@ export function prepareTypeParameterDefaultComparisons(
       )
     }
   } catch {
-    for (const { newTypeParameter } of comparable) {
+    for (const { newTypeParameter } of pending) {
       defaultComparisonResults.set(newTypeParameter, undefined)
     }
   }
@@ -429,6 +423,158 @@ export function typeParameterDefaultsEquivalent(
   typeParameter: TypeParameterInfo,
 ): boolean | undefined {
   return defaultComparisonResults.get(typeParameter)
+}
+
+function prepareEffectiveVariances(
+  analysis: ModuleAnalysisWithTypes,
+  comparisons: VarianceComparison[],
+  tsModule: typeof ts,
+): void {
+  if (!comparisons.length) return
+
+  const probeFilename = '__api-extractor-tools-variance-probes.ts'
+  const modulePath = analysis.filename
+    .replace(/\\/g, '/')
+    .replace(/^(?!\.)/, './')
+    .replace(/(?:\.d)?\.[cm]?ts$/i, '')
+  const probeSource = `import type * as Public from ${JSON.stringify(modulePath)};\n${comparisons
+    .flatMap(({ node, typeParameterIndex }, probeIndex) => {
+      const argumentsFor = (type: string) =>
+        node.typeInfo
+          .typeParameters!.map((_, index) =>
+            index === typeParameterIndex ? type : 'any',
+          )
+          .join(', ')
+      return [
+        `type __ApiExtractorToolsVarianceNarrow${probeIndex} = Public.${node.path}<${argumentsFor('"a"')}>;`,
+        `type __ApiExtractorToolsVarianceWide${probeIndex} = Public.${node.path}<${argumentsFor('string')}>;`,
+      ]
+    })
+    .join('\n')}`
+  const sourceFiles = new Map(
+    analysis.program
+      .getSourceFiles()
+      .map((sourceFile) => [sourceFile.fileName, sourceFile.text]),
+  )
+  sourceFiles.set(probeFilename, probeSource)
+  const compilerHost: ts.CompilerHost = {
+    getSourceFile: (fileName, languageVersion) => {
+      const source = sourceFiles.get(fileName)
+      return source === undefined
+        ? undefined
+        : tsModule.createSourceFile(fileName, source, languageVersion)
+    },
+    getDefaultLibFileName: () =>
+      tsModule.getDefaultLibFileName(analysis.program.getCompilerOptions()),
+    writeFile: () => {},
+    getCurrentDirectory: () => '/',
+    getCanonicalFileName: (fileName) => fileName,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => '\n',
+    fileExists: (fileName) => sourceFiles.has(fileName),
+    readFile: (fileName) => sourceFiles.get(fileName),
+    directoryExists: () => true,
+    getDirectories: () => [],
+  }
+
+  try {
+    const program = tsModule.createProgram(
+      [...analysis.program.getRootFileNames(), probeFilename],
+      analysis.program.getCompilerOptions(),
+      compilerHost,
+    )
+    const probeFile = program.getSourceFile(probeFilename)
+    if (!probeFile) return
+    const checker = program.getTypeChecker()
+    const aliases = new Map<string, ts.TypeAliasDeclaration>()
+    for (const statement of probeFile.statements) {
+      if (tsModule.isTypeAliasDeclaration(statement)) {
+        aliases.set(statement.name.text, statement)
+      }
+    }
+    for (const [
+      probeIndex,
+      { node, typeParameterIndex },
+    ] of comparisons.entries()) {
+      const narrowDeclaration = aliases.get(
+        `__ApiExtractorToolsVarianceNarrow${probeIndex}`,
+      )
+      const wideDeclaration = aliases.get(
+        `__ApiExtractorToolsVarianceWide${probeIndex}`,
+      )
+      if (!narrowDeclaration || !wideDeclaration) continue
+      const narrow = checker.getTypeFromTypeNode(narrowDeclaration.type)
+      const wide = checker.getTypeFromTypeNode(wideDeclaration.type)
+      if (
+        narrow.flags & tsModule.TypeFlags.Any ||
+        wide.flags & tsModule.TypeFlags.Any
+      ) {
+        continue
+      }
+      const narrowToWide = checker.isTypeAssignableTo(narrow, wide)
+      const wideToNarrow = checker.isTypeAssignableTo(wide, narrow)
+      node.typeInfo.typeParameters![typeParameterIndex]!.effectiveVariance =
+        narrowToWide
+          ? wideToNarrow
+            ? 'bivariant'
+            : 'out'
+          : wideToNarrow
+            ? 'in'
+            : 'in-out'
+    }
+  } catch {
+    // Leave the effective variance unset when a probe cannot be resolved.
+  }
+}
+
+/** Prepares variance comparisons only where an annotation changed. */
+export function prepareTypeParameterVarianceComparisons(
+  oldAnalysis: ModuleAnalysisWithTypes,
+  newAnalysis: ModuleAnalysisWithTypes,
+): void {
+  const tsModule = programTypeScriptModules.get(newAnalysis.program)
+  if (
+    !tsModule ||
+    tsModule !== programTypeScriptModules.get(oldAnalysis.program)
+  ) {
+    return
+  }
+  const oldComparisons: VarianceComparison[] = []
+  const newComparisons: VarianceComparison[] = []
+  for (const [path, oldNode] of oldAnalysis.nodes) {
+    const newNode = newAnalysis.nodes.get(path)
+    if (!newNode) continue
+    if (
+      !['interface', 'type-alias', 'class'].includes(oldNode.kind) ||
+      oldNode.kind !== newNode.kind ||
+      !/^(?:[A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)*$/.test(path)
+    ) {
+      continue
+    }
+    const newParameters = newNode.typeInfo.typeParameters ?? []
+    for (const [oldIndex, oldParameter] of (
+      oldNode.typeInfo.typeParameters ?? []
+    ).entries()) {
+      const newIndex = newParameters.findIndex(
+        ({ name }) => name === oldParameter.name,
+      )
+      if (newIndex < 0) continue
+      const newParameter = newParameters[newIndex]!
+      if (oldParameter.variance === newParameter.variance) continue
+      if (oldParameter.variance) {
+        oldParameter.effectiveVariance = oldParameter.variance
+      } else {
+        oldComparisons.push({ node: oldNode, typeParameterIndex: oldIndex })
+      }
+      if (newParameter.variance) {
+        newParameter.effectiveVariance = newParameter.variance
+      } else {
+        newComparisons.push({ node: newNode, typeParameterIndex: newIndex })
+      }
+    }
+  }
+  prepareEffectiveVariances(oldAnalysis, oldComparisons, tsModule)
+  prepareEffectiveVariances(newAnalysis, newComparisons, tsModule)
 }
 
 /**
@@ -621,51 +767,6 @@ export function parseModuleWithTypes(
   // First, get the basic AST analysis
   const basicAnalysis = parseModule(source, options)
 
-  const varianceProbes = [...basicAnalysis.nodes.values()]
-    .filter(
-      (node) =>
-        (node.kind === 'interface' ||
-          node.kind === 'type-alias' ||
-          node.kind === 'class') &&
-        node.typeInfo.typeParameters?.length &&
-        /^(?:[A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)*$/.test(node.path),
-    )
-    .flatMap((node, nodeIndex) =>
-      node.typeInfo.typeParameters!.map((_, typeParameterIndex) => {
-        const prefix = `__apiExtractorToolsVariance${nodeIndex}_${typeParameterIndex}`
-        const typeArguments = node.typeInfo.typeParameters!.map((__, index) =>
-          index === typeParameterIndex ? 'TYPE' : 'any',
-        )
-        return {
-          node,
-          typeParameterIndex,
-          narrowName: `${prefix}Narrow`,
-          wideName: `${prefix}Wide`,
-          narrowToWideName: `${prefix}NarrowToWide`,
-          wideToNarrowName: `${prefix}WideToNarrow`,
-          narrow: `declare const ${prefix}Narrow: Public.${node.path}<${typeArguments.join(', ').replace('TYPE', '"a"')}>;`,
-          wide: `declare const ${prefix}Wide: Public.${node.path}<${typeArguments.join(', ').replace('TYPE', 'string')}>;`,
-          narrowToWide: `const ${prefix}NarrowToWide: typeof ${prefix}Wide = ${prefix}Narrow;`,
-          wideToNarrow: `const ${prefix}WideToNarrow: typeof ${prefix}Narrow = ${prefix}Wide;`,
-        }
-      }),
-    )
-  const probeFilename = '__api-extractor-tools-variance-probes.ts'
-  const modulePath = filename
-    .replace(/\\/g, '/')
-    .replace(/^(?!\.)/, './')
-    .replace(/(?:\.d)?\.[cm]?ts$/i, '')
-  const probeSource = varianceProbes.length
-    ? `import type * as Public from ${JSON.stringify(modulePath)};\n${varianceProbes
-        .flatMap(({ narrow, wide, narrowToWide, wideToNarrow }) => [
-          narrow,
-          wide,
-          narrowToWide,
-          wideToNarrow,
-        ])
-        .join('\n')}`
-    : undefined
-
   // Create a TypeScript program for type resolution
   const toVirtualPath = (path: string) =>
     tsModule.resolveTripleslashReference(path, '/input.d.ts')
@@ -675,9 +776,6 @@ export function parseModuleWithTypes(
     [toVirtualPath(libPath), virtualLib],
     [sourcePath, source],
   ])
-  if (probeSource !== undefined) {
-    files.set(toVirtualPath(probeFilename), probeSource)
-  }
 
   const compilerHost: ts.CompilerHost = {
     getSourceFile: (fileName, languageVersion) => {
@@ -704,7 +802,7 @@ export function parseModuleWithTypes(
   }
 
   const program = tsModule.createProgram(
-    probeSource === undefined ? [filename] : [filename, probeFilename],
+    [filename],
     {
       target: tsModule.ScriptTarget.Latest,
       module: tsModule.ModuleKind.ESNext,
@@ -730,43 +828,6 @@ export function parseModuleWithTypes(
       tsModule,
     )
 
-    const probeFile = program.getSourceFile(probeFilename)
-    if (probeFile) {
-      const assignments = new Map<string, ts.VariableStatement>()
-      for (const statement of probeFile.statements) {
-        if (!tsModule.isVariableStatement(statement)) continue
-        const name = statement.declarationList.declarations[0]?.name
-        if (name && tsModule.isIdentifier(name)) {
-          assignments.set(name.text, statement)
-        }
-      }
-      const diagnostics = program.getSemanticDiagnostics(probeFile)
-      const assignmentFails = (name: string) => {
-        const statement = assignments.get(name)
-        return (
-          statement === undefined ||
-          diagnostics.some(
-            ({ start }) =>
-              start !== undefined &&
-              start >= statement.getStart(probeFile) &&
-              start < statement.getEnd(),
-          )
-        )
-      }
-      for (const probe of varianceProbes) {
-        const narrowToWide = !assignmentFails(probe.narrowToWideName)
-        const wideToNarrow = !assignmentFails(probe.wideToNarrowName)
-        probe.node.typeInfo.typeParameters![
-          probe.typeParameterIndex
-        ]!.effectiveVariance = narrowToWide
-          ? wideToNarrow
-            ? 'bivariant'
-            : 'out'
-          : wideToNarrow
-            ? 'in'
-            : 'in-out'
-      }
-    }
     for (const [key, node] of basicAnalysis.nodes) {
       if (!node.parent && node.kind === 'namespace') {
         basicAnalysis.nodes.set(key, rebaseExport(node, node.name))

@@ -1740,6 +1740,52 @@ const preservedRatingFixtures: Array<
 > = [
   ...(['interface', 'type alias', 'class'] as const).map(
     (kind): [string, string[], string, string] => {
+      const shape = (defaultType: string) =>
+        kind === 'interface'
+          ? `export interface Shape<T = ${defaultType}> { readonly value: T }`
+          : kind === 'type alias'
+            ? `export type Shape<T = ${defaultType}> = { readonly value: T }`
+            : `export declare class Shape<T = ${defaultType}> { readonly value: T }`
+      return [
+        `${kind} default ignores a changed transitive private alias`,
+        [
+          `export {}; type B = { x: string; y: number }; type A = B; ${shape('A')}`,
+          `export {}; type B = number; type A = B; ${shape('{ y: number; x: string }')}`,
+        ],
+        'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.value.x',
+        'minor',
+      ]
+    },
+  ),
+  [
+    'typeof default ignores a changed transitive private alias',
+    [
+      'export {}; type B = { x: string; y: number }; declare const value: B; export interface Shape<T = typeof value> { readonly result: T }',
+      'export {}; type B = number; declare const value: B; export interface Shape<T = { y: number; x: string }> { readonly result: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.result.x',
+    'minor',
+  ],
+  [
+    'equivalent default ignores an escaped probe-name decoy',
+    [
+      'export {}; export interface Shape<T = { "x": string; "y": number }> { readonly value: T } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault0 = number> {}',
+      'export {}; export interface Shape<T = { "y": number; "x": string }> { readonly value: T } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault0 = number> {}',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const value: string = shape.value.x',
+    'minor',
+  ],
+  [
+    'equivalent defaults ignore an escaped decoy beside a second parameter',
+    [
+      'export {}; export interface Shape<T = { "x": string; "y": number }, U = { "a": string; "b": number },> { readonly value: [T, U] } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault1 = number> {}',
+      'export {}; export interface Shape<T = { "y": number; "x": string }, U = { "b": number; "a": string },> { readonly value: [T, U] } interface Decoy<\\u005f_ApiExtractorToolsPreviousDefault1 = number> {}',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const x: string = shape.value[0].x; const a: string = shape.value[1].a',
+    'minor',
+  ],
+  ...(['interface', 'type alias', 'class'] as const).map(
+    (kind): [string, string[], string, string] => {
       const declaration = (aliasType: string, defaultType: string) => {
         const shape =
           kind === 'interface'
@@ -2263,6 +2309,76 @@ it(
     expect(result.releaseType).toBe('minor')
     expect(programCount).toBeLessThanOrEqual(3)
     expect(duration).toBeLessThan(10_000)
+  },
+)
+
+it('does not create variance probe files when annotations are unchanged', () => {
+  let varianceProbeFiles = 0
+  const instrumentedTs = Object.create(ts, {
+    createSourceFile: {
+      value: (...args: Parameters<typeof ts.createSourceFile>) => {
+        if (args[0].includes('__api-extractor-tools-variance-probes')) {
+          varianceProbeFiles++
+        }
+        return Reflect.apply(ts.createSourceFile, ts, args)
+      },
+    },
+  }) as typeof ts
+  const declaration = (defaultType: string) =>
+    `type Text = string; ${Array.from(
+      { length: 25 },
+      (_, index) =>
+        `export interface Shape${index}<T = ${defaultType}> { readonly value: T }`,
+    ).join('\n')}`
+
+  analyzeChanges(declaration('Text'), declaration('string'), instrumentedTs)
+
+  expect(varianceProbeFiles).toBe(0)
+})
+
+it(
+  'checks an unresolved default probe without whole-file diagnostics',
+  { timeout: 20_000 },
+  () => {
+    let semanticDiagnosticRequests = 0
+    const instrumentedTs = Object.create(ts, {
+      createProgram: {
+        value: (...args: Parameters<typeof ts.createProgram>) => {
+          const program = Reflect.apply(ts.createProgram, ts, args)
+          return Object.create(program, {
+            getSemanticDiagnostics: {
+              value: (
+                ...diagnosticArgs: Parameters<
+                  typeof program.getSemanticDiagnostics
+                >
+              ) => {
+                semanticDiagnosticRequests++
+                return program.getSemanticDiagnostics(...diagnosticArgs)
+              },
+            },
+          }) as ts.Program
+        },
+      },
+    }) as typeof ts
+    const prefix = `
+      export {};
+      type Without<A, B> = A extends B ? never : A;
+      type Permutations<A, B = A> = [A] extends [never]
+        ? []
+        : B extends B
+          ? [B, ...Permutations<Without<A, B>>]
+          : never;
+      type Check<T extends [number, number, number, number, number, number, number, number]> = T;
+      type Checked = Check<Permutations<0 | 1 | 2 | 3 | 4 | 5 | 6 | 7>>;
+    `
+    const result = analyzeChanges(
+      `${prefix} type Old = { "x": string; "y": number }; export declare function read<T = Old>(): T;`,
+      `${prefix} export declare function read<T = { "y": number; "x": string }>(): T;`,
+      instrumentedTs,
+    )
+
+    expect(result.releaseType).toBe('major')
+    expect(semanticDiagnosticRequests).toBe(0)
   },
 )
 
