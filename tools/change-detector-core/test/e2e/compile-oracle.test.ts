@@ -84,6 +84,14 @@ function genericConsumer(
 
 const breakingGenericFixtures: Fixture[] = [
   [
+    'indexed namespace default changes to an incompatible object',
+    [
+      'export {}; declare namespace Defaults { const options: { path: string } } declare namespace Defaults { const version: string } export interface Shape<T = (typeof Defaults)["options"]> { readonly value: T }',
+      'export {}; declare namespace Defaults { const options: { path: string } } declare namespace Defaults { const version: string } export interface Shape<T = { url: string }> { readonly value: T }',
+    ],
+    'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+  ],
+  [
     'covariant type parameter becomes explicitly invariant',
     [
       'export interface Shape<out T> { readonly value: T }',
@@ -1765,6 +1773,39 @@ const compatibleFixtures: Fixture[] = [
 const preservedRatingFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  ...(
+    [
+      [
+        'indexed namespace member',
+        (field: string) =>
+          `declare namespace Defaults { const options: { ${field}: string } }`,
+        '(typeof Defaults)["options"]',
+      ],
+      [
+        'namespace-merged class instance',
+        (field: string) => `declare class Defaults { ${field}: string }`,
+        'Defaults',
+      ],
+      [
+        'indexed static member of a namespace-merged class',
+        (field: string) =>
+          `declare class Defaults { static options: { ${field}: string } }`,
+        '(typeof Defaults)["options"]',
+      ],
+    ] as const
+  ).map(([name, setup, oldDefault]): [string, string[], string, string] => {
+    const prefix = (field: string) =>
+      `export {}; ${setup(field)} declare namespace Defaults { const version: string }`
+    return [
+      `default migration from a changed ${name} preserves the old shape`,
+      [
+        `${prefix('path')} export interface Shape<T = ${oldDefault}> { readonly value: T }`,
+        `${prefix('url')} interface LegacyOptions { path: string } export interface Shape<T = LegacyOptions> { readonly value: T }`,
+      ],
+      'import { Shape } from "./api"; declare const shape: Shape; const path: string = shape.value.path',
+      'minor',
+    ]
+  }),
   ...(['interface', 'type alias', 'class'] as const).map(
     (kind): [string, string[], string, string] => {
       const shape = (defaultType: string) =>

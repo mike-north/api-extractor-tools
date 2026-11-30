@@ -45,7 +45,7 @@ const programTypeScriptModules = new WeakMap<ts.Program, typeof ts>()
 interface DefaultComparison {
   oldTypeParameter: TypeParameterInfo
   newTypeParameter: TypeParameterInfo
-  oldDeclaration: ts.TypeParameterDeclaration
+  oldRendering: string
   newDeclaration: ts.TypeParameterDeclaration
   probeName: string
 }
@@ -54,13 +54,6 @@ interface VarianceComparison {
   node: AnalyzableNode
   typeParameterIndex: number
 }
-
-interface SymbolComparison {
-  state: boolean | 'visiting'
-  dependents: Set<SymbolComparison>
-}
-
-type SymbolComparisonMemo = Map<ts.Symbol, Map<ts.Symbol, SymbolComparison>>
 
 function typeParameterDeclarations(
   sourceFile: ts.SourceFile,
@@ -77,204 +70,113 @@ function typeParameterDeclarations(
   return declarations
 }
 
-function renderedDefault(
-  declaration: ts.TypeParameterDeclaration,
+/** Renders a resolved type, including members that TypeScript prints by name. */
+function resolvedTypeRenderer(
   checker: ts.TypeChecker,
+  source: ts.SourceFile,
   tsModule: typeof ts,
-): string | undefined {
-  return declaration.default
-    ? checker.typeToString(
-        checker.getTypeFromTypeNode(declaration.default),
-        undefined,
-        tsModule.TypeFormatFlags.NoTruncation |
-          tsModule.TypeFormatFlags.InTypeAlias,
+): (type: ts.Type) => string | undefined {
+  const printer = tsModule.createPrinter()
+  const flags =
+    tsModule.NodeBuilderFlags.NoTruncation |
+    tsModule.NodeBuilderFlags.InTypeAlias |
+    tsModule.NodeBuilderFlags.UseFullyQualifiedType
+  const cache = new Map<ts.Type, string | undefined>()
+
+  return (root) => {
+    if (cache.has(root)) return cache.get(root)
+
+    const seen = new Map<ts.Type, number>()
+    const parts: unknown[] = []
+    const render = (node: ts.Node | undefined): boolean => {
+      if (!node) return false
+      const text = printer.printNode(
+        tsModule.EmitHint.Unspecified,
+        node,
+        source,
       )
-    : undefined
-}
-
-function referencedIdentifiers(
-  node: ts.Node,
-  tsModule: typeof ts,
-): ts.Identifier[] {
-  const identifiers: ts.Identifier[] = []
-  const visit = (child: ts.Node): void => {
-    if (tsModule.isQualifiedName(child)) {
-      visit(child.left)
-      identifiers.push(child.right)
-      return
-    }
-    if (tsModule.isPropertyAccessExpression(child)) {
-      visit(child.expression)
-      if (tsModule.isIdentifier(child.name)) identifiers.push(child.name)
-      return
-    }
-    if (tsModule.isIdentifier(child)) identifiers.push(child)
-    tsModule.forEachChild(child, visit)
-  }
-  visit(node)
-  return identifiers
-}
-
-function symbolTypeRendering(
-  symbol: ts.Symbol,
-  checker: ts.TypeChecker,
-  tsModule: typeof ts,
-): string | undefined {
-  try {
-    const resolved =
-      symbol.flags & tsModule.SymbolFlags.Alias
-        ? checker.getAliasedSymbol(symbol)
-        : symbol
-    const declaration = resolved.getDeclarations()?.[0]
-    if (!declaration) return undefined
-    const type =
-      resolved.flags & tsModule.SymbolFlags.Type
-        ? checker.getDeclaredTypeOfSymbol(resolved)
-        : checker.getTypeOfSymbolAtLocation(resolved, declaration)
-    return checker.typeToString(
-      type,
-      declaration,
-      tsModule.TypeFormatFlags.NoTruncation |
-        tsModule.TypeFormatFlags.InTypeAlias,
-    )
-  } catch {
-    return undefined
-  }
-}
-
-function referencedDeclarationsUnchanged(
-  oldDefault: ts.TypeNode,
-  newDefault: ts.TypeNode,
-  oldChecker: ts.TypeChecker,
-  newChecker: ts.TypeChecker,
-  oldSource: ts.SourceFile,
-  newSource: ts.SourceFile,
-  tsModule: typeof ts,
-  comparedSymbols: SymbolComparisonMemo,
-): boolean {
-  const comparisonStack: SymbolComparison[] = []
-  const markChanged = (comparison: SymbolComparison): void => {
-    if (comparison.state === false) return
-    comparison.state = false
-    for (const dependent of comparison.dependents) markChanged(dependent)
-  }
-
-  const compareNodes = (oldNode: ts.Node, newNode: ts.Node): boolean => {
-    const oldIdentifiers = referencedIdentifiers(oldNode, tsModule)
-    const newIdentifiers = referencedIdentifiers(newNode, tsModule)
-    return (
-      oldIdentifiers.length === newIdentifiers.length &&
-      oldIdentifiers.every((oldIdentifier, index) => {
-        const newIdentifier = newIdentifiers[index]
-        if (!newIdentifier || oldIdentifier.text !== newIdentifier.text) {
-          return false
-        }
-        const oldSymbol = oldChecker.getSymbolAtLocation(oldIdentifier)
-        const newSymbol = newChecker.getSymbolAtLocation(newIdentifier)
-        return (
-          oldSymbol !== undefined &&
-          newSymbol !== undefined &&
-          compareSymbols(oldSymbol, newSymbol)
+      // The compiler can emit elision comments even with NoTruncation.
+      if (
+        /\/\*\s*(?:unresolved|elided|\.\.\. \d+ more elided \.\.\.)\s*\*\//.test(
+          text,
         )
-      })
-    )
-  }
-
-  const compareSymbols = (
-    oldSymbol: ts.Symbol,
-    newSymbol: ts.Symbol,
-  ): boolean => {
-    let comparisons = comparedSymbols.get(oldSymbol)
-    const previous = comparisons?.get(newSymbol)
-    if (previous !== undefined) {
-      const dependent = comparisonStack.at(-1)
-      if (dependent && dependent !== previous)
-        previous.dependents.add(dependent)
-      return previous.state === 'visiting' ? true : previous.state
-    }
-    if (!comparisons) {
-      comparisons = new Map()
-      comparedSymbols.set(oldSymbol, comparisons)
-    }
-    const comparison: SymbolComparison = {
-      state: 'visiting',
-      dependents: new Set(),
-    }
-    comparisons.set(newSymbol, comparison)
-    const dependent = comparisonStack.at(-1)
-    if (dependent) comparison.dependents.add(dependent)
-    comparisonStack.push(comparison)
-    const finish = (result: boolean) => {
-      comparisonStack.pop()
-      if (result) {
-        if (comparison.state === 'visiting') comparison.state = true
-      } else {
-        markChanged(comparison)
+      ) {
+        return false
       }
-      return comparison.state === true
+      parts.push(text)
+      return true
     }
-
-    const oldIsModule = Boolean(oldSymbol.flags & tsModule.SymbolFlags.Module)
-    const newIsModule = Boolean(newSymbol.flags & tsModule.SymbolFlags.Module)
-    if (oldIsModule || newIsModule) {
-      const declarationKeys = (symbol: ts.Symbol) =>
-        (symbol.getDeclarations() ?? [])
-          .map((declaration) => {
-            const name = tsModule.getNameOfDeclaration(declaration)
-            return `${declaration.kind}:${name?.getText() ?? ''}`
-          })
-          .sort()
-      const oldDeclarations = declarationKeys(oldSymbol)
-      const newDeclarations = declarationKeys(newSymbol)
-      return finish(
-        oldIsModule === newIsModule &&
-          oldDeclarations.length > 0 &&
-          oldDeclarations.length === newDeclarations.length &&
-          oldDeclarations.every(
-            (declaration, index) => declaration === newDeclarations[index],
-          ),
-      )
-    }
-
-    const withText = (symbol: ts.Symbol) =>
-      (symbol.getDeclarations() ?? [])
-        .map((declaration) => ({ declaration, text: declaration.getText() }))
-        .sort((left, right) => left.text.localeCompare(right.text))
-    const oldDeclarations = withText(oldSymbol)
-    const newDeclarations = withText(newSymbol)
-    if (
-      !oldDeclarations.length ||
-      oldDeclarations.length !== newDeclarations.length
-    ) {
-      return finish(false)
-    }
-
-    const sameDeclarations = oldDeclarations.every(
-      ({ text }, index) => text === newDeclarations[index]?.text,
-    )
-    if (!sameDeclarations) {
-      const oldRendering = symbolTypeRendering(oldSymbol, oldChecker, tsModule)
-      const newRendering = symbolTypeRendering(newSymbol, newChecker, tsModule)
-      if (oldRendering === undefined || oldRendering !== newRendering) {
-        return finish(false)
+    const visit = (type: ts.Type): boolean => {
+      if (
+        type.flags & tsModule.TypeFlags.Any &&
+        type !== checker.getAnyType()
+      ) {
+        return false
       }
-    }
+      const id = seen.get(type)
+      if (id !== undefined) {
+        parts.push(id)
+        return true
+      }
+      seen.set(type, seen.size)
 
-    return finish(
-      oldDeclarations.every(({ declaration }, index) => {
-        const newDeclaration = newDeclarations[index]!.declaration
-        if (
-          declaration.getSourceFile() !== oldSource ||
-          newDeclaration.getSourceFile() !== newSource
-        ) {
-          return true
+      if (!render(checker.typeToTypeNode(type, undefined, flags))) return false
+      if (type.isUnionOrIntersection()) return type.types.every(visit)
+      if (!(type.flags & tsModule.TypeFlags.Object)) return true
+
+      for (const member of type.getProperties()) {
+        parts.push([
+          member.getName(),
+          member.flags & tsModule.SymbolFlags.Optional,
+          member.valueDeclaration &&
+            tsModule.getCombinedModifierFlags(member.valueDeclaration),
+        ])
+        if (!visit(checker.getTypeOfSymbol(member))) return false
+      }
+      for (const index of checker.getIndexInfosOfType(type)) {
+        parts.push(index.isReadonly)
+        if (!visit(index.keyType) || !visit(index.type)) return false
+      }
+      for (const kind of [
+        tsModule.SignatureKind.Call,
+        tsModule.SignatureKind.Construct,
+      ]) {
+        const nodeKind =
+          kind === tsModule.SignatureKind.Call
+            ? tsModule.SyntaxKind.CallSignature
+            : tsModule.SyntaxKind.ConstructSignature
+        for (const signature of checker.getSignaturesOfType(type, kind)) {
+          if (
+            !render(
+              checker.signatureToSignatureDeclaration(
+                signature,
+                nodeKind,
+                undefined,
+                flags,
+              ),
+            ) ||
+            !signature
+              .getParameters()
+              .every((parameter) =>
+                visit(checker.getTypeOfSymbol(parameter)),
+              ) ||
+            !visit(signature.getReturnType())
+          )
+            return false
         }
-        return compareNodes(declaration, newDeclaration)
-      }),
-    )
-  }
+      }
+      return true
+    }
 
-  return compareNodes(oldDefault, newDefault)
+    let rendered: string | undefined
+    try {
+      if (visit(root)) rendered = JSON.stringify(parts)
+    } catch {
+      // An incomplete rendering cannot establish that the copied type is stable.
+    }
+    cache.set(root, rendered)
+    return rendered
+  }
 }
 
 /** Prepares semantic default comparisons using at most one additional program. */
@@ -295,6 +197,16 @@ export function prepareTypeParameterDefaultComparisons(
 
   const oldDeclarations = typeParameterDeclarations(oldSource, tsModule)
   const newDeclarations = typeParameterDeclarations(newSource, tsModule)
+  const renderOld = resolvedTypeRenderer(
+    oldAnalysis.checker,
+    oldSource,
+    tsModule,
+  )
+  const renderNew = resolvedTypeRenderer(
+    newAnalysis.checker,
+    newSource,
+    tsModule,
+  )
   const pending: DefaultComparison[] = []
   const seen = new Set<TypeParameterInfo>()
   const usedNames = new Set<string>()
@@ -326,6 +238,7 @@ export function prepareTypeParameterDefaultComparisons(
         continue
       }
       seen.add(newTypeParameter)
+      defaultComparisonResults.delete(newTypeParameter)
       const oldDeclaration = oldDeclarations.get(
         oldTypeParameter.location.start.offset,
       )
@@ -333,17 +246,15 @@ export function prepareTypeParameterDefaultComparisons(
         newTypeParameter.location.start.offset,
       )
       if (!oldDeclaration?.default || !newDeclaration?.default) continue
-      const oldRendering = renderedDefault(
-        oldDeclaration,
-        oldAnalysis.checker,
-        tsModule,
+      const oldRendering = renderOld(
+        oldAnalysis.checker.getTypeFromTypeNode(oldDeclaration.default),
       )
-      const newRendering = renderedDefault(
-        newDeclaration,
-        newAnalysis.checker,
-        tsModule,
+      if (oldRendering === undefined) continue
+      const newRendering = renderNew(
+        newAnalysis.checker.getTypeFromTypeNode(newDeclaration.default),
       )
-      if (oldRendering !== undefined && oldRendering === newRendering) {
+      if (newRendering === undefined) continue
+      if (oldRendering === newRendering) {
         defaultComparisonResults.set(newTypeParameter, true)
         continue
       }
@@ -354,7 +265,7 @@ export function prepareTypeParameterDefaultComparisons(
       pending.push({
         oldTypeParameter,
         newTypeParameter,
-        oldDeclaration,
+        oldRendering,
         newDeclaration,
         probeName,
       })
@@ -436,9 +347,13 @@ export function prepareTypeParameterDefaultComparisons(
     const comparisonSource = comparisonProgram.getSourceFile(newSource.fileName)
     if (!comparisonSource) return
     const checker = comparisonProgram.getTypeChecker()
+    const renderProbe = resolvedTypeRenderer(
+      checker,
+      comparisonSource,
+      tsModule,
+    )
     const declarations = typeParameterDeclarations(comparisonSource, tsModule)
     const probes = new Map<string, ts.TypeParameterDeclaration>()
-    const comparedSymbols: SymbolComparisonMemo = new Map()
     for (const declaration of declarations.values()) {
       probes.set(declaration.name.text, declaration)
     }
@@ -454,31 +369,19 @@ export function prepareTypeParameterDefaultComparisons(
         defaultComparisonResults.set(comparison.newTypeParameter, undefined)
         continue
       }
-      if (
-        !referencedDeclarationsUnchanged(
-          comparison.oldDeclaration.default!,
-          previousDeclaration.default,
-          oldAnalysis.checker,
-          checker,
-          oldSource,
-          comparisonSource,
-          tsModule,
-          comparedSymbols,
-        ) ||
-        referencedIdentifiers(currentDeclaration.default, tsModule).some(
-          (identifier) => checker.getSymbolAtLocation(identifier) === undefined,
-        )
-      ) {
-        defaultComparisonResults.set(comparison.newTypeParameter, undefined)
-        continue
-      }
-
       const currentType = checker.getTypeFromTypeNode(
         currentDeclaration.default,
       )
       const previousType = checker.getTypeFromTypeNode(
         previousDeclaration.default,
       )
+      if (
+        renderProbe(previousType) !== comparison.oldRendering ||
+        renderProbe(currentType) === undefined
+      ) {
+        defaultComparisonResults.set(comparison.newTypeParameter, undefined)
+        continue
+      }
       defaultComparisonResults.set(
         comparison.newTypeParameter,
         checker.isTypeAssignableTo(currentType, previousType) &&
