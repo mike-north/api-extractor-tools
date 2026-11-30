@@ -30,6 +30,7 @@ import { sameDeclarationSpelling } from './member-syntax.js'
 import {
   prepareTypeParameterDefaultComparisons,
   prepareTypeParameterVarianceComparisons,
+  typeParameterDefaultsEquivalent,
 } from '../parser/core.js'
 import {
   changesBelowLimit,
@@ -40,7 +41,7 @@ import {
 function comparisonRoots(
   analysis: ModuleAnalysisWithTypes,
   referenced: ReadonlyMap<string, DeclarationReference>,
-  sharedPrivateNamespaces: ReadonlySet<string>,
+  retiredPrivateNamespaces: ReadonlySet<string>,
 ) {
   const roots = new Map(analysis.exports)
   const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
@@ -61,7 +62,7 @@ function comparisonRoots(
       (node.kind !== 'namespace' ||
         assignmentTarget ||
         ambientExternalModule ||
-        sharedPrivateNamespaces.has(name))
+        !retiredPrivateNamespaces.has(name))
     ) {
       let key = name
       while (roots.has(key)) key = `\0${key}`
@@ -100,6 +101,7 @@ interface DeclarationReference {
   whole: boolean
   paths: Map<string, IndexedAccessKey[]>
   declaration?: ts.InterfaceDeclaration
+  untrusted: boolean
 }
 
 interface IndexedAccessKey {
@@ -109,8 +111,58 @@ interface IndexedAccessKey {
   display: string
 }
 
+function equivalentOldDefaultNodes(
+  oldAnalysis: ModuleAnalysisWithTypes,
+  newAnalysis: ModuleAnalysisWithTypes,
+): Set<string> {
+  const trusted = new Set<string>()
+  const source = oldAnalysis.program?.getSourceFile(oldAnalysis.filename)
+  if (!source) return trusted
+
+  const declarations = new Map<number, ts.TypeParameterDeclaration>()
+  const collect = (node: ts.Node): void => {
+    if (ts.isTypeParameterDeclaration(node)) {
+      declarations.set(node.getStart(source), node)
+    }
+    ts.forEachChild(node, collect)
+  }
+  collect(source)
+
+  for (const [path, oldNode] of oldAnalysis.nodes) {
+    const newNode = newAnalysis.nodes.get(path)
+    if (!newNode) continue
+    const newParameters = new Map(
+      (newNode.typeInfo.typeParameters ?? []).map((parameter) => [
+        parameter.name,
+        parameter,
+      ]),
+    )
+    for (const oldParameter of oldNode.typeInfo.typeParameters ?? []) {
+      const newParameter = newParameters.get(oldParameter.name)
+      if (
+        oldParameter.default === undefined ||
+        newParameter?.default === undefined ||
+        oldParameter.default === newParameter.default ||
+        typeParameterDefaultsEquivalent(newParameter) !== true
+      ) {
+        continue
+      }
+      const declaration = declarations.get(oldParameter.location.start.offset)
+      if (declaration?.default) {
+        trusted.add(
+          `${source.fileName}:${declaration.default.pos}:${declaration.default.end}`,
+        )
+      }
+    }
+  }
+  return trusted
+}
+
 /** Finds local declarations exposed through the types of public exports. */
-function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
+function referencedTopLevelDeclarations(
+  analysis: ModuleAnalysisWithTypes,
+  trustedRoots: ReadonlySet<string> = new Set(),
+) {
   const references = new Map<string, DeclarationReference>()
   if (!analysis.symbols || !analysis.checker) return references
   const exportedSymbols = Array.from(analysis.exports.keys()).flatMap(
@@ -126,18 +178,24 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
       ),
     ),
   )
-  const queue = exportedSymbols.flatMap(
-    (symbol) => symbol.getDeclarations() ?? [],
+  const queue: [ts.Declaration, boolean][] = exportedSymbols.flatMap((symbol) =>
+    (symbol.getDeclarations() ?? []).map(
+      (declaration): [ts.Declaration, boolean] => [declaration, false],
+    ),
   )
-  const seen = new Set<ts.Node>()
+  const seen = new Map<ts.Node, number>()
 
   while (queue.length) {
-    const declaration = queue.pop()!
-    if (seen.has(declaration)) continue
-    seen.add(declaration)
+    const [declaration, inheritedTrust] = queue.pop()!
+    const trustBit = inheritedTrust ? 1 : 2
+    if ((seen.get(declaration) ?? 0) & trustBit) continue
+    seen.set(declaration, (seen.get(declaration) ?? 0) | trustBit)
 
     const sourceFile = declaration.getSourceFile()
-    const visit = (node: ts.Node): void => {
+    const visit = (node: ts.Node, parentTrust: boolean): void => {
+      const trusted =
+        parentTrust ||
+        trustedRoots.has(`${sourceFile.fileName}:${node.pos}:${node.end}`)
       const member = node as ts.Node & {
         modifiers?: ts.NodeArray<ts.ModifierLike>
         name?: ts.Node
@@ -168,7 +226,9 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
           const current: DeclarationReference = references.get(name.text) ?? {
             whole: false,
             paths: new Map(),
+            untrusted: false,
           }
+          if (!trusted) current.untrusted = true
           if (ts.isInterfaceDeclaration(topLevel)) {
             current.declaration = topLevel
           }
@@ -188,15 +248,15 @@ function referencedTopLevelDeclarations(analysis: ModuleAnalysisWithTypes) {
               topLevel,
               path,
             )
-            if (selected) queue.push(selected)
+            if (selected) queue.push([selected, trusted])
           }
         } else {
-          queue.push(referenced)
+          queue.push([referenced, trusted])
         }
       }
-      for (const child of node.getChildren(sourceFile)) visit(child)
+      for (const child of node.getChildren(sourceFile)) visit(child, trusted)
     }
-    visit(declaration)
+    visit(declaration, inheritedTrust)
   }
 
   return references
@@ -432,14 +492,19 @@ export function diffModules(
   }
 
   // Compare namespace declarations even if they have no public export.
-  const oldReferences = referencedTopLevelDeclarations(oldAnalysis)
+  const oldReferences = referencedTopLevelDeclarations(
+    oldAnalysis,
+    equivalentOldDefaultNodes(oldAnalysis, newAnalysis),
+  )
   const newReferences = referencedTopLevelDeclarations(newAnalysis)
-  const sharedPrivateNamespaces = new Set(
-    [...oldReferences.keys()].filter((name) => newReferences.has(name)),
+  const retiredPrivateNamespaces = new Set(
+    [...oldReferences].flatMap(([name, reference]) =>
+      !reference.untrusted && !newReferences.has(name) ? [name] : [],
+    ),
   )
   const { matched, removed, added } = matchNodes(
-    comparisonRoots(oldAnalysis, oldReferences, sharedPrivateNamespaces),
-    comparisonRoots(newAnalysis, newReferences, sharedPrivateNamespaces),
+    comparisonRoots(oldAnalysis, oldReferences, retiredPrivateNamespaces),
+    comparisonRoots(newAnalysis, newReferences, retiredPrivateNamespaces),
   )
 
   // Detect renames among removed/added

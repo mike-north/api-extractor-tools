@@ -170,6 +170,38 @@ function genericConsumer(
 
 const breakingGenericFixtures: Fixture[] = [
   [
+    'an incompatible default removes its old private namespace',
+    [
+      'declare namespace Hidden { export interface V { run(): void } } export interface Shape<T = Hidden.V> { value: T }',
+      'export interface Shape<T = { other(): void }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const x: Shape; x.value.run()',
+  ],
+  [
+    'an incompatible default leaves a changed old private namespace',
+    [
+      'declare namespace Hidden { export interface V { run(): void } } export interface Shape<T = Hidden.V> { value: T }',
+      'declare namespace Hidden { export interface V { other(): void } } export interface Shape<T = { other(): void }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const x: Shape; x.value.run()',
+  ],
+  [
+    'an incompatible typeof default leaves a changed old private namespace',
+    [
+      'declare namespace Hidden { export const options: { run(): void } } export interface Shape<T = typeof Hidden.options> { value: T }',
+      'declare namespace Hidden { export const options: { other(): void } } export interface Shape<T = { other(): void }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const x: Shape; x.value.run()',
+  ],
+  [
+    'an incompatible indexed default leaves a changed old private namespace',
+    [
+      'declare namespace Hidden { export const options: { run(): void } } export interface Shape<T = (typeof Hidden)["options"]> { value: T }',
+      'declare namespace Hidden { export const options: { other(): void } } export interface Shape<T = { other(): void }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const x: Shape; x.value.run()',
+  ],
+  [
     'indexed namespace default changes to an incompatible object',
     [
       'export {}; declare namespace Defaults { const options: { path: string } } declare namespace Defaults { const version: string } export interface Shape<T = (typeof Defaults)["options"]> { readonly value: T }',
@@ -2904,6 +2936,15 @@ const compatibleFixtures: Fixture[] = [
 const preservedRatingFixtures: Array<
   [name: string, declarations: string[], consumer: string, releaseType: string]
 > = [
+  [
+    'an equivalent default retires its old private namespace',
+    [
+      'declare namespace Hidden { export const options: { run(): void } } export interface Shape<T = typeof Hidden.options> { value: T }',
+      'declare namespace Hidden { export const options: { other(): void } } export interface Shape<T = { run(): void }> { value: T }',
+    ],
+    'import { Shape } from "./api"; declare const x: Shape; x.value.run()',
+    'minor',
+  ],
   ...['T[]', '[T, T]'].map((argument): [string, string[], string, string] => [
     `a recursive Tree default expands to ${argument}`,
     recursiveDefault(argument),
