@@ -616,6 +616,86 @@ const fixtures: Fixture[] = [
   ],
 ]
 
+const nestedRemovalFixtures: Fixture[] = [
+  [
+    'anonymous default class loses a member',
+    pair((m) => `export default class { ${m} }`),
+    'import Client from "./api"; new Client().run()',
+  ],
+  [
+    'anonymous default abstract class loses a member',
+    pair(
+      (m) => `export default abstract class { ${m} }`,
+      'protected run(): void',
+    ),
+    'import Client from "./api"; abstract class Derived extends Client { start() { this.run() } }',
+  ],
+  [
+    'interface in a dotted namespace loses a member',
+    pair((m) => `export declare namespace API.Inner { ${shape(m)} }`),
+    take('declare const x: API.Inner.Shape; x.run()'),
+  ],
+  [
+    'interface in a deeper dotted namespace loses a member',
+    pair((m) => `export declare namespace API.Inner.Deep { ${shape(m)} }`),
+    take('declare const x: API.Inner.Deep.Shape; x.run()'),
+  ],
+  [
+    'interface in a nested dotted namespace in source loses a member',
+    pair((m) => s(`export namespace Inner.Deep { export ${shape(m)} }`)),
+    take('declare const x: API.Inner.Deep.Shape; x.run()'),
+    'index.ts',
+  ],
+  [
+    'interface in the first merged namespace block loses a member',
+    pair((m) => `${n(shape(m))} ${n('const stable: string;')}`),
+    take('declare const x: API.Shape; x.run()'),
+  ],
+  [
+    'interface in the second merged namespace block loses a member',
+    pair((m) => `${n('const stable: string;')} ${n(shape(m))}`),
+    take('declare const x: API.Shape; x.run()'),
+  ],
+  [
+    'interface in a namespace merged across dotted and braced blocks loses a member',
+    pair(
+      (m) =>
+        `export declare namespace API.Inner { ${shape(m)} } ${n('namespace Inner { const stable: string; }')}`,
+    ),
+    take('declare const x: API.Inner.Shape; x.run()'),
+  ],
+  [
+    'class exposed through export assignment loses a member',
+    pair((m) => `declare class API { ${m} } export = API;`),
+    'import API = require("./api.cjs"); new API().run()',
+    'index.d.cts',
+  ],
+  [
+    'interface in a namespace exposed through export assignment loses a member',
+    pair((m) => `declare namespace API { ${shape(m)} } export = API;`),
+    'import API = require("./api.cjs"); declare const x: API.Shape; x.run()',
+    'index.d.cts',
+  ],
+  [
+    'qualified class exposed through export assignment loses a member',
+    pair(
+      (m) =>
+        `declare namespace Local { class Client { ${m} } } export = Local.Client;`,
+    ),
+    'import Client = require("./api.cjs"); new Client().run()',
+    'index.d.cts',
+  ],
+  [
+    'class merged with a namespace and exposed through export assignment loses a member',
+    pair(
+      (m) =>
+        `declare class API { ${m} } declare namespace API { const stable: string; } export = API;`,
+    ),
+    'import API = require("./api.cjs"); new API().run(); const value: string = API.stable;',
+    'index.d.cts',
+  ],
+]
+
 const compilerOptions: ts.CompilerOptions = {
   strict: true,
   target: ts.ScriptTarget.ESNext,
@@ -668,7 +748,11 @@ function consumerErrors(source: string, consumer: string, filename: string) {
     expect(emit.emitSkipped).toBe(false)
     expect(declarations).not.toBe(source)
   }
-  const program = compile({ 'api.d.ts': declarations, 'consumer.ts': consumer })
+  const declarationFile = filename.endsWith('.d.cts') ? 'api.d.cts' : 'api.d.ts'
+  const program = compile({
+    [declarationFile]: declarations,
+    'consumer.ts': consumer,
+  })
   const consumerFile = program.getSourceFile('/fixtures/consumer.ts')!
   const diagnostics = ts.getPreEmitDiagnostics(program)
   expect(
@@ -684,15 +768,34 @@ function consumerErrors(source: string, consumer: string, filename: string) {
     .map(({ code }) => code)
 }
 
+function consumerBreakReleaseType(
+  before: string,
+  after: string,
+  consumer: string,
+  filename = 'index.d.ts',
+) {
+  expect(consumerErrors(before, consumer, filename)).toEqual([])
+  expect(consumerErrors(after, consumer, filename)).not.toEqual([])
+  return analyzeChanges(before, after, ts, {
+    parseOptions: { filename },
+  }).releaseType
+}
+
 it.each(fixtures)(
   '%s recommends a major release when the consumer stops compiling',
-  (_, [before, after], consumer, filename = 'index.d.ts') => {
-    expect(consumerErrors(before!, consumer, filename)).toEqual([])
-    expect(consumerErrors(after!, consumer, filename)).not.toEqual([])
-    const result = analyzeChanges(before!, after!, ts, {
-      parseOptions: { filename },
-    })
-    expect(['major', 'forbidden']).toContain(result.releaseType)
+  (_, [before, after], consumer, filename) => {
+    expect(['major', 'forbidden']).toContain(
+      consumerBreakReleaseType(before!, after!, consumer, filename),
+    )
+  },
+)
+
+it.each(nestedRemovalFixtures)(
+  '%s recommends a major release when the consumer stops compiling',
+  (_, [before, after], consumer, filename) => {
+    expect(consumerBreakReleaseType(before!, after!, consumer, filename)).toBe(
+      'major',
+    )
   },
 )
 

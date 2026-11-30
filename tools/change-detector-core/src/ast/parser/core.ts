@@ -274,7 +274,7 @@ export function parseModuleWithTypes(
 
   // Map AST nodes to TypeScript symbols
   if (sourceFile) {
-    bindDeclarations(
+    const findLocalDeclaration = bindDeclarations(
       basicAnalysis.nodes.values(),
       sourceFile,
       checker,
@@ -287,7 +287,13 @@ export function parseModuleWithTypes(
     }
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     if (moduleSymbol) {
-      const moduleExports = checker.getExportsOfModule(moduleSymbol)
+      // The checker lists the assigned value's exports, omitting the value itself.
+      const exportAssignment = moduleSymbol.exports?.get(
+        tsModule.InternalSymbolName.ExportEquals,
+      )
+      const moduleExports = exportAssignment
+        ? [exportAssignment]
+        : checker.getExportsOfModule(moduleSymbol)
       const publicNames = new Set(
         moduleExports.map((symbol) => symbol.getName()),
       )
@@ -312,9 +318,12 @@ export function parseModuleWithTypes(
           localName && tsModule.isIdentifier(localName)
             ? localName.text
             : undefined
-        const localNode = localIdentifier
-          ? basicAnalysis.nodes.get(localIdentifier)
-          : basicAnalysis.exports.get(name)
+        const localNode =
+          exportSymbol === exportAssignment
+            ? findLocalDeclaration(resolvedSymbol)
+            : localIdentifier
+              ? basicAnalysis.nodes.get(localIdentifier)
+              : basicAnalysis.exports.get(name)
         if (!localNode) continue
         const isDefault =
           name === 'default' &&

@@ -1,5 +1,6 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
+import { getDeclarationIdentifier } from './declaration-extraction.js'
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
@@ -111,16 +112,29 @@ export function bindDeclarations(
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
   tsModule: typeof ts,
-): void {
+) {
   const byName = new Map<number, BoundNode>()
   function index(node: AnalyzableNode): void {
     const ast = node.astNode
-    const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
+    const name =
+      ast &&
+      (getDeclarationIdentifier(ast) ??
+        ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast))
     if (name) byName.set(name.range[0], node)
     for (const child of node.children.values()) index(child)
   }
   for (const node of roots) {
     if (!node.parent) index(node)
+  }
+
+  function findLocalDeclaration(symbol: ts.Symbol): BoundNode | undefined {
+    for (const declaration of symbol.getDeclarations() ?? []) {
+      if (declaration.getSourceFile() !== sourceFile) continue
+      const name = tsModule.getNameOfDeclaration(declaration)
+      const node = name && byName.get(name.getStart(sourceFile))
+      if (node) return node
+    }
+    return undefined
   }
 
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
@@ -186,11 +200,7 @@ export function bindDeclarations(
     const names = new Set(entries.map((entry) => entry.getName()))
     for (const entry of entries) {
       const { target, typeOnly } = resolveExport(entry, checker, tsModule)
-      const decl = target
-        .getDeclarations()
-        ?.find((decl) => decl.getSourceFile() === sourceFile)
-      const localName = decl && tsModule.getNameOfDeclaration(decl)
-      const local = localName && byName.get(localName.getStart(sourceFile))
+      const local = findLocalDeclaration(target)
       if (!local) continue
 
       const name = entry.getName()
@@ -212,4 +222,5 @@ export function bindDeclarations(
       node.children.set(name, exported)
     }
   }
+  return findLocalDeclaration
 }

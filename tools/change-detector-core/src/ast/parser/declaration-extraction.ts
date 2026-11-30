@@ -12,15 +12,19 @@ import { extractModifiers } from './modifiers.js'
 import { extractBasicTypeInfo, extractSignatureInfo } from './extractors.js'
 import { extractNodeMetadata } from './metadata-extraction.js'
 
+export function getDeclarationIdentifier(node: TSESTree.Node) {
+  if (!('id' in node)) return undefined
+  let id: TSESTree.Node | null = node.id
+  while (id?.type === AST_NODE_TYPES.TSQualifiedName) id = id.left
+  return id?.type === AST_NODE_TYPES.Identifier ? id : undefined
+}
+
 /**
  * Gets the name from a declaration node.
  */
 function getDeclarationName(node: TSESTree.Node): string | undefined {
-  if ('id' in node && node.id) {
-    if (node.id.type === AST_NODE_TYPES.Identifier) {
-      return node.id.name
-    }
-  }
+  const id = getDeclarationIdentifier(node)
+  if (id) return id.name
   if ('name' in node) {
     if (typeof node.name === 'string') {
       return node.name
@@ -152,7 +156,11 @@ function processDeclaration(
   isDefaultExport: boolean,
   extractMetadataOpt: boolean,
 ): AnalyzableNode | undefined {
-  const name = getDeclarationName(node)
+  const name =
+    getDeclarationName(node) ??
+    (isDefaultExport && node.type === AST_NODE_TYPES.ClassDeclaration
+      ? 'default'
+      : undefined)
   if (!name) {
     return undefined
   }
@@ -308,19 +316,43 @@ function processDeclaration(
       analyzableNode.children.set(memberName, childNode)
     }
   } else if (node.type === AST_NODE_TYPES.TSModuleDeclaration) {
-    // Handle namespace bodies
-    if (node.body) {
-      if (node.body.type === AST_NODE_TYPES.TSModuleBlock) {
-        for (const statement of node.body.body) {
-          processStatement(
-            source,
-            statement,
-            path,
-            extractMetadataOpt,
-            analyzableNode.children,
-          )
-        }
+    // Each segment after the first in a dotted namespace is an exported namespace.
+    const nestedNames: TSESTree.Identifier[] = []
+    for (
+      let id: TSESTree.Node = node.id;
+      id.type === AST_NODE_TYPES.TSQualifiedName;
+      id = id.left
+    ) {
+      nestedNames.push(id.right)
+    }
+    let namespace = analyzableNode
+    for (const id of nestedNames.reverse()) {
+      const raw = source.slice(id.range[0], node.range[1])
+      const nested: AnalyzableNode = {
+        name: id.name,
+        path: `${namespace.path}.${id.name}`,
+        parent: namespace.path,
+        kind: 'namespace',
+        location: {
+          start: toSourceRange(id).start,
+          end: analyzableNode.location.end,
+        },
+        typeInfo: { raw, signature: raw },
+        modifiers: new Set(['exported']),
+        children: new Map(),
+        astNode: id,
       }
+      namespace.children.set(id.name, nested)
+      namespace = nested
+    }
+    for (const statement of node.body?.body ?? []) {
+      processStatement(
+        source,
+        statement,
+        namespace.path,
+        extractMetadataOpt,
+        namespace.children,
+      )
     }
   }
 
@@ -417,22 +449,31 @@ export function processStatement(
       false,
       extractMetadataOpt,
     )
-    if (!node) return
-    const previous = outputMap.get(node.name)
-    const hasNamespaceMerge =
-      previous &&
-      previous.kind !== node.kind &&
-      (previous.kind === 'namespace' || node.kind === 'namespace')
-    if (hasNamespaceMerge) {
-      const primary = previous.kind === 'namespace' ? node : previous
-      const namespace = previous.kind === 'namespace' ? previous : node
-      for (const [name, member] of namespace.children)
-        primary.children.set(name, member)
-      for (const modifier of namespace.modifiers)
-        primary.modifiers.add(modifier)
-      outputMap.set(node.name, primary)
-    } else {
-      outputMap.set(node.name, node)
-    }
+    if (node) addDeclaration(outputMap, node)
   }
+}
+
+function addDeclaration(
+  outputMap: Map<string, AnalyzableNode>,
+  node: AnalyzableNode,
+): void {
+  const previous = outputMap.get(node.name)
+  if (previous?.kind === 'namespace' && node.kind === 'namespace') {
+    const children = new Map(previous.children)
+    for (const child of node.children.values()) addDeclaration(children, child)
+    node.children = children
+    if (previous.modifiers.has('exported')) node.modifiers.add('exported')
+  } else if (
+    previous &&
+    (previous.kind === 'namespace' || node.kind === 'namespace')
+  ) {
+    const primary = previous.kind === 'namespace' ? node : previous
+    const namespace = previous.kind === 'namespace' ? previous : node
+    for (const [name, member] of namespace.children)
+      primary.children.set(name, member)
+    for (const modifier of namespace.modifiers) primary.modifiers.add(modifier)
+    outputMap.set(node.name, primary)
+    return
+  }
+  outputMap.set(node.name, node)
 }
