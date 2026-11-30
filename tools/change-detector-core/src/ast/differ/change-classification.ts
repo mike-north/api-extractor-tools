@@ -43,8 +43,9 @@ function sameHeritage(before: string[], after: string[]): boolean {
 
 type SignatureGroups = Map<string, [SignatureInfo, ...SignatureInfo[]]>
 
-function groupSignatures(signatures: SignatureInfo[]): SignatureGroups {
+function groupSignatures(signatures: SignatureInfo[]) {
   const groups: SignatureGroups = new Map()
+  const order: string[] = []
   for (const signature of signatures) {
     const key = tokenKey(
       signature.normalized,
@@ -53,8 +54,9 @@ function groupSignatures(signatures: SignatureInfo[]): SignatureGroups {
     const group = groups.get(key)
     if (group) group.push(signature)
     else groups.set(key, [signature])
+    if (order.at(-1) !== key) order.push(key)
   }
-  return groups
+  return { groups, order }
 }
 
 function findOverloadParameterReordering(
@@ -229,7 +231,10 @@ export function* describeChanges(
   ) {
     const reordering =
       oldOverloads && newOverloads
-        ? findOverloadParameterReordering(oldOverloads, newOverloads)
+        ? findOverloadParameterReordering(
+            oldOverloads.groups,
+            newOverloads.groups,
+          )
         : detectParameterReordering(oldSignatures[0], newSignatures[0])
     if (reordering) {
       yield {
@@ -328,8 +333,12 @@ export function* describeChanges(
       )
     )
   if (oldOverloads && newOverloads) {
-    const removed = [...oldOverloads].filter(([key]) => !newOverloads.has(key))
-    const added = [...newOverloads].filter(([key]) => !oldOverloads.has(key))
+    const removed = [...oldOverloads.groups].filter(
+      ([key]) => !newOverloads.groups.has(key),
+    )
+    const added = [...newOverloads.groups].filter(
+      ([key]) => !oldOverloads.groups.has(key),
+    )
     if (removed.length || added.length) {
       const details = [
         ...removed.map(([, [signature]]) => `removed ${signature.normalized}`),
@@ -342,6 +351,14 @@ export function* describeChanges(
           added.length ? 'unrelated' : 'narrowing',
         ),
         explanation: `Changed overloads of '${oldNode.path}' (${details})`,
+      }
+    } else if (
+      oldOverloads.order.length !== newOverloads.order.length ||
+      oldOverloads.order.some((key, index) => key !== newOverloads.order[index])
+    ) {
+      yield {
+        descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
+        explanation: `Reordered overloads of '${oldNode.path}'`,
       }
     }
   } else if (

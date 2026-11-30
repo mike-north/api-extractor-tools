@@ -807,35 +807,35 @@ it.each([
     'interface methods',
     (first: string, second: string) =>
       `export interface API { run(${first}): void; run(${second}): void; }`,
-    'import { API } from "./api"; declare const api: API; api.run("x"); api.run(1)',
+    'import { API } from "./api"; declare const api: API; const args: Parameters<typeof api.run> = [1]',
   ],
   [
     'class methods',
     (first: string, second: string) =>
       `export declare class API { run(${first}): void; run(${second}): void; }`,
-    'import { API } from "./api"; const api = new API(); api.run("x"); api.run(1)',
+    'import { API } from "./api"; const api = new API(); const args: Parameters<typeof api.run> = [1]',
   ],
   [
     'exported functions',
     (first: string, second: string) =>
       `export declare function run(${first}): void; export declare function run(${second}): void;`,
-    'import { run } from "./api"; run("x"); run(1)',
+    'import { run } from "./api"; const args: Parameters<typeof run> = [1]',
   ],
   [
     'named default-exported functions',
     (first: string, second: string) =>
       `export default function run(${first}): void; export default function run(${second}): void;`,
-    'import run from "./api"; run("x"); run(1)',
+    'import run from "./api"; const args: Parameters<typeof run> = [1]',
   ],
 ] as const)(
-  'same-name overloads can be reordered for %s',
+  'reordered overloads break a Parameters consumer of %s',
   (_, source, consumer) => {
     const before = source('s: string', 'n: number')
     const after = source('n: number', 's: string')
 
     expect(consumerErrors(before, consumer, 'index.d.ts')).toEqual([])
-    expect(consumerErrors(after, consumer, 'index.d.ts')).toEqual([])
-    expect(analyzeChanges(before, after, ts).releaseType).toBe('none')
+    expect(consumerErrors(after, consumer, 'index.d.ts')).toEqual([2322])
+    expect(analyzeChanges(before, after, ts).releaseType).toBe('major')
   },
 )
 
