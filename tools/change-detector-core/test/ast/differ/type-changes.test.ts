@@ -91,6 +91,10 @@ describe('AST Differ - Type Changes', () => {
     it.each([
       ['required property', 'name: string', true],
       ['abstract method', 'abstract run(): void', true],
+      ['optional abstract method', 'abstract run?(): void', true],
+      ['abstract property', 'abstract value: string', true],
+      ['optional abstract property', 'abstract value?: string', true],
+      ['abstract accessor', 'abstract get value(): string', true],
       ['optional property', 'name?: string', false],
       ['concrete method', 'run(): void', false],
     ])('classifies an added class %s', (_, member, required) => {
@@ -122,6 +126,33 @@ describe('AST Differ - Type Changes', () => {
           },
         },
       ])
+    })
+
+    it('detects a nested enum alias retargeted to a distinct declaration', () => {
+      const source = (target: string) =>
+        `export declare namespace API { namespace N { enum A { Value } enum B { Value } export { A, B, ${target} as Key } } }`
+
+      expect(
+        flattenChanges(
+          diffModules(parseModule(source('A')), parseModule(source('B'))),
+        ).find(({ path }) => path === 'API.N.Key'),
+      ).toMatchObject({
+        path: 'API.N.Key',
+        descriptor: {
+          action: 'modified',
+          aspect: 'type',
+          impact: 'unrelated',
+        },
+      })
+    })
+
+    it('ignores an enum alias retarget when neither target has another public path', () => {
+      const source = (target: string) =>
+        `declare enum A { Value } declare enum B { Value } export { ${target} as Key }`
+
+      expect(
+        diffModules(parseModule(source('A')), parseModule(source('B'))),
+      ).toEqual([])
     })
 
     it('detects removed interface members', () => {

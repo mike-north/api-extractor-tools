@@ -264,6 +264,18 @@ const fixtures: Fixture[] = [
     pair((m) => n(`abstract class Base { ${m} }`), '', 'abstract run(): void'),
     take('class Existing extends API.Base {}'),
   ],
+  ...[
+    ['optional abstract method', 'abstract run?(): void'],
+    ['abstract property', 'abstract value: string'],
+    ['optional abstract property', 'abstract value?: string'],
+    ['abstract accessor', 'abstract get value(): string'],
+  ].map(
+    ([kind, member]): Fixture => [
+      `${kind} addition`,
+      pair((m) => n(`abstract class Base { ${m} }`), '', member),
+      take('class Existing extends API.Base {}'),
+    ],
+  ),
   [
     'public enum alias retargeting',
     pair(
@@ -275,6 +287,18 @@ const fixtures: Fixture[] = [
       'B',
     ),
     take('const value: API.A = API.Key.Value'),
+  ],
+  [
+    'nested public enum alias retargeting',
+    pair(
+      (target) =>
+        n(
+          `namespace N { enum A { Value } enum B { Value } export { A, B, ${target} as Key }; }`,
+        ),
+      'A',
+      'B',
+    ),
+    take('const value: API.N.A = API.N.Key.Value'),
   ],
   [
     'namespace export list alias',
@@ -1533,6 +1557,15 @@ const policyFixtures: PolicyFixture[] = [
       n('enum A { Value } enum B { Value } export { B, A, A as Key };'),
     ],
     take('const value: API.A = API.Key.Value'),
+    'none',
+  ],
+  [
+    'enum alias retargeting without another public target path',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Key };',
+      'declare enum A { Value } declare enum B { Value } export { B as Key };',
+    ],
+    'import { Key } from "./api"; const value: Key = Key.Value',
     'none',
   ],
 ]

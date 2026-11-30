@@ -20,6 +20,7 @@ const referencedOutsideDeclaration = Symbol('referenced outside declaration')
 interface DeclarationIdentity {
   path: string
   nominal: boolean
+  publiclyReachable: boolean
 }
 
 type BoundNode = AnalyzableNode & {
@@ -53,6 +54,7 @@ export function bindDeclarationIdentity(
   target: ts.Symbol,
   checker: ts.TypeChecker,
   tsModule: typeof ts,
+  publiclyReachable: boolean,
 ): void {
   const declaration = target.valueDeclaration
   if (
@@ -84,7 +86,7 @@ export function bindDeclarationIdentity(
             )
           }),
         ))
-  node[identity] = { path, nominal }
+  node[identity] = { path, nominal, publiclyReachable }
 }
 
 export function exportPath(name: string, parent?: string): string {
@@ -399,12 +401,29 @@ export function bindDeclarations(
       node.children.set(name, { ...local, name, modifiers })
     }
   }
+  namespaceExports.sort(
+    (left, right) =>
+      right.node.path.split('.').length - left.node.path.split('.').length,
+  )
   for (const { node, name, local, target, modifiers } of namespaceExports) {
     const exported = {
       ...rebaseNamespaceExport(local, name, node.path),
       modifiers,
     }
-    bindDeclarationIdentity(exported, local.path, target, checker, tsModule)
+    const publiclyReachable = namespaceExports.some(
+      (candidate) =>
+        candidate.node === node &&
+        candidate.name !== name &&
+        candidate.target === target,
+    )
+    bindDeclarationIdentity(
+      exported,
+      local.path,
+      target,
+      checker,
+      tsModule,
+      publiclyReachable,
+    )
     node.children.set(name, exported)
   }
 }

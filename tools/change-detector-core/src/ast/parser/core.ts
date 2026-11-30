@@ -373,6 +373,12 @@ export function parseModuleWithTypes(
           resolvedSymbol,
           checker,
           tsModule,
+          moduleExports.some(
+            (candidate) =>
+              candidate.getName() !== name &&
+              resolveExport(candidate, checker, tsModule).target ===
+                resolvedSymbol,
+          ),
         )
         if (alias || isDefault) {
           node.modifiers = new Set([...node.modifiers, 'exported'])

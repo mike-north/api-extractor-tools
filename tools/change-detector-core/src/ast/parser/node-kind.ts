@@ -36,6 +36,7 @@ export function getNodeKind(node: TSESTree.Node): NodeKind {
 
     case AST_NODE_TYPES.TSPropertySignature:
     case AST_NODE_TYPES.PropertyDefinition:
+    case AST_NODE_TYPES.TSAbstractPropertyDefinition:
       return 'property'
 
     case AST_NODE_TYPES.TSMethodSignature:

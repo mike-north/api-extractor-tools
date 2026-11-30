@@ -225,6 +225,8 @@ export function* describeChanges(
     oldIdentity &&
     newIdentity &&
     (oldIdentity.nominal || newIdentity.nominal) &&
+    (!(oldNode.kind === 'enum' && newNode.kind === 'enum') ||
+      oldIdentity.publiclyReachable) &&
     oldIdentity.path !== newIdentity.path
   ) {
     yield {

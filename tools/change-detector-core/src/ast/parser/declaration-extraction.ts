@@ -85,7 +85,8 @@ function processMember(
 
   if (
     member.type === AST_NODE_TYPES.TSPropertySignature ||
-    member.type === AST_NODE_TYPES.PropertyDefinition
+    member.type === AST_NODE_TYPES.PropertyDefinition ||
+    member.type === AST_NODE_TYPES.TSAbstractPropertyDefinition
   ) {
     const typeStr = member.typeAnnotation
       ? getNodeText(source, member.typeAnnotation.typeAnnotation)
@@ -99,6 +100,9 @@ function processMember(
     }
     if (member.readonly) {
       modifiers.add('readonly')
+    }
+    if (member.type === AST_NODE_TYPES.TSAbstractPropertyDefinition) {
+      modifiers.add('abstract')
     }
   } else if (
     member.type === AST_NODE_TYPES.TSMethodSignature ||
