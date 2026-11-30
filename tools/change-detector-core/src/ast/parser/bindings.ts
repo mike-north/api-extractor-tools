@@ -1,6 +1,17 @@
 import type * as ts from 'typescript'
 import type { AnalyzableNode } from '../types.js'
 import { overloadImplementation } from './declaration-extraction.js'
+import { createDeclarationTypeResolver } from './member-types.js'
+
+type DeclarationNode = NonNullable<AnalyzableNode['astNode']>
+const declarationTypes = new WeakMap<
+  DeclarationNode,
+  () => string | undefined
+>()
+
+export function declarationType(node: DeclarationNode): string | undefined {
+  return declarationTypes.get(node)?.()
+}
 
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
@@ -106,11 +117,34 @@ export function bindDeclarations(
   checker: ts.TypeChecker,
   tsModule: typeof ts,
 ): void {
+  const resolveType = createDeclarationTypeResolver(checker, tsModule)
+  const containers = new Map<number, ts.Declaration>()
   const byName = new Map<number, BoundNode>()
   function index(node: AnalyzableNode): void {
     const ast = node.astNode
     const name = ast && ('id' in ast ? ast.id : 'key' in ast ? ast.key : ast)
-    if (name) byName.set(name.range[0], node)
+    if (name) {
+      const offset = name.range[0]
+      byName.set(offset, node)
+      if (
+        ast &&
+        (node.kind === 'class' ||
+          node.kind === 'interface' ||
+          node.kind === 'enum' ||
+          node.kind === 'namespace' ||
+          node.kind === 'type-alias')
+      ) {
+        declarationTypes.set(ast, () => {
+          const declaration = containers.get(offset)
+          if (!declaration) return undefined
+          try {
+            return resolveType(declaration)
+          } catch {
+            return undefined
+          }
+        })
+      }
+    }
     const implementation = overloadImplementation(node)
     if (implementation) index(implementation)
     for (const child of node.children.values()) index(child)
@@ -122,6 +156,16 @@ export function bindDeclarations(
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
   function visit(declaration: ts.Node): void {
     const name = (declaration as ts.NamedDeclaration).name
+    if (
+      name &&
+      (tsModule.isClassDeclaration(declaration) ||
+        tsModule.isInterfaceDeclaration(declaration) ||
+        tsModule.isModuleDeclaration(declaration) ||
+        tsModule.isEnumDeclaration(declaration) ||
+        tsModule.isTypeAliasDeclaration(declaration))
+    ) {
+      containers.set(name.getStart(sourceFile), declaration)
+    }
     const node = name && byName.get(name.getStart(sourceFile))
     if (node) {
       const flags = tsModule.TypeFormatFlags.NoTruncation

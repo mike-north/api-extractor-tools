@@ -22,6 +22,26 @@ export function memberDisplayPath(node: MemberNode): string {
     : path
 }
 
+interface SourceTokens {
+  source: string
+  tokens: readonly TSESTree.Token[]
+}
+
+const tokensByContainer = new WeakMap<TSESTree.Node, SourceTokens>()
+
+export function rememberSourceTokens(
+  container: TSESTree.Node,
+  sourceTokens: SourceTokens,
+): void {
+  tokensByContainer.set(container, sourceTokens)
+}
+
+export function sourceTokensFor(
+  container: TSESTree.Node,
+): SourceTokens | undefined {
+  return tokensByContainer.get(container)
+}
+
 /**
  * Converts a typescript-estree position to our SourcePosition.
  */

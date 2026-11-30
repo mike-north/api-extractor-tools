@@ -1,10 +1,19 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as ts from 'typescript'
+import { parse } from '@typescript-eslint/typescript-estree'
 import {
   analyzeChanges,
   createASTComparisonReport,
   formatASTReportAsJSON,
 } from '../../src'
+
+vi.mock('@typescript-eslint/typescript-estree', async (importOriginal) => {
+  const original =
+    await importOriginal<
+      typeof import('@typescript-eslint/typescript-estree')
+    >()
+  return { ...original, parse: vi.fn(original.parse) }
+})
 
 type Fixture = [
   name: string,
@@ -22,6 +31,20 @@ const pair = (
 ) => [source(before), source(after)]
 const shape = (member: string) => `interface Shape { ${member} }`
 const take = (consumer: string) => `import { API } from './api'; ${consumer}`
+const useClient = (consumer: string) =>
+  `import { Client } from './api'; ${consumer}`
+
+const aliasMemberTypes = [
+  ['parameter', '(value: Value): void', 'new Client().run("")'],
+  ['return type', '(): Value', 'const value: string = new Client().run()'],
+  ['property type', ': Value', 'const value: string = new Client().run'],
+  ['constraint', '<T extends Value>(value: T): void', 'new Client().run("")'],
+  [
+    'tuple element',
+    '(): [Value, boolean]',
+    'const value: [string, boolean] = new Client().run()',
+  ],
+] as const
 
 const runOverloads = (declaration: (parameter: string) => string) =>
   pair(
@@ -877,6 +900,432 @@ const fixtures: Fixture[] = [
     pair((m) => n(shape(`value: "${m}"`)), 'a  b', 'a b'),
     take('const shape: API.Shape = { value: "a  b" }'),
   ],
+  [
+    'explicit public method becomes protected',
+    pair((m) => n(`class Client { ${m} run(): void }`), 'public', 'protected'),
+    take('new API.Client().run()'),
+  ],
+  [
+    'method return type widens as explicit public is added',
+    pair(
+      (m) => n(`class Client { ${m} }`),
+      'run(): string',
+      'public run(): string | number',
+    ),
+    take('const value: string = new API.Client().run()'),
+  ],
+  [
+    'quoted enum member changes value',
+    pair((m) => n(`enum Result { ${m} }`), '"Good" = 1', 'Good = 2'),
+    take('const value: 1 = API.Result.Good'),
+  ],
+  [
+    'computed string method is renamed',
+    pair((m) => n(`class Client { [${m}](): void }`), '"run"', "'run2'"),
+    take('new API.Client().run()'),
+  ],
+  [
+    'quoted property is renamed',
+    pair((m) => n(shape(`${m}: string`)), '"run"', 'run2'),
+    take('const value: API.Shape = { run: "" }'),
+  ],
+  [
+    'quoted property containing a hyphen is renamed',
+    pair((m) => n(shape(`${m}: string`)), '"a-b"', 'a_b'),
+    take('const value: API.Shape = { "a-b": "" }'),
+  ],
+  [
+    'quoted property type widens as its quotes are removed',
+    pair((m) => n(shape(m)), '"run": string', 'run: string | number'),
+    take('declare const shape: API.Shape; const value: string = shape.run'),
+  ],
+  [
+    'generic constraint changes beside a whitespace edit',
+    pair(
+      (m) => n(`class Client { read(): <T extends ${m}>(value: T) => T }`),
+      ' string',
+      'number',
+    ),
+    take('const value: string = new API.Client().read()("value")'),
+  ],
+  [
+    'tuple return element changes beside a whitespace edit',
+    pair(
+      (m) => n(`class Client { read(): [string,${m}] }`),
+      'number',
+      ' boolean',
+    ),
+    take('const value: [string, number] = new API.Client().read()'),
+  ],
+  [
+    'tuple return literal changes its whitespace',
+    pair((m) => n(`class Client { read(): ["${m}"] }`), 'a  b', 'a b'),
+    take('const value: ["a  b"] = new API.Client().read()'),
+  ],
+  [
+    'computed method changes its inferred return type as its quotes change',
+    pair(
+      (m) => s(`export class Client { ${m} }`),
+      '["run"]() { return 1 }',
+      "['run']() { return 'value' }",
+    ),
+    take('const value: number = new API.Client().run()'),
+    'index.ts',
+  ],
+  [
+    'computed method loses an overload as its quotes change',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      '["run"](): string; ["run"](value: number): number;',
+      "['run'](value: number): number;",
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'method loses an overload as explicit public is added',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      'run(): string; run(value: number): number;',
+      'public run(value: number): number;',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'method loses an overload as tuple spacing changes',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      'run(): string; run(value: number): [string,number];',
+      'run(value: number): [string, number];',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'destructured parameter changes type as explicit public is added',
+    pair(
+      client,
+      'run({ x }: { x: string }): void',
+      'public run({ x }: { x: number }): void',
+    ),
+    useClient('new Client().run({ x: "" })'),
+  ],
+  [
+    'destructured parameter changes type as computed quotes change',
+    pair(
+      client,
+      '["run"]({ x }: { x: string }): void',
+      "['run']({ x }: { x: number }): void",
+    ),
+    useClient('new Client().run({ x: "" })'),
+  ],
+  [
+    'destructured parameter changes type as tuple spacing changes',
+    pair(
+      client,
+      'run({ x }: { x: string }): [string,number]',
+      'run({ x }: { x: number }): [string, number]',
+    ),
+    useClient('new Client().run({ x: "" })'),
+  ],
+  [
+    'positional parameter becomes a this parameter as explicit public is added',
+    pair(client, 'run(value: string): void', 'public run(this: string): void'),
+    useClient('new Client().run("")'),
+  ],
+  [
+    'positional parameter becomes a this parameter as computed quotes change',
+    pair(client, '["run"](value: string): void', "['run'](this: string): void"),
+    useClient('new Client().run("")'),
+  ],
+  [
+    'interface overloads with numeric and computed string keys reorder',
+    pair(
+      (member) => `export interface Client { ${member} }`,
+      '1(): string; ["1"](): number',
+      "['1'](): number; 1(): string",
+    ),
+    useClient('declare const c: Client; const value: string = c[1]()'),
+  ],
+  [
+    'class overloads with numeric and computed string keys reorder',
+    pair(
+      client,
+      '1(): string; ["1"](): number',
+      "['1'](): number; 1(): string",
+    ),
+    useClient('const value: string = new Client()[1]()'),
+  ],
+  [
+    'computed method changes inferred type beside a static method with the same name',
+    [
+      'function read() { return 1 } export class Client { ["run"]() { return read() } static ["run"](): void {} }',
+      `function read() { return "value" } export class Client { ['run']() { return read() } static ['run'](): void {} }`,
+    ],
+    useClient('const value: number = new Client().run()'),
+    'index.ts',
+  ],
+  [
+    'a computed method loses its externally declared key beside a quote edit',
+    [
+      'declare const key: "run"; export interface Client { [key](): string; "other"(): void }',
+      'declare const key: "gone"; export interface Client { [key](): string; other(): void }',
+    ],
+    useClient(
+      'declare const client: Client; const result: string = client.run()',
+    ),
+  ],
+  [
+    'a computed property loses its externally declared key beside a quote edit',
+    [
+      'declare const key: "run"; export interface Client { [key]: string; "other": number }',
+      'declare const key: "gone"; export interface Client { [key]: string; other: number }',
+    ],
+    useClient(
+      'declare const client: Client; const result: string = client.run',
+    ),
+  ],
+  [
+    'a computed method loses its externally declared key as a sibling gains explicit public',
+    [
+      `declare const key: "run"; ${client('[key](): string; other(): void')}`,
+      `declare const key: "gone"; ${client('[key](): string; public other(): void')}`,
+    ],
+    useClient('const result: string = new Client().run()'),
+  ],
+  [
+    'a computed method loses its externally declared key as it gains explicit public',
+    [
+      `declare const key: "run"; ${client('[key](): string')}`,
+      `declare const key: "gone"; ${client('public [key](): string')}`,
+    ],
+    useClient('const result: string = new Client().run()'),
+  ],
+  [
+    'a computed property in a method return loses its externally declared key beside a quote edit',
+    [
+      `declare const key: "run"; ${client('"read"(): { [key]: string }')}`,
+      `declare const key: "gone"; ${client('read(): { [key]: string }')}`,
+    ],
+    useClient('const result: string = new Client().read().run'),
+  ],
+  [
+    'a computed property in an object type alias loses its externally declared key beside a quote edit',
+    [
+      'declare const key: "run"; export type Client = { [key]: string; "other": number }',
+      'declare const key: "gone"; export type Client = { [key]: string; other: number }',
+    ],
+    useClient(
+      'declare const client: Client; const result: string = client.run',
+    ),
+  ],
+  ...aliasMemberTypes.flatMap(([type, signature, consumer]): Fixture[] => [
+    [
+      `a non-exported alias changes a member ${type} beside a quote edit`,
+      [
+        `type Value = string; ${client(`"run"${signature}`)}`,
+        `type Value = number; ${client(`run${signature}`)}`,
+      ],
+      useClient(consumer),
+    ],
+    [
+      `a non-exported alias changes a member ${type} as it gains explicit public`,
+      [
+        `type Value = string; ${client(`run${signature}`)}`,
+        `type Value = number; ${client(`public run${signature}`)}`,
+      ],
+      useClient(consumer),
+    ],
+  ]),
+  [
+    'a non-exported alias changes a tuple element beside a spacing edit',
+    [
+      `type Value = string; ${client('run(): [Value,boolean]')}`,
+      `type Value = number; ${client('run(): [Value, boolean]')}`,
+    ],
+    useClient('const value: [string, boolean] = new Client().run()'),
+  ],
+  [
+    'a transitive alias changes a member parameter beside a quote edit',
+    [
+      `type Item = string; type Value = { item: Item }; ${client('"run"(value: Value): void')}`,
+      `type Item = number; type Value = { item: Item }; ${client('run(value: Value): void')}`,
+    ],
+    useClient('new Client().run({ item: "" })'),
+  ],
+  ...[
+    ['member quotes', '"run"(): void', 'run(): void'],
+    ['explicit public', 'run(): void', 'public run(): void'],
+    ['computed key quotes', '["run"](): void', "['run'](): void"],
+    [
+      'method tuple spacing',
+      'run(): [string,number]',
+      'run(): [string, number]',
+    ],
+    [
+      'getter tuple spacing',
+      'get run(): [string,number]',
+      'get run(): [string, number]',
+    ],
+    [
+      'computed accessor quotes',
+      'get ["run"](): string; set ["run"](value: string)',
+      "get ['run'](): string; set ['run'](value: string)",
+    ],
+    [
+      'public overloads',
+      'run(): string; run(value: number): number',
+      'public run(): string; public run(value: number): number',
+    ],
+    [
+      'public static method',
+      'run(): void; static run(): void',
+      'run(): void; public static run(): void',
+    ],
+  ].map(
+    ([spelling, before, after]): Fixture => [
+      `private member rename alongside ${spelling}`,
+      [
+        client(`${before}; private x: string`),
+        client(`${after}; private y: string`),
+      ],
+      useClient('class D extends Client { private y: string = "" }'),
+    ],
+  ),
+]
+
+const equivalentFixtures: Fixture[] = [
+  [
+    'implicit and explicit public methods',
+    pair(
+      (m) => `export declare class Client { ${m} }`,
+      'run(): void',
+      'public run(): void',
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'quoted and unquoted enum member names',
+    pair((m) => `export declare enum Result { ${m} = 1 }`, '"Good"', 'Good'),
+    'import { Result } from "./api"; const value: 1 = Result.Good',
+  ],
+  [
+    'single and double quotes in computed method names',
+    pair(
+      (m) => `export declare class Client { [${m}](): void }`,
+      '"run"',
+      "'run'",
+    ),
+    'import { Client } from "./api"; new Client().run()',
+  ],
+  [
+    'quoted and unquoted class property names',
+    pair((m) => `export declare class Client { ${m}: string }`, '"run"', 'run'),
+    'import { Client } from "./api"; const value: string = new Client().run',
+  ],
+  [
+    'whitespace in a generic constraint',
+    pair(
+      (m) => n(`class Client { read(): <T extends ${m}>(value: T) => T }`),
+      ' string',
+      'string',
+    ),
+    take('const value: string = new API.Client().read()("value")'),
+  ],
+  [
+    'whitespace in a tuple return type',
+    pair(
+      (m) => n(`class Client { read(): [string,${m}] }`),
+      'number',
+      ' number',
+    ),
+    take('const value: [string, number] = new API.Client().read()'),
+  ],
+  [
+    'whitespace in a namespace function tuple return type',
+    pair((m) => n(`function read(): [string,${m}];`), 'number', ' number'),
+    take('const value: [string, number] = API.read()'),
+  ],
+  [
+    'explicit public on method overloads',
+    pair(
+      client,
+      'run(): string; run(x: number): number',
+      'public run(): string; public run(x: number): number',
+    ),
+    useClient('new Client().run()'),
+  ],
+  [
+    'computed string quotes on method overloads',
+    pair(
+      client,
+      '["run"](): string; ["run"](x: number): number',
+      "['run'](): string; ['run'](x: number): number",
+    ),
+    useClient('new Client().run()'),
+  ],
+  [
+    'computed string quotes on getter and setter',
+    pair(
+      client,
+      'get ["run"](): string; set ["run"](x: string)',
+      "get ['run'](): string; set ['run'](x: string)",
+    ),
+    useClient('const value: string = new Client().run'),
+  ],
+  [
+    'explicit public on a static method with the same name as an instance method',
+    pair(
+      client,
+      'run(): void; static run(): void',
+      'run(): void; public static run(): void',
+    ),
+    useClient('Client.run(); new Client().run()'),
+  ],
+  [
+    'tuple return spacing in a getter',
+    pair(client, 'get run(): [string,number]', 'get run(): [string, number]'),
+    useClient('const value: [string, number] = new Client().run'),
+  ],
+  [
+    'constraint spacing in a getter return type',
+    pair(
+      client,
+      'get run(): <T extends  string>(x: T) => T',
+      'get run(): <T extends string>(x: T) => T',
+    ),
+    useClient('const value: string = new Client().run("")'),
+  ],
+  ...(
+    [
+      ['():', 'c()'],
+      ['new():', 'new c()'],
+      ['run: () =>', 'c.run()'],
+    ] as const
+  ).map(
+    ([signature, expression]): Fixture => [
+      `tuple return spacing in interface member ${signature}`,
+      pair(
+        (m) => `export ${shape(m)}`,
+        `${signature} [string,number]`,
+        `${signature} [string, number]`,
+      ),
+      `import { Shape } from './api'; declare const c: Shape; const value: [string, number] = ${expression}`,
+    ],
+  ),
+  [
+    'quoted and unquoted property names in an object type alias',
+    pair((m) => `export type Client = { ${m}: string }`, '"run"', 'run'),
+    useClient('const c: Client = { run: "" }'),
+  ],
+  [
+    'quoted and unquoted methods with unchanged transitive aliases',
+    pair(
+      (name) =>
+        `type Item = string; type Value = { item: Item }; ${client(`${name}(value: Value): Value`)}`,
+      '"run"',
+      'run',
+    ),
+    useClient('const value: string = new Client().run({ item: "" }).item'),
+  ],
 ]
 
 const compilerOptions: ts.CompilerOptions = {
@@ -1104,7 +1553,7 @@ it.each(uniqueSymbolMembers)(
     expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
     const diagnostics = consumerErrors(after!, consumer, 'index.d.ts')
     expect(diagnostics.length).toBeGreaterThan(0)
-    expect(new Set(diagnostics)).toEqual(new Set([7053]))
+    expect(new Set(diagnostics)).toEqual(new Set([2551]))
 
     const analysis = analyzeChanges(before!, after!, ts)
     expect(analysis.releaseType).toBe('major')
@@ -1168,6 +1617,71 @@ it.each([
     ).toBe(2)
   },
 )
+
+it.each(equivalentFixtures)(
+  '%s recommends no release when the consumer still compiles',
+  (_, [before, after], consumer, filename = 'index.d.ts') => {
+    expect(consumerErrors(before!, consumer, filename)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename)).toEqual([])
+    const result = analyzeChanges(before!, after!, ts, {
+      parseOptions: { filename },
+    })
+    expect(result.releaseType).toBe('none')
+  },
+)
+
+it('compares tuple return spacing once per aliased declaration', () => {
+  const aliases = Array.from({ length: 64 }, (_, i) => `read as read${i}`)
+  const tuple = Array.from({ length: 64 }, () => 'number')
+  const declaration = (separator: string) =>
+    n(
+      `function read(): [${tuple.join(separator)}]; export { ${aliases.join(', ')} };`,
+    )
+  const before = declaration(',')
+  const after = declaration(', ')
+  const consumer = take('const value: number = API.read63()[0]')
+  expect(consumerErrors(before, consumer, 'index.d.ts')).toEqual([])
+  expect(consumerErrors(after, consumer, 'index.d.ts')).toEqual([])
+  vi.mocked(parse).mockClear()
+  const result = analyzeChanges(before, after, ts)
+  expect(result.releaseType).toBe('none')
+  expect(vi.mocked(parse)).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the rating when a computed expression and a literal overlap', () => {
+  const [before, after] = pair(
+    (member) =>
+      `declare const key: "run"; export interface Client { ${member} }`,
+    '["run"](): string; [key](): number',
+    "[key](): number; ['run'](): string",
+  )
+  const consumer = useClient(
+    'declare const c: Client; const value: string = c.run()',
+  )
+  expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+  expect(consumerErrors(after!, consumer, 'index.d.ts')).toEqual([])
+  expect(analyzeChanges(before!, after!, ts).releaseType).toBe('major')
+})
+
+it('reports a quoted property type change using its normalized path', () => {
+  const [before, after] = pair(
+    (m) => `export ${shape(m)}`,
+    '"run": string',
+    'run: number',
+  )
+  const consumer =
+    'import { Shape } from "./api"; declare const c: Shape; const value: string = c.run'
+  expect(consumerErrors(before!, consumer, 'index.d.ts')).toEqual([])
+  expect(consumerErrors(after!, consumer, 'index.d.ts')).not.toEqual([])
+  const analysis = analyzeChanges(before!, after!, ts)
+  expect(analysis.releaseType).toBe('major')
+  const report = createASTComparisonReport(analysis.results)
+  const { changes } = formatASTReportAsJSON(report)
+  expect(changes.major).toMatchObject([
+    { path: 'Shape.run', action: 'modified' },
+  ])
+  expect(changes.minor ?? []).toEqual([])
+})
 
 it('reports a deep break on the deepest compared ancestor', () => {
   const [before, after] = pair((member) =>
