@@ -125,56 +125,62 @@ describe('AST Differ - Type Changes', () => {
       ).not.toThrow()
     }, 120_000)
 
-    it('checks inherited requirements once per would-be requirement', () => {
-      const count = 50
-      const properties = Array.from(
-        { length: count },
-        (_, index) => `p${index}: string`,
-      ).join('; ')
-      const methods = Array.from(
-        { length: count },
-        (_, index) => `m${index}(): void`,
-      ).join('; ')
-      const oldAnalysis = parseModule(
-        `declare class Parent { ${properties} } export default class Child extends Parent {}`,
-      )
-      const newAnalysis = parseModule(
-        `declare class Parent { ${properties} } export default class Child extends Parent { ${properties}; ${methods} }`,
-      )
-      const oldNode = oldAnalysis.exports.get('default')!
-      const newNode = newAnalysis.exports.get('default')!
-      const work = { inheritedNameLookups: 0 }
+    it.each([
+      ['named', 'export declare', 'Child'],
+      ['default', 'export default', 'default'],
+    ])(
+      'checks inherited requirements once per would-be requirement on a %s export',
+      (_, exportClass, key) => {
+        const count = 50
+        const properties = Array.from(
+          { length: count },
+          (_, index) => `p${index}: string`,
+        ).join('; ')
+        const methods = Array.from(
+          { length: count },
+          (_, index) => `m${index}(): void`,
+        ).join('; ')
+        const oldAnalysis = parseModule(
+          `declare class Parent { ${properties} } ${exportClass} class Child extends Parent {}`,
+        )
+        const newAnalysis = parseModule(
+          `declare class Parent { ${properties} } ${exportClass} class Child extends Parent { ${properties}; ${methods} }`,
+        )
+        const oldNode = oldAnalysis.exports.get(key)!
+        const newNode = newAnalysis.exports.get(key)!
+        const work = { inheritedNameLookups: 0 }
 
-      detectNestedChanges(
-        oldNode,
-        newNode,
-        {
-          renameThreshold: 0.8,
-          includeNestedChanges: true,
-          resolveTypeRelationships: true,
-          maxNestingDepth: 10,
-          detectParameterReordering: true,
-        },
-        0,
-        [],
-        {
-          oldChecker: oldAnalysis.checker,
-          newChecker: newAnalysis.checker,
-          options: {
+        detectNestedChanges(
+          oldNode,
+          newNode,
+          {
             renameThreshold: 0.8,
             includeNestedChanges: true,
             resolveTypeRelationships: true,
             maxNestingDepth: 10,
             detectParameterReordering: true,
           },
-          oldSymbols: oldAnalysis.symbols,
-          newSymbols: newAnalysis.symbols,
-        },
-        work,
-      )
+          0,
+          [],
+          {
+            oldChecker: oldAnalysis.checker,
+            newChecker: newAnalysis.checker,
+            options: {
+              renameThreshold: 0.8,
+              includeNestedChanges: true,
+              resolveTypeRelationships: true,
+              maxNestingDepth: 10,
+              detectParameterReordering: true,
+            },
+            oldSymbols: oldAnalysis.symbols,
+            newSymbols: newAnalysis.symbols,
+          },
+          work,
+        )
 
-      expect(work.inheritedNameLookups).toBe(count)
-    })
+        expect(work.inheritedNameLookups).toBe(count)
+      },
+    )
 
     it('detects removed interface members', () => {
       const oldSource = `export interface User { id: number; name: string; }`

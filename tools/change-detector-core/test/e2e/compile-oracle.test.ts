@@ -393,6 +393,38 @@ const fixtures: Fixture[] = [
     take('const shape: API.Shape = { id: "shape" }'),
   ],
   [
+    'named subclass adds a new required member',
+    pair(
+      (m) =>
+        `export declare class Parent { p: string } export declare class Base extends Parent { ${m} }`,
+      '',
+      'q: string',
+    ),
+    'import { Base, Parent } from "./api"; const value: Base = new Parent()',
+  ],
+  ...['export declare', 'export default'].map(
+    (exportClass): Fixture => [
+      `${exportClass === 'export default' ? 'default' : 'named'} subclass makes an inherited optional field required`,
+      pair(
+        (m) =>
+          `declare class Parent { p?: string } ${exportClass} class Base extends Parent { ${m} }`,
+        '',
+        'p: string',
+      ),
+      `import ${exportClass === 'export default' ? 'Base' : '{ Base }'} from "./api"; const value: Base = {}`,
+    ],
+  ),
+  [
+    'named subclass makes an inherited optional field abstract',
+    pair(
+      (m) =>
+        `declare class Parent { p?: string } export declare abstract class Base extends Parent { ${m} }`,
+      '',
+      'abstract p?: string',
+    ),
+    'import { Base } from "./api"; class Existing extends Base {}',
+  ],
+  [
     'abstract class method addition',
     pair((m) => n(`abstract class Base { ${m} }`), '', 'abstract run(): void'),
     take('class Existing extends API.Base {}'),
@@ -1761,7 +1793,98 @@ const inaccessibleClassFixtures: PolicyFixture[] = [
   ],
 ]
 
+const exportedSubclassForms = [
+  {
+    name: 'named subclass',
+    type: 'Base',
+    imports: '{ Base, Parent }',
+    declaration: (body: string, ambient: string) => `export ${ambient}${body}`,
+  },
+  {
+    name: 'namespace subclass',
+    type: 'API.Base',
+    imports: '{ API, Parent }',
+    declaration: (body: string, ambient: string) =>
+      `export ${ambient}namespace API { export ${body} }`,
+  },
+  {
+    name: 'aliased subclass',
+    type: 'Widget',
+    imports: '{ Widget, Parent }',
+    declaration: (body: string, ambient: string) =>
+      `${ambient}${body} export { Base as Widget }`,
+  },
+]
+
+const subclassRedeclarationFixtures: PolicyFixture[] =
+  exportedSubclassForms.flatMap(({ name, type, imports, declaration }) => {
+    const use = `import ${imports} from './api';`
+    const concreteConsumer = `${use} const literal: ${type} = { p: '' }; const parent: ${type} = new Parent(); class Existing extends ${type} {}; const value: string = new Existing().p`
+    const abstractConsumer = `${use} class Existing extends ${type} { p = ''; run() {} }; const parent: Parent = new Existing(); const child: ${type} = parent; const literal: ${type} = { p: '', run() {} }`
+    return (['index.d.ts', 'index.ts'] as const).flatMap((filename) => {
+      const ambient = filename === 'index.d.ts' ? 'declare ' : ''
+      const concrete = (m: string) =>
+        `export ${ambient}class Parent { ${ambient ? 'p: string' : 'p = ""'} } ` +
+        declaration(`class Base extends Parent { ${m} }`, ambient)
+      const abstract = (m: string) =>
+        `export ${ambient}abstract class Parent { abstract p: string; abstract run(): void } ` +
+        declaration(`abstract class Base extends Parent { ${m} }`, ambient)
+      return [
+        ...(ambient
+          ? ['p: string']
+          : ['declare p: string', 'override p = ""']
+        ).map(
+          (member): PolicyFixture => [
+            `${name} redeclares an inherited concrete field as ${member}`,
+            pair(concrete, '', member),
+            concreteConsumer,
+            'minor',
+            [],
+            filename,
+          ],
+        ),
+        ...['abstract p: string', 'abstract run(): void'].map(
+          (member): PolicyFixture => [
+            `${name} restates ${member} in ${filename}`,
+            pair(abstract, '', member),
+            abstractConsumer,
+            'minor',
+            [],
+            filename,
+          ],
+        ),
+      ]
+    })
+  })
+
 const policyFixtures: PolicyFixture[] = [
+  ...subclassRedeclarationFixtures,
+  [
+    'named subclass restates an inherited optional abstract field',
+    pair(
+      (m) =>
+        `declare abstract class Parent { abstract p?: string } export declare abstract class Base extends Parent { ${m} }`,
+      '',
+      'abstract p?: string',
+    ),
+    'import { Base } from "./api"; class Existing extends Base { p = "" }; const value: Base = {}',
+    'minor',
+  ],
+  ...(['index.d.ts', 'index.ts'] as const).map(
+    (filename): PolicyFixture => [
+      `class redeclares a merged interface field in ${filename}`,
+      pair(
+        (m) =>
+          `export interface Client { p: string } export ${filename === 'index.d.ts' ? 'declare ' : ''}class Client { ${m} }`,
+        '',
+        filename === 'index.d.ts' ? 'p: string' : 'declare p: string',
+      ),
+      'import { Client } from "./api"; const value: Client = { p: "" }; function write(client: Client) { client.p = "new" }',
+      'minor',
+      [],
+      filename,
+    ],
+  ),
   [
     'enum member addition',
     pair((member) => n(`enum Result { Stable ${member} }`), '', ', Added'),

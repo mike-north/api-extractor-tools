@@ -3,7 +3,7 @@
  */
 
 import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
-import type * as ts from 'typescript'
+import * as ts from 'typescript'
 import type {
   AnalyzableNode,
   ApiChange,
@@ -21,7 +21,10 @@ import {
 } from './change-classification.js'
 import { withChangeDetails } from './change-details.js'
 
-const inheritedPropertyNames = new WeakMap<ts.Type, ReadonlySet<ts.__String>>()
+const instancePropertiesByName = new WeakMap<
+  ts.Type,
+  ReadonlyMap<string, ts.Symbol>
+>()
 const declaredPropertiesByOffset = new WeakMap<
   ts.Type,
   ReadonlyMap<number, ts.Symbol>
@@ -93,9 +96,9 @@ export function detectNestedChanges(
           !child.modifiers.has('protected')))
     const alreadyRequired =
       classRequirement &&
-      inheritedRequirementIsUnchanged(newNode, child, context, work)
-    if (classRequirement) {
-      if (!alreadyRequired) tags.push('now-required')
+      instanceRequirementIsUnchanged(oldNode, newNode, child, context, work)
+    if (classRequirement && !alreadyRequired) {
+      tags.push('now-required')
     } else if (child.modifiers.has('optional')) {
       tags.push('now-optional')
     } else if (newNode.kind === 'interface') {
@@ -173,53 +176,93 @@ export function detectNestedChanges(
   return changes
 }
 
-function inheritedRequirementIsUnchanged(
+function instanceRequirementIsUnchanged(
+  oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
   newChild: AnalyzableNode,
   context?: DiffContext,
   work?: { inheritedNameLookups: number },
 ): boolean {
   if (
-    !newNode.modifiers.has('default-export') ||
+    oldNode.kind !== 'class' ||
+    !oldNode.astNode ||
     !newNode.astNode ||
     !context
   ) {
     return false
   }
+  const oldClass = declarationSymbol(oldNode.astNode)
   const newClass = declarationSymbol(newNode.astNode)
-  if (!newClass) return false
+  if (!oldClass || !newClass) return false
 
-  const checker = context.newChecker
-  const classType = checker.getDeclaredTypeOfSymbol(newClass)
-  let propertiesByOffset = declaredPropertiesByOffset.get(classType)
+  const { oldChecker, newChecker } = context
+  const newType = newChecker.getDeclaredTypeOfSymbol(newClass)
+  let propertiesByOffset = declaredPropertiesByOffset.get(newType)
   if (!propertiesByOffset) {
-    propertiesByOffset = new Map(
-      classType
-        .getProperties()
-        .flatMap((property) =>
-          (property.getDeclarations() ?? []).map(
-            (declaration): [number, ts.Symbol] => [
-              declaration.getStart(),
-              property,
-            ],
-          ),
-        ),
-    )
-    declaredPropertiesByOffset.set(classType, propertiesByOffset)
+    const declared = new Map<number, ts.Symbol>()
+    for (const property of newType.getProperties()) {
+      for (const declaration of property.getDeclarations() ?? []) {
+        if (declaration.parent === newClass.valueDeclaration) {
+          declared.set(declaration.getStart(), property)
+        }
+      }
+    }
+    declaredPropertiesByOffset.set(newType, declared)
+    propertiesByOffset = declared
   }
   const newMember = propertiesByOffset.get(newChild.location.start.offset)
   if (!newMember) return false
-  let names = inheritedPropertyNames.get(classType)
-  if (!names) {
-    names = new Set(
-      classType
-        .getBaseTypes()
-        ?.flatMap((base) =>
-          base.getProperties().map((property) => property.escapedName),
-        ) ?? [],
+  const oldType = oldChecker.getDeclaredTypeOfSymbol(oldClass)
+  let oldProperties = instancePropertiesByName.get(oldType)
+  if (!oldProperties) {
+    oldProperties = new Map(
+      oldType
+        .getProperties()
+        .map((property) => [
+          canonicalPropertyName(property, oldChecker),
+          property,
+        ]),
     )
-    inheritedPropertyNames.set(classType, names)
+    instancePropertiesByName.set(oldType, oldProperties)
   }
   if (work) work.inheritedNameLookups += 1
-  return names.has(newMember.escapedName)
+  const previous = oldProperties.get(
+    canonicalPropertyName(newMember, newChecker),
+  )
+  if (!previous) return false
+  if ((previous.flags & ts.SymbolFlags.Optional) === 0) return true
+
+  // An optional abstract member still requires implementation by a subclass.
+  return (
+    (newMember.flags & ts.SymbolFlags.Optional) !== 0 &&
+    (previous
+      .getDeclarations()
+      ?.some(
+        (declaration) =>
+          (ts.getCombinedModifierFlags(declaration) &
+            ts.ModifierFlags.Abstract) !==
+          0,
+      ) ??
+      false)
+  )
+}
+
+function canonicalPropertyName(
+  property: ts.Symbol,
+  checker: ts.TypeChecker,
+): string {
+  const escaped = String(property.escapedName)
+  if (escaped.startsWith('__@')) {
+    // The suffix on a unique symbol's escaped name is local to its program.
+    for (const declaration of property.getDeclarations() ?? []) {
+      const name = ts.getNameOfDeclaration(declaration)
+      if (name && ts.isComputedPropertyName(name)) {
+        const key = checker.getTypeAtLocation(name.expression)
+        if (key.flags & ts.TypeFlags.UniqueESSymbol) {
+          return `__@${checker.getFullyQualifiedName(key.symbol)}`
+        }
+      }
+    }
+  }
+  return escaped
 }
