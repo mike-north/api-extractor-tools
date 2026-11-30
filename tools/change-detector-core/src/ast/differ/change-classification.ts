@@ -116,7 +116,7 @@ export function* describeChanges(
   newNode: AnalyzableNode,
   context?: DiffContext & {
     bothDeclarationFiles?: boolean
-    newPublicDeclarationPaths?: ReadonlySet<string>
+    enumPartitionChanges?: ReadonlySet<string>
   },
 ): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
@@ -229,7 +229,7 @@ export function* describeChanges(
     newIdentity &&
     (oldIdentity.nominal || newIdentity.nominal) &&
     (!(oldNode.kind === 'enum' && newNode.kind === 'enum') ||
-      context?.newPublicDeclarationPaths?.has(oldIdentity.path) === true) &&
+      context?.enumPartitionChanges?.has(oldNode.path) === true) &&
     oldIdentity.path !== newIdentity.path
   ) {
     yield {

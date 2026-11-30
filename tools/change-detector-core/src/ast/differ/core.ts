@@ -61,18 +61,95 @@ function comparisonRoots(analysis: ModuleAnalysisWithTypes) {
   return roots
 }
 
-function publicDeclarationPaths(analysis: ModuleAnalysisWithTypes) {
-  const paths = new Set<string>()
-  const visited = new Set<AnalyzableNode>()
+function publicNodes(analysis: ModuleAnalysisWithTypes) {
+  const nodes = new Map<string, AnalyzableNode>()
   function visit(node: AnalyzableNode): void {
-    if (visited.has(node)) return
-    visited.add(node)
-    const declaration = declarationIdentity(node)
-    if (declaration) paths.add(declaration.path)
+    if (nodes.has(node.path)) return
+    nodes.set(node.path, node)
     for (const child of node.children.values()) visit(child)
   }
   for (const node of analysis.exports.values()) visit(node)
-  return paths
+  return nodes
+}
+
+function enumShape(node: AnalyzableNode): string | undefined {
+  if (
+    node.kind !== 'enum' ||
+    [...node.children.values()].some((child) => child.kind !== 'enum-member')
+  ) {
+    return undefined
+  }
+  return JSON.stringify([
+    node.modifiers.has('const'),
+    [...node.children.values()].map((member) => [
+      member.name,
+      member.typeInfo.signature,
+    ]),
+  ])
+}
+
+function enumPartitionChanges(
+  oldAnalysis: ModuleAnalysisWithTypes,
+  newAnalysis: ModuleAnalysisWithTypes,
+) {
+  const oldNodes = publicNodes(oldAnalysis)
+  const newNodes = publicNodes(newAnalysis)
+  const targetShapes = (nodes: Iterable<AnalyzableNode>) => {
+    const shapes = new Map<string, string | undefined>()
+    for (const node of nodes) {
+      const identity = declarationIdentity(node)
+      const shape = enumShape(node)
+      if (!identity || shape === undefined) continue
+      if (!shapes.has(identity.path)) shapes.set(identity.path, shape)
+      else if (shapes.get(identity.path) !== shape)
+        shapes.set(identity.path, undefined)
+    }
+    return shapes
+  }
+  const oldShapes = targetShapes(oldNodes.values())
+  const newShapes = targetShapes(newNodes.values())
+  const stableTargets = new Set(
+    [...oldShapes].flatMap(([path, shape]) =>
+      shape !== undefined && shape === newShapes.get(path) ? [path] : [],
+    ),
+  )
+  const identities = [...oldNodes].flatMap(([path, oldNode]) => {
+    const newNode = newNodes.get(path)
+    const oldIdentity = declarationIdentity(oldNode)
+    const newIdentity = newNode && declarationIdentity(newNode)
+    return oldNode.kind === 'enum' &&
+      newNode?.kind === 'enum' &&
+      oldIdentity &&
+      newIdentity &&
+      stableTargets.has(oldIdentity.path) &&
+      stableTargets.has(newIdentity.path)
+      ? [{ path, old: oldIdentity.path, new: newIdentity.path }]
+      : []
+  })
+  const groupSignatures = (version: 'old' | 'new') => {
+    const groups = new Map<string, string[]>()
+    for (const identity of identities) {
+      const target = identity[version]
+      const paths = groups.get(target) ?? []
+      paths.push(identity.path)
+      groups.set(target, paths)
+    }
+    return new Map(
+      [...groups].map(([target, paths]) => [
+        target,
+        JSON.stringify(paths.sort()),
+      ]),
+    )
+  }
+  const oldGroups = groupSignatures('old')
+  const newGroups = groupSignatures('new')
+  const changed = new Set<string>()
+  for (const identity of identities) {
+    if (oldGroups.get(identity.old) !== newGroups.get(identity.new)) {
+      changed.add(identity.path)
+    }
+  }
+  return changed
 }
 
 interface DeclarationReference {
@@ -402,7 +479,7 @@ export function diffModules(
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
-    newPublicDeclarationPaths: publicDeclarationPaths(newAnalysis),
+    enumPartitionChanges: enumPartitionChanges(oldAnalysis, newAnalysis),
     bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
       /\.d\.(?:[cm]?ts)$/i.test(filename),
     ),

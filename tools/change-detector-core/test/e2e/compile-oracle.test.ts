@@ -1577,6 +1577,42 @@ const policyFixtures: PolicyFixture[] = [
     'import { Left, Right } from "./api"; const value: Left = Right.Value',
     'none',
   ],
+  [
+    'private enum targets swap between public aliases',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Left, B as Right };',
+      'declare enum A { Value } declare enum B { Value } export { B as Left, A as Right };',
+    ],
+    'import { Left, Right } from "./api"; const left: Left = Left.Value; const right: Right = Right.Value',
+    'none',
+  ],
+  [
+    'nested private enum targets swap between public aliases',
+    [
+      'export declare namespace API { enum A { Value } enum B { Value } export { A as Left, B as Right }; }',
+      'export declare namespace API { enum A { Value } enum B { Value } export { B as Left, A as Right }; }',
+    ],
+    'import { API } from "./api"; const left: API.Left = API.Left.Value; const right: API.Right = API.Right.Value',
+    'none',
+  ],
+  [
+    'private enum targets cycle across three public aliases',
+    [
+      'declare enum A { Value } declare enum B { Value } declare enum C { Value } export { A as One, B as Two, C as Three };',
+      'declare enum A { Value } declare enum B { Value } declare enum C { Value } export { B as One, C as Two, A as Three };',
+    ],
+    'import { One, Two, Three } from "./api"; const one: One = One.Value; const two: Two = Two.Value; const three: Three = Three.Value',
+    'none',
+  ],
+  [
+    'two public enum alias groups swap private targets',
+    [
+      'declare enum A { Value } declare enum B { Value } export { A as Left, A as AlsoLeft, B as Right, B as AlsoRight };',
+      'declare enum A { Value } declare enum B { Value } export { B as Left, B as AlsoLeft, A as Right, A as AlsoRight };',
+    ],
+    'import { Left, AlsoLeft, Right, AlsoRight } from "./api"; const left: Left = AlsoLeft.Value; const right: Right = AlsoRight.Value',
+    'none',
+  ],
 ]
 
 const compatibleFixtures: Fixture[] = [
