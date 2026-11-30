@@ -485,25 +485,6 @@ export interface Product { sku: string; }`,
   })
 
   describe('formatASTReportAsMarkdown', () => {
-    it('preserves quoted public paths as distinct Markdown code spans', () => {
-      const source = (member: string) =>
-        'export declare namespace API { class Shape { ' +
-        member +
-        ' } ' +
-        'export { Shape as "a`x&", Shape as "a`x&amp;", Shape as "a``x_*<>[]" }; }'
-      const report = createASTComparisonReport(
-        createClassifiedChanges(source('run(): void'), source('')),
-      )
-      const markdown = formatASTReportAsMarkdown(report, {
-        includeUnchanged: false,
-      })
-
-      expect(report.stats.major).toBe(3)
-      expect(markdown).toContain(' ``API["a`x&"].run`` (method)')
-      expect(markdown).toContain(' ``API["a`x&amp;"].run`` (method)')
-      expect(markdown).toContain(' ```API["a``x_*<>[]"].run``` (method)')
-    })
-
     it('formats report with breaking changes', () => {
       const classified = createClassifiedChanges(
         `export interface User { id: number; }`,

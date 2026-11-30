@@ -13,28 +13,6 @@ import type {
 } from './types.js'
 import { formatReleaseType, groupChangesForDisplay } from './types.js'
 
-/** Code spans preserve punctuation and character references as literal text. */
-function codeSpan(value: string): string {
-  const backticks = value.match(/`+/g) ?? []
-  const fence = '`'.repeat(
-    1 + Math.max(0, ...backticks.map((run) => run.length)),
-  )
-  const pad =
-    value.startsWith('`') ||
-    value.endsWith('`') ||
-    (value.startsWith(' ') && value.endsWith(' ') && value.trim())
-      ? ' '
-      : ''
-  return fence + pad + value + pad + fence
-}
-
-function escapeMarkdownText(value: string): string {
-  return value.replace(
-    /[&<>`*_~[\]\\]/g,
-    (character) => `&#${character.charCodeAt(0)};`,
-  )
-}
-
 /**
  * Gets an emoji for a release type.
  */
@@ -70,7 +48,7 @@ function formatChangeAsMarkdown(
   const releaseLabel = formatReleaseType(releaseType)
 
   lines.push(
-    `${indent}- ${emoji} **[${releaseLabel}]** ${codeSpan(change.path)} (${change.nodeKind})`,
+    `${indent}- ${emoji} **[${releaseLabel}]** \`${change.path}\` (${change.nodeKind})`,
   )
 
   // Source location as link
@@ -80,14 +58,12 @@ function formatChangeAsMarkdown(
       ? options.newFilePath
       : options.oldFilePath
     if (loc && filePath) {
-      lines.push(
-        `${indent}  - Location: ${codeSpan(`${filePath}:${loc.start.line}`)}`,
-      )
+      lines.push(`${indent}  - Location: \`${filePath}:${loc.start.line}\``)
     }
   }
 
   // Explanation
-  lines.push(`${indent}  - ${escapeMarkdownText(change.explanation)}`)
+  lines.push(`${indent}  - ${change.explanation}`)
 
   // Code diff
   if (options.showDiff) {
@@ -95,12 +71,12 @@ function formatChangeAsMarkdown(
     const newSig = change.newNode?.typeInfo.signature
 
     if (oldSig && newSig && oldSig !== newSig) {
-      lines.push(`${indent}  - Before: ${codeSpan(oldSig)}`)
-      lines.push(`${indent}  - After: ${codeSpan(newSig)}`)
+      lines.push(`${indent}  - Before: \`${oldSig}\``)
+      lines.push(`${indent}  - After: \`${newSig}\``)
     } else if (oldSig && !newSig) {
-      lines.push(`${indent}  - Removed: ${codeSpan(oldSig)}`)
+      lines.push(`${indent}  - Removed: \`${oldSig}\``)
     } else if (newSig && !oldSig) {
-      lines.push(`${indent}  - Added: ${codeSpan(newSig)}`)
+      lines.push(`${indent}  - Added: \`${newSig}\``)
     }
   }
 

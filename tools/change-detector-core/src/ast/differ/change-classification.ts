@@ -39,24 +39,6 @@ function sameHeritage(before: string[], after: string[]): boolean {
   )
 }
 
-function sameEnumMembers(
-  before: AnalyzableNode,
-  after: AnalyzableNode,
-): boolean {
-  if (before.kind !== 'enum' || after.kind !== 'enum') return false
-  const members = [...after.children]
-  return (
-    before.children.size === members.length &&
-    [...before.children].every(([name, node], index) => {
-      const [nextName, nextNode] = members[index]!
-      return (
-        name === nextName &&
-        node.typeInfo.signature === nextNode.typeInfo.signature
-      )
-    })
-  )
-}
-
 /**
  * Maps NodeKind to ChangeTarget for top-level exports.
  */
@@ -118,11 +100,6 @@ function createModifiedDescriptor(
   }
 }
 
-interface DeclarationDiffContext extends DiffContext {
-  bothDeclarationFiles?: boolean
-  privateBindingRenames?: ReadonlyMap<string, string>
-}
-
 /**
  * Describes each changed aspect of a declaration for policy classification.
  *
@@ -133,7 +110,7 @@ interface DeclarationDiffContext extends DiffContext {
 export function* describeChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,
-  context?: DeclarationDiffContext,
+  context?: DiffContext & { bothDeclarationFiles?: boolean },
 ): Generator<ChangeDetail> {
   const target = nodeKindToTarget(oldNode.kind)
 
@@ -221,16 +198,11 @@ export function* describeChanges(
 
   const oldIdentity = declarationIdentity(oldNode)
   const newIdentity = declarationIdentity(newNode)
-  const privateBindingRenamed =
-    oldIdentity &&
-    newIdentity &&
-    context?.privateBindingRenames?.get(oldIdentity.path) === newIdentity.path
   if (
     oldIdentity &&
     newIdentity &&
     (oldIdentity.nominal || newIdentity.nominal) &&
-    oldIdentity.path !== newIdentity.path &&
-    !privateBindingRenamed
+    oldIdentity.path !== newIdentity.path
   ) {
     yield {
       descriptor: createModifiedDescriptor(target, 'type', 'unrelated'),
@@ -284,15 +256,8 @@ export function* describeChanges(
   const generic = oldNode.typeInfo.callSignatures?.some(
     (signature) => signature.typeParameters.length > 0,
   )
-  const sameTypeQuery =
-    privateBindingRenamed &&
-    oldSignature === `typeof ${oldIdentity.path}` &&
-    newSignature === `typeof ${newIdentity.path}`
   const signatureChanged =
-    !compareMembers &&
     oldSignature !== newSignature &&
-    !sameTypeQuery &&
-    !sameEnumMembers(oldNode, newNode) &&
     !(
       generic &&
       sameTokens(
@@ -393,16 +358,18 @@ export function* describeChanges(
     }
   }
 
-  const oldVisibility = visibility(oldNode)
-  const newVisibility = visibility(newNode)
-  if (oldVisibility !== newVisibility) {
-    yield {
-      descriptor: createModifiedDescriptor(
-        target,
-        'visibility',
-        'undetermined',
-      ),
-      explanation: `Changed visibility of '${oldNode.path}' to ${newVisibility}`,
+  // Check for visibility changes
+  const visibilityModifiers = ['public', 'protected', 'private'] as const
+  for (const mod of visibilityModifiers) {
+    if (addedModifiers.includes(mod)) {
+      yield {
+        descriptor: createModifiedDescriptor(
+          target,
+          'visibility',
+          'undetermined',
+        ),
+        explanation: `Changed visibility of '${oldNode.path}' to ${mod}`,
+      }
     }
   }
 
@@ -493,12 +460,6 @@ export function describeUnchanged(kind: NodeKind): ChangeDetail {
     ),
     explanation: 'No significant change detected',
   }
-}
-
-function visibility(node: AnalyzableNode): 'private' | 'protected' | 'public' {
-  if (node.modifiers.has('private')) return 'private'
-  if (node.modifiers.has('protected')) return 'protected'
-  return 'public'
 }
 
 function isAccessor(node: AnalyzableNode): boolean {

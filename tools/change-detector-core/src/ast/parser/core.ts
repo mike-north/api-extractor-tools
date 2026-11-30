@@ -106,12 +106,12 @@ function rebaseExport(
   node: AnalyzableNode,
   name: string,
   parent?: string,
-  formatAsExportPath = false,
+  parentIsNamespace = false,
   ancestors = new Set<AnalyzableNode['astNode']>(),
 ): AnalyzableNode {
   const suffix = isShadowedLocal(node) ? ' (local)' : ''
   const path =
-    parent === undefined || formatAsExportPath
+    parent === undefined || parentIsNamespace
       ? exportPath(name, parent) + suffix
       : `${parent}.${name}`
   const children = new Map<string, AnalyzableNode>()
@@ -125,7 +125,7 @@ function rebaseExport(
         child,
         child.name,
         path,
-        node.kind === 'namespace' || child.kind === 'enum-member',
+        node.kind === 'namespace',
         ancestors,
       ),
     )

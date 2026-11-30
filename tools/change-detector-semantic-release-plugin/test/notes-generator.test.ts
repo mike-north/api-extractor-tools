@@ -86,34 +86,6 @@ function createEmptyReport(): ASTComparisonReport {
 }
 
 describe('formatAPIChangesAsMarkdown', () => {
-  it('preserves distinct quoted public paths in release notes', () => {
-    const report = createEmptyReport()
-    report.byReleaseType.major = [
-      createChange('API["a`x&"].run', 'major', 'removed', 'Removed a member'),
-      createChange(
-        'API["a`x&amp;"].run',
-        'major',
-        'removed',
-        'Removed a member',
-      ),
-    ]
-    report.byReleaseType.minor = [
-      createChange(
-        '["a``x_*<>[]"]',
-        'minor',
-        'added',
-        'Added an export',
-        undefined,
-        'typeof Shape',
-      ),
-    ]
-
-    const notes = formatAPIChangesAsMarkdown(report)
-    expect(notes).toContain(' ``API["a`x&"].run``:')
-    expect(notes).toContain(' ``API["a`x&amp;"].run``:')
-    expect(notes).toContain(' ```["a``x_*<>[]"]```: `typeof Shape`')
-  })
-
   it('counts a member removal once under its public namespace alias', () => {
     const source = (member: string) => `
       declare namespace Real { class Shape { ${member} } }
