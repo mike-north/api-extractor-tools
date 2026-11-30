@@ -25,6 +25,54 @@ const take = (consumer: string) => `import { API } from './api'; ${consumer}`
 
 const fixtures: Fixture[] = [
   [
+    'a private rename rebinds a public typeof reference',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget }; export declare const factory: typeof Internal;',
+      'declare class Renamed { private brand; } declare class Internal { private brand; } export { Renamed as Widget }; export declare const factory: typeof Internal;',
+    ],
+    'import { Widget, factory } from "./api"; const C: typeof Widget = factory',
+  ],
+  [
+    'renaming swaps two private classes behind public aliases',
+    [
+      'declare class First { private first; } declare class Second { private second; } declare function make(): First; export { First as Widget, Second as Peer, make };',
+      'declare class Second { private first; } declare class First { private second; } declare function make(): First; export { Second as Widget, First as Peer, make };',
+    ],
+    'import { Widget, make } from "./api"; const value: Widget = make()',
+  ],
+  [
+    'a private rename rebinds a public reference to a same-shaped declaration',
+    [
+      'declare class Internal { private brand; } export { Internal as Widget }; export declare function make(): Internal;',
+      'declare class Renamed { private brand; } declare class Internal { private brand; } export { Renamed as Widget }; export declare function make(): Internal;',
+    ],
+    'import { Widget, make } from "./api"; const value: Widget = make()',
+  ],
+  [
+    'a private field type change is exposed through a public member',
+    [
+      'export declare class First { private first; } export declare class Second { private second; } export declare class Box { private value: First; get(): typeof this.value; }',
+      'export declare class First { private first; } export declare class Second { private second; } export declare class Box { private value: Second; get(): typeof this.value; }',
+    ],
+    'import { Box, First } from "./api"; const value: First = new Box().get()',
+  ],
+  [
+    'an export list alias retargets a private class',
+    [
+      'declare class First { private first; } declare class Second { private second; } export { First as Widget, First as Peer };',
+      'declare class First { private first; } declare class Second { private second; } export { Second as Widget, First as Peer };',
+    ],
+    'import { Widget, Peer } from "./api"; const value: Widget = new Peer()',
+  ],
+  [
+    'an export assignment namespace alias retargets a private class',
+    [
+      'declare class First { private first; } declare class Second { private second; } declare namespace API { export { First as Widget, First as Peer }; } export = API;',
+      'declare class First { private first; } declare class Second { private second; } declare namespace API { export { Second as Widget, First as Peer }; } export = API;',
+    ],
+    'import API = require("./api"); const value: API.Widget = new API.Peer()',
+  ],
+  [
     'abstract class with a changed generic default',
     pair(
       (declaration) => `export declare ${declaration} { get(): T }`,
@@ -616,6 +664,34 @@ const fixtures: Fixture[] = [
   ],
 ]
 
+const compatibleFixtures: Fixture[] = [
+  [
+    'a private class binding is renamed behind a stable export',
+    [
+      'declare class Local { private brand; clone(): Local; run(): void; } export { Local as Widget };',
+      'declare class Renamed { private brand; clone(): Renamed; public run(): void; } export { Renamed as Widget };',
+    ],
+    'import { Widget } from "./api"; const value: Widget = new Widget().clone(); value.run()',
+  ],
+  [
+    'an exported class private field changes type',
+    [
+      'export declare class Widget { private value: string; run(): void; }',
+      'export declare class Widget { private value: number; run(): void; }',
+    ],
+    'import { Widget } from "./api"; new Widget().run()',
+  ],
+  [
+    'an unreachable namespace const changes with identical declarations',
+    [
+      'export namespace API { const hidden = "before"; export interface Widget { run(): void } }',
+      'export namespace API { const hidden = 123; export interface Widget { run(): void } }',
+    ],
+    'import { API } from "./api"; declare const value: API.Widget; value.run()',
+    'index.ts',
+  ],
+]
+
 const compilerOptions: ts.CompilerOptions = {
   strict: true,
   target: ts.ScriptTarget.ESNext,
@@ -693,6 +769,18 @@ it.each(fixtures)(
       parseOptions: { filename },
     })
     expect(['major', 'forbidden']).toContain(result.releaseType)
+  },
+)
+
+it.each(compatibleFixtures)(
+  '%s recommends no release when consumers compile against both versions',
+  (_, [before, after], consumer, filename = 'index.d.ts') => {
+    expect(consumerErrors(before!, consumer, filename)).toEqual([])
+    expect(consumerErrors(after!, consumer, filename)).toEqual([])
+    const result = analyzeChanges(before!, after!, ts, {
+      parseOptions: { filename },
+    })
+    expect(result.releaseType).toBe('none')
   },
 )
 

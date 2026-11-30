@@ -18,6 +18,7 @@ import {
 import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
 import { preferPublicPaths } from './duplicate-paths.js'
+import { onlyPrivateBindingRenames } from './private-binding-renames.js'
 import {
   changesBelowLimit,
   limitNestingDepth,
@@ -71,6 +72,7 @@ export function diffModules(
 ): ApiChange[] {
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
+  if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
 
   // Create diff context with each module's TypeChecker for semantic analysis
   const context = {

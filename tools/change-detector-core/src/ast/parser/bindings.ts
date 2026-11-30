@@ -4,6 +4,7 @@ import type { AnalyzableNode } from '../types.js'
 const namespaceValue = Symbol('namespace value')
 const identity = Symbol('declaration identity')
 const shadowedLocal = Symbol('shadowed local declaration')
+const referencedOutsideDeclaration = Symbol('referenced outside declaration')
 
 interface DeclarationIdentity {
   path: string
@@ -14,6 +15,7 @@ type BoundNode = AnalyzableNode & {
   [namespaceValue]?: boolean
   [identity]?: DeclarationIdentity
   [shadowedLocal]?: true
+  [referencedOutsideDeclaration]?: true
 }
 
 export function hasNamespaceValue(node: BoundNode): boolean | undefined {
@@ -28,6 +30,10 @@ export function declarationIdentity(
 
 export function isShadowedLocal(node: BoundNode): boolean {
   return node[shadowedLocal] === true
+}
+
+export function isReferencedOutsideDeclaration(node: BoundNode): boolean {
+  return node[referencedOutsideDeclaration] === true
 }
 
 export function bindDeclarationIdentity(
@@ -124,10 +130,17 @@ export function bindDeclarations(
   }
 
   const namespaces: Array<{ node: AnalyzableNode; symbol: ts.Symbol }> = []
+  const declarations = new Map<ts.Symbol, ts.Node>()
+  const boundSymbols = new Map<ts.Symbol, BoundNode>()
   function visit(declaration: ts.Node): void {
     const name = (declaration as ts.NamedDeclaration).name
     const node = name && byName.get(name.getStart(sourceFile))
     if (node) {
+      const symbol = checker.getSymbolAtLocation(name)
+      if (symbol) {
+        declarations.set(symbol, name)
+        boundSymbols.set(symbol, node)
+      }
       const flags = tsModule.TypeFormatFlags.NoTruncation
       if (tsModule.isEnumMember(declaration)) {
         const value = checker.getConstantValue(declaration)
@@ -179,6 +192,17 @@ export function bindDeclarations(
     tsModule.forEachChild(declaration, visit)
   }
   visit(sourceFile)
+
+  function recordReferences(current: ts.Node): void {
+    const symbol = checker.getSymbolAtLocation(current)
+    const declaration = symbol && declarations.get(symbol)
+    if (symbol && declaration && current !== declaration) {
+      const node = boundSymbols.get(symbol)
+      if (node) node[referencedOutsideDeclaration] = true
+    }
+    tsModule.forEachChild(current, recordReferences)
+  }
+  recordReferences(sourceFile)
 
   // Keep all declarations and give aliased declarations their public paths.
   for (const { node, symbol } of namespaces) {
