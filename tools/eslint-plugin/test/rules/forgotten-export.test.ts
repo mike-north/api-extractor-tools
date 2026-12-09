@@ -148,8 +148,64 @@ export function make(): void {
 }
 `,
       },
+      // Call arguments and callbacks don't decide a return type
+      {
+        code: `
+interface Hidden { x: number }
+
+export function total(items: number[]) {
+  return items.map((i: number) => ({ x: i }) as Hidden).length;
+}
+
+export const label = () => String({ x: 1 } as Hidden);
+`,
+      },
+      // Known limit: without type information, a returned identifier's
+      // type is not followed. API Extractor still reports this one.
+      {
+        code: `
+interface Hidden { x: number }
+
+export function make() {
+  const h: Hidden = { x: 1 };
+  return h;
+}
+`,
+      },
     ],
     invalid: [
+      // A private constructor still declares its public parameter properties
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  private constructor(public dep: Hidden, private other: Hidden) {}
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // A generator's yielded values decide its return type
+      {
+        code: `
+interface Hidden { x: number }
+
+export function* gen() {
+  yield { x: 1 } as Hidden;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'gen' },
+          },
+        ],
+      },
       // A parameter property's type stays in the constructor signature,
       // even when the property itself is private
       {

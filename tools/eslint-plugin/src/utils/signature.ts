@@ -19,8 +19,15 @@ function isFunction(n: TSESTree.Node): boolean {
  */
 export function isPrivateMember(n: TSESTree.Node): boolean {
   switch (n.type) {
-    case AST_NODE_TYPES.PropertyDefinition:
     case AST_NODE_TYPES.MethodDefinition:
+      // A private constructor still declares its public parameter
+      // properties; getSignatureChildren keeps only those.
+      if (n.kind === 'constructor') return false
+      return (
+        n.accessibility === 'private' ||
+        n.key.type === AST_NODE_TYPES.PrivateIdentifier
+      )
+    case AST_NODE_TYPES.PropertyDefinition:
     case AST_NODE_TYPES.AccessorProperty:
     case AST_NODE_TYPES.TSAbstractPropertyDefinition:
     case AST_NODE_TYPES.TSAbstractMethodDefinition:
@@ -35,15 +42,69 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
 }
 
 /**
- * The expressions a function body returns, not counting nested functions.
+ * The parts of an expression that can decide its inferred type. Call
+ * arguments, callbacks passed to calls, and operands of operators whose
+ * result type does not depend on them are left out.
  */
-function getReturnedExpressions(body: TSESTree.Node): TSESTree.Node[] {
+function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
+  switch (e.type) {
+    case AST_NODE_TYPES.TSAsExpression:
+    case AST_NODE_TYPES.TSTypeAssertion:
+      return [e.typeAnnotation]
+    case AST_NODE_TYPES.TSSatisfiesExpression:
+    case AST_NODE_TYPES.TSNonNullExpression:
+      return getTypeDecidingParts(e.expression)
+    case AST_NODE_TYPES.AwaitExpression:
+      return getTypeDecidingParts(e.argument)
+    case AST_NODE_TYPES.SpreadElement:
+      return getTypeDecidingParts(e.argument)
+    case AST_NODE_TYPES.ConditionalExpression:
+      return [
+        ...getTypeDecidingParts(e.consequent),
+        ...getTypeDecidingParts(e.alternate),
+      ]
+    case AST_NODE_TYPES.LogicalExpression:
+      return [...getTypeDecidingParts(e.left), ...getTypeDecidingParts(e.right)]
+    case AST_NODE_TYPES.SequenceExpression: {
+      const last = e.expressions[e.expressions.length - 1]
+      return last ? getTypeDecidingParts(last) : []
+    }
+    case AST_NODE_TYPES.ArrayExpression:
+      return e.elements.flatMap((el) => (el ? getTypeDecidingParts(el) : []))
+    case AST_NODE_TYPES.ObjectExpression:
+      return e.properties.flatMap((p) =>
+        p.type === AST_NODE_TYPES.Property
+          ? getTypeDecidingParts(p.value)
+          : getTypeDecidingParts(p),
+      )
+    case AST_NODE_TYPES.NewExpression:
+    case AST_NODE_TYPES.CallExpression:
+      // Explicit type arguments usually flow into the result type.
+      return e.typeArguments ? [e.typeArguments] : []
+    case AST_NODE_TYPES.FunctionExpression:
+    case AST_NODE_TYPES.ArrowFunctionExpression:
+    case AST_NODE_TYPES.ClassExpression:
+      // Their signatures are walked like any other declaration.
+      return [e]
+    default:
+      return []
+  }
+}
+
+/**
+ * The type-deciding parts of what a function body returns or yields, not
+ * counting nested functions.
+ */
+function getReturnedTypeParts(body: TSESTree.Node): TSESTree.Node[] {
   const found: TSESTree.Node[] = []
   function visit(n: TSESTree.Node): void {
     if (isFunction(n)) return
-    if (n.type === AST_NODE_TYPES.ReturnStatement) {
-      if (n.argument) found.push(n.argument)
-      return
+    if (
+      (n.type === AST_NODE_TYPES.ReturnStatement ||
+        n.type === AST_NODE_TYPES.YieldExpression) &&
+      n.argument
+    ) {
+      found.push(...getTypeDecidingParts(n.argument))
     }
     for (const [key, value] of Object.entries(n)) {
       if (key === 'parent') continue
@@ -58,7 +119,7 @@ function getReturnedExpressions(body: TSESTree.Node): TSESTree.Node[] {
     for (const statement of body.body) visit(statement)
   } else {
     // An arrow function's expression body is its return value.
-    found.push(body)
+    found.push(...getTypeDecidingParts(body))
   }
   return found
 }
@@ -83,6 +144,18 @@ export function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
   if (n.type === AST_NODE_TYPES.TSSatisfiesExpression) {
     return [n.expression]
   }
+  // A private constructor declares only its public parameter properties.
+  if (
+    n.type === AST_NODE_TYPES.MethodDefinition &&
+    n.kind === 'constructor' &&
+    n.accessibility === 'private'
+  ) {
+    return n.value.params.filter(
+      (p) =>
+        p.type === AST_NODE_TYPES.TSParameterProperty &&
+        p.accessibility !== 'private',
+    )
+  }
   // A static block is implementation.
   if (n.type === AST_NODE_TYPES.StaticBlock) {
     return []
@@ -97,7 +170,7 @@ export function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
     // from what it returns.
     if (key === 'body' && isFunction(n)) {
       if (!('returnType' in n && n.returnType) && value) {
-        children.push(...getReturnedExpressions(value as TSESTree.Node))
+        children.push(...getReturnedTypeParts(value as TSESTree.Node))
       }
       continue
     }

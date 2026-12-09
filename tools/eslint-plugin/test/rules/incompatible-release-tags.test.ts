@@ -21,6 +21,27 @@ const ruleTester = new RuleTester({
 describe('incompatible-release-tags', () => {
   ruleTester.run('incompatible-release-tags', incompatibleReleaseTags, {
     valid: [
+      // Callbacks and call arguments in a returned expression don't decide
+      // the return type
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Internal {
+  x: number;
+}
+
+/** @public */
+export function f(items: number[]) {
+  return items.map((i: Internal) => i.x);
+}
+
+/** @public */
+export const g = () => String({ x: 1 } as Internal);
+`,
+      },
       // Public API using public type
       {
         code: `
@@ -238,6 +259,34 @@ export function use(item: Item, merged: Merged): void {}
       },
     ],
     invalid: [
+      // An unannotated function's return type comes from what it returns
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Internal {
+  x: number;
+}
+
+/** @public */
+export function f() {
+  return { x: 1 } as Internal;
+}
+`,
+        errors: [
+          {
+            messageId: 'incompatibleReleaseTags',
+            data: {
+              exportedName: 'f',
+              exportedTag: '@public',
+              referencedName: 'Internal',
+              referencedTag: '@internal',
+            },
+          },
+        ],
+      },
       // A private parameter property's type stays in the constructor
       // signature
       {
