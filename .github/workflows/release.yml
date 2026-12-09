@@ -42,6 +42,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Neither a version pull request nor a publish may raise a package's
+      # major version (0.x to 1.0 included) without the owner's approval in
+      # .github/major-release-approvals.json. Bot-authored version PRs get no
+      # CI, so this run is the gate that sees them.
+      - name: Block unapproved major releases
+        run: pnpm check:major-releases
+
       - name: Build
         run: pnpm build
 
@@ -49,8 +56,8 @@ jobs:
         id: changesets
         uses: changesets/action@v1
         with:
-          version: pnpm changeset version
-          publish: pnpm changeset publish
+          version: pnpm version-packages
+          publish: pnpm publish-packages
           commit: "ci: version packages"
           title: "ci: version packages"
         env:
