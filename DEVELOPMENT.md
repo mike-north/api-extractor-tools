@@ -518,7 +518,7 @@ pnpm version-packages
 pnpm release
 ```
 
-**Note**: This requires `NPM_TOKEN` to be set in your environment.
+**Note**: CI publishes through npm trusted publishing (OIDC) from `.github/workflows/release.yml`; see `scripts/setup-trusted-publishing.sh`. A manual publish needs your own npm login with publish rights, and fails if a package has been set to disallow token publishing.
 
 ### Exiting Alpha Mode (Future)
 

@@ -25,7 +25,7 @@ DRY_RUN=false
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -63,20 +63,27 @@ done < <(node -e '
   }
 ')
 echo "Packages: ${#packages[@]}"
+if ((${#packages[@]} == 0)); then
+  echo "No public packages found under tools/." >&2
+  exit 1
+fi
 
 failed=()
 for pkg in "${packages[@]}"; do
   echo
   echo "== $pkg"
-  if ! "${NPM[@]}" view "$pkg" name >/dev/null 2>&1; then
-    echo "   not on the registry yet; publish it once with a token first" >&2
+  if ! "${NPM[@]}" view "$pkg" name >/dev/null; then
+    echo "   could not read it from the registry (missing, or a network or auth error)" >&2
     failed+=("$pkg")
     continue
   fi
 
-  # The registry allows one trusted publisher per package.
-  existing="$("${NPM[@]}" trust list "$pkg" --json 2>/dev/null || true)"
-  if [[ -n "$existing" && "$existing" != "[]" && "$existing" != "{}" ]]; then
+  # The registry allows one trusted publisher per package, so skip packages
+  # that already have one. With no configuration, the list prints nothing.
+  # If listing fails (for example it wants 2FA, which cannot prompt inside
+  # $(...)), go on: creating runs on the terminal, and a conflict is an error.
+  if existing="$("${NPM[@]}" trust list "$pkg" --json 2>/dev/null)" &&
+    [[ -n "$existing" ]]; then
     echo "   already has a trusted publisher; leaving it as is:"
     echo "$existing" | sed 's/^/   /'
     echo "   (to replace it: npm trust revoke --id <id> $pkg, then rerun)"
@@ -106,5 +113,6 @@ if ((${#failed[@]})); then
   exit 1
 fi
 echo "Done. Check one with: npm trust list ${packages[0]}"
-echo "Then delete the NPM_TOKEN secret from the npm-publish environment, and"
-echo "optionally set each package to disallow token publishing on npmjs.com."
+echo "After the first release publishes through OIDC, delete the NPM_TOKEN"
+echo "secret. Disallowing token publishing on npmjs.com also blocks manual"
+echo "'pnpm release' from your machine."

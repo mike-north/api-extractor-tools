@@ -39,11 +39,6 @@ jobs:
       - name: Update npm for trusted publishing
         run: npm install -g npm@^11.5.1 && npm --version
 
-      # changesets/action writes an NPM_TOKEN .npmrc unless one exists. Without
-      # a token, npm authenticates through the workflow's OIDC identity.
-      - name: Configure npm registry
-        run: echo "registry=https://registry.npmjs.org/" > "$HOME/.npmrc"
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -55,11 +50,14 @@ jobs:
         uses: changesets/action@v1
         with:
           version: pnpm changeset version
-          publish: pnpm changeset publish --provenance
+          publish: pnpm changeset publish
           commit: "ci: version packages"
           title: "ci: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No NPM_TOKEN: npm authenticates with the job's OIDC token and
+          # adds provenance itself. Verbose logs show the OIDC exchange.
+          NPM_CONFIG_LOGLEVEL: verbose
 
       - name: Create GitHub Release
         if: steps.changesets.outputs.published == 'true'
