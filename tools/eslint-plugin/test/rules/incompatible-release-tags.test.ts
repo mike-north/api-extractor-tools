@@ -21,6 +21,35 @@ const ruleTester = new RuleTester({
 describe('incompatible-release-tags', () => {
   ruleTester.run('incompatible-release-tags', incompatibleReleaseTags, {
     valid: [
+      // Decorators and typed parameter defaults are not emitted
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Internal {
+  x: number;
+}
+
+/** @public */
+export declare function Inject(token: unknown): ParameterDecorator;
+declare const v: unknown;
+
+/** @public */
+export class Service {
+  constructor(
+    @Inject(v as Internal) private readonly config: string,
+    private readonly n: number = (v as Internal).x,
+  ) {}
+}
+
+/** @public */
+export class Q {
+  private constructor(public m: number = (v as Internal).x) {}
+}
+`,
+      },
       // Callbacks and call arguments in a returned expression don't decide
       // the return type
       {

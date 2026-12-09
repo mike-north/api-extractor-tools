@@ -171,13 +171,22 @@ export function getSignatureChildren(
         p.accessibility !== 'private',
     )
   }
+  // A typed parameter's default value is not emitted.
+  if (
+    n.type === AST_NODE_TYPES.AssignmentPattern &&
+    'typeAnnotation' in n.left &&
+    n.left.typeAnnotation
+  ) {
+    return [n.left]
+  }
   // A static block is implementation.
   if (n.type === AST_NODE_TYPES.StaticBlock) {
     return []
   }
   const children: TSESTree.Node[] = []
   for (const [key, value] of Object.entries(n)) {
-    if (key === 'parent') {
+    // Decorators are not emitted.
+    if (key === 'parent' || key === 'decorators') {
       continue
     }
     // A function's body is implementation, not part of its signature,
