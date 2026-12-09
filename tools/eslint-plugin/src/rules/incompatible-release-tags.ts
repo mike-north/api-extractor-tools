@@ -27,6 +27,7 @@ import {
   extractReleaseTag,
 } from '../utils/tsdoc-parser'
 import { findPackageJson } from '../utils/entry-point'
+import { getSignatureChildren, isPrivateMember } from '../utils/signature'
 import type { ApiExtractorLogLevel, ReleaseTag } from '../types'
 
 const createRule = ESLintUtils.RuleCreator(
@@ -121,36 +122,6 @@ function mostVisible(
 
 function isCompatible(exportedTag: ReleaseTag, referencedTag: ReleaseTag) {
   return RELEASE_TAG_LEVELS[referencedTag] >= RELEASE_TAG_LEVELS[exportedTag]
-}
-
-function isFunction(n: TSESTree.Node): boolean {
-  return (
-    n.type === AST_NODE_TYPES.FunctionDeclaration ||
-    n.type === AST_NODE_TYPES.FunctionExpression ||
-    n.type === AST_NODE_TYPES.ArrowFunctionExpression
-  )
-}
-
-/**
- * Whether a class member is left out of the declaration file's types.
- */
-function isPrivateMember(n: TSESTree.Node): boolean {
-  switch (n.type) {
-    case AST_NODE_TYPES.PropertyDefinition:
-    case AST_NODE_TYPES.MethodDefinition:
-    case AST_NODE_TYPES.AccessorProperty:
-    case AST_NODE_TYPES.TSAbstractPropertyDefinition:
-    case AST_NODE_TYPES.TSAbstractMethodDefinition:
-    case AST_NODE_TYPES.TSAbstractAccessorProperty:
-      return (
-        n.accessibility === 'private' ||
-        n.key.type === AST_NODE_TYPES.PrivateIdentifier
-      )
-    case AST_NODE_TYPES.TSParameterProperty:
-      return n.accessibility === 'private'
-    default:
-      return false
-  }
 }
 
 /**
@@ -427,33 +398,6 @@ export const incompatibleReleaseTags = createRule<
       }
 
       visit(node, exportedTag, new Set())
-    }
-
-    /**
-     * The child nodes that can reach the declaration file.
-     */
-    function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
-      // A typed variable's initializer is not emitted.
-      if (n.type === AST_NODE_TYPES.VariableDeclarator && n.id.typeAnnotation) {
-        return [n.id]
-      }
-      // A `satisfies` check leaves the expression's own type.
-      if (n.type === AST_NODE_TYPES.TSSatisfiesExpression) {
-        return [n.expression]
-      }
-      const children: TSESTree.Node[] = []
-      for (const [key, value] of Object.entries(n)) {
-        // A function's body is implementation, not part of its signature.
-        if (key === 'parent' || (key === 'body' && isFunction(n))) {
-          continue
-        }
-        for (const item of Array.isArray(value) ? value : [value]) {
-          if (item && typeof item === 'object' && 'type' in item) {
-            children.push(item as TSESTree.Node)
-          }
-        }
-      }
-      return children
     }
 
     const exportedTags = new Map<string, ReleaseTag>()

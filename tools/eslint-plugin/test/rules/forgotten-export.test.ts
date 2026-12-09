@@ -70,8 +70,111 @@ export function myFunction(): Promise<void> {
 }
 `,
       },
+      // A local variable's type inside a function body is implementation
+      {
+        code: `
+interface Cluster { size: number }
+
+export function analyze(): number {
+  const clusters = new Map<string, Cluster>();
+  const hits: Cluster[] = [];
+  let parsed: Cluster;
+  return clusters.size + hits.length;
+}
+`,
+      },
+      // Arrow function and method bodies are implementation too
+      {
+        code: `
+interface Hidden { x: number }
+
+export const run = (): void => {
+  const h: Hidden = { x: 1 };
+};
+
+export class Runner {
+  go(): void {
+    const h: Hidden = { x: 1 };
+  }
+}
+`,
+      },
+      // A typed initializer does not reach the declaration file
+      {
+        code: `
+interface Hidden { x: number }
+
+export const value: number = ({ x: 1 } as Hidden).x;
+
+export class Holder {
+  count: number = ({ x: 1 } as Hidden).x;
+}
+`,
+      },
+      // Private members are left out of the declaration file
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  private secret: Hidden = { x: 1 };
+  #other: Hidden = { x: 2 };
+  private helper(h: Hidden): void {}
+  constructor(private readonly dep: Hidden) {}
+}
+`,
+      },
+      // A type parameter shadows a module-level name
+      {
+        code: `
+interface T { x: number }
+
+export function identity<T>(value: T): T {
+  return value;
+}
+`,
+      },
+      // A type declared inside a function is not a module-level symbol
+      {
+        code: `
+export function make(): void {
+  interface Local { x: number }
+  const l: Local = { x: 1 };
+}
+`,
+      },
     ],
     invalid: [
+      // A public member's type is part of the signature
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  value: Hidden = { x: 1 };
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // An untyped initializer's assertion sets the emitted type
+      {
+        code: `
+interface Hidden { x: number }
+
+export const value = { x: 1 } as Hidden;
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'value' },
+          },
+        ],
+      },
       // Interface used but not exported
       {
         code: `
