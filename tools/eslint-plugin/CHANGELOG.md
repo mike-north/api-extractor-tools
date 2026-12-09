@@ -1,5 +1,11 @@
 # @api-extractor-tools/eslint-plugin
 
+## 1.0.1
+
+### Patch Changes
+
+- [#246](https://github.com/mike-north/api-extractor-tools/pull/246) [`d8ed15c`](https://github.com/mike-north/api-extractor-tools/commit/d8ed15c89ceab30e6ca8d9191573fe3ce94f499b) Thanks [@mike-north](https://github.com/mike-north)! - Accept TypeScript 6.0 as a peer. The plugin now requires `@typescript-eslint/utils` `^8.58.0`, the first release that supports TypeScript `<6.1.0`.
+
 ## 1.0.0
 
 ### Major Changes
