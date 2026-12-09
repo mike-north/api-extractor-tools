@@ -2,11 +2,11 @@
 
 ## 0.2.0
 
-This release was briefly published as 1.0.0 and 1.0.1 by mistake. Those versions are withdrawn; 0.2.0 has the same code.
+1.0.1 was published by mistake and will be unpublished; 0.2.0 has the same code. 1.0.0 never reached npm.
 
 ### Minor Changes
 
-- [#217](https://github.com/mike-north/api-extractor-tools/pull/217) [`7ed8f4c`](https://github.com/mike-north/api-extractor-tools/commit/7ed8f4cdae2d22e37e8e83a80854fdf6aa7bef33) Thanks [@mike-north](https://github.com/mike-north)! - Install `@typescript-eslint/utils` with the ESLint plugin so the package loads in production installs. The plugin now requires Node.js `^18.18.0 || ^20.9.0 || >=21.1.0`, ESLint `^8.57.0 || ^9.0.0`, and TypeScript `>=5.5.0 <6.0.0`.
+- [#217](https://github.com/mike-north/api-extractor-tools/pull/217) [`7ed8f4c`](https://github.com/mike-north/api-extractor-tools/commit/7ed8f4cdae2d22e37e8e83a80854fdf6aa7bef33) Thanks [@mike-north](https://github.com/mike-north)! - Install `@typescript-eslint/utils` with the ESLint plugin so the package loads in production installs. The plugin now requires Node.js `^18.18.0 || ^20.9.0 || >=21.1.0` and ESLint `^8.57.0 || ^9.0.0`.
 
 ### Patch Changes
 
