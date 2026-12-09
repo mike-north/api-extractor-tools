@@ -44,6 +44,12 @@ jobs:
       - name: Test workspace scripts
         run: pnpm test:workspace
 
+      # Fails when a pending changeset or a version on disk would raise a
+      # package's major version (0.x to 1.0 included) without the owner's
+      # approval in .github/major-release-approvals.json.
+      - name: Block unapproved major releases
+        run: pnpm check:major-releases
+
   build-checks:
     runs-on: ubuntu-latest
     permissions:

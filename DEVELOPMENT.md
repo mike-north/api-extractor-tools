@@ -199,6 +199,28 @@ This creates a file in `.changeset/` with a random name like `.changeset/fuzzy-c
 - ❌ Refactoring with no user-facing changes
 - ❌ Updating README or development docs
 
+### Major Releases Need the Owner's Approval
+
+A release may not raise a package's major version, including the first move
+from 0.x to 1.0, unless the repository owner has approved that exact version.
+`pnpm check:major-releases` enforces this in CI, before a version pull request
+is opened, and again before publishing. It fails when a pending changeset or a
+version on disk is a major step above what npm serves as `latest`.
+
+While a package is 0.x, mark breaking changes `minor`, not `major`, even when
+`pnpm changeset:auto` recommends `major`. To ship a major release, the owner
+adds an entry to `.github/major-release-approvals.json`:
+
+```json
+{
+  "approvals": [
+    { "package": "@api-extractor-tools/example", "version": "1.0.0" }
+  ]
+}
+```
+
+Agents and automation must never edit that file; ask the owner instead.
+
 ### Changeset Examples
 
 **Good changeset summary:**

@@ -1,0 +1,157 @@
+// Exercises the major-release gate against disposable workspaces.
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { check, unapprovedMajors } from './check-major-releases.mjs'
+
+function put(root, relativePath, contents) {
+  const path = join(root, relativePath)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(
+    path,
+    typeof contents === 'string' ? contents : JSON.stringify(contents),
+  )
+}
+
+/** A pnpm workspace with one public and one private package. */
+function workspace(t, { version = '0.1.1', approvals = [], changesets = {} }) {
+  const root = mkdtempSync(join(tmpdir(), 'major-gate-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  put(root, 'package.json', { name: 'root', private: true })
+  put(root, 'pnpm-workspace.yaml', "packages:\n  - 'tools/*'\n")
+  put(root, 'tools/a/package.json', { name: '@scope/a', version })
+  put(root, 'tools/private/package.json', {
+    name: '@scope/private',
+    version: '0.0.0',
+    private: true,
+  })
+  put(root, '.changeset/config.json', {
+    changelog: false,
+    commit: false,
+    access: 'public',
+    baseBranch: 'main',
+    updateInternalDependencies: 'patch',
+    ignore: [],
+  })
+  for (const [name, body] of Object.entries(changesets)) {
+    put(root, `.changeset/${name}.md`, body)
+  }
+  put(root, '.github/major-release-approvals.json', { approvals })
+  return root
+}
+
+const major = "---\n'@scope/a': major\n---\n\nBreaking.\n"
+const minor = "---\n'@scope/a': minor\n---\n\nFeature.\n"
+const npm = (versions) => async (name) => versions[name] ?? null
+
+test('a major changeset on a 0.x package is blocked', async (t) => {
+  const root = workspace(t, { changesets: { m: major } })
+  const found = await check(root, ['plan'])
+  assert.deepEqual(
+    found.map(({ name, from, to }) => [name, from, to]),
+    [['@scope/a', '0.1.1', '1.0.0']],
+  )
+})
+
+test('a major changeset on a 1.x package is blocked', async (t) => {
+  const root = workspace(t, { version: '1.2.3', changesets: { m: major } })
+  const found = await check(root, ['plan'])
+  assert.deepEqual(
+    found.map(({ to }) => to),
+    ['2.0.0'],
+  )
+})
+
+test('minor and patch changesets pass', async (t) => {
+  const root = workspace(t, { changesets: { m: minor } })
+  assert.deepEqual(await check(root, ['plan']), [])
+})
+
+test('an exact approval lets a major through', async (t) => {
+  const root = workspace(t, {
+    changesets: { m: major },
+    approvals: [{ package: '@scope/a', version: '1.0.0' }],
+  })
+  assert.deepEqual(await check(root, ['plan']), [])
+})
+
+test('an approval for another version does not', async (t) => {
+  const root = workspace(t, {
+    changesets: { m: major },
+    approvals: [{ package: '@scope/a', version: '1.0.1' }],
+  })
+  assert.equal((await check(root, ['plan'])).length, 1)
+})
+
+test('a version already on disk above npm latest is blocked', async (t) => {
+  const root = workspace(t, { version: '1.0.0' })
+  const found = await check(root, ['published'], {
+    lookup: npm({ '@scope/a': '0.1.1' }),
+  })
+  assert.deepEqual(
+    found.map(({ from, to }) => [from, to]),
+    [['0.1.1', '1.0.0']],
+  )
+})
+
+test('a prerelease of the next major is blocked', async (t) => {
+  const root = workspace(t, { version: '1.0.0-rc.0' })
+  const found = await check(root, ['published'], {
+    lookup: npm({ '@scope/a': '0.9.0' }),
+  })
+  assert.equal(found.length, 1)
+})
+
+test('a package npm has never seen must start below 1.0.0', async (t) => {
+  assert.equal(
+    (
+      await check(workspace(t, { version: '1.0.0' }), ['published'], {
+        lookup: npm({}),
+      })
+    ).length,
+    1,
+  )
+  assert.deepEqual(
+    await check(workspace(t, { version: '0.1.0' }), ['published'], {
+      lookup: npm({}),
+    }),
+    [],
+  )
+})
+
+test('moving back down from 1.x to 0.x is allowed', async (t) => {
+  const root = workspace(t, { version: '0.2.0' })
+  assert.deepEqual(
+    await check(root, ['published'], { lookup: npm({ '@scope/a': '1.0.1' }) }),
+    [],
+  )
+})
+
+test('registry failures and malformed approvals fail closed', async (t) => {
+  const root = workspace(t, {})
+  await assert.rejects(
+    check(root, ['published'], {
+      lookup: async () => {
+        throw new Error('offline')
+      },
+    }),
+    /offline/,
+  )
+  const bad = workspace(t, {
+    approvals: [{ package: '@scope/a', version: '^1.0.0' }],
+  })
+  await assert.rejects(check(bad, ['plan']), /exact "version"/)
+})
+
+test('unapprovedMajors rejects invalid versions', () => {
+  assert.throws(
+    () =>
+      unapprovedMajors(
+        [{ name: 'x', from: '0.1.0', to: 'latest', source: '' }],
+        [],
+      ),
+    /invalid version/,
+  )
+})
