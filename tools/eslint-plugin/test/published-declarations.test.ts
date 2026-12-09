@@ -94,7 +94,13 @@ it.each([
           moduleResolution: 'nodenext',
           types: [],
         },
-        files: [file],
+        // The public rollup trims @alpha declarations, so check the alpha
+        // rollup and the compiler's own declarations directly too.
+        files: [
+          file,
+          `node_modules/${manifest.name}/dist/eslint-plugin-alpha.d.ts`,
+          `node_modules/${manifest.name}/dist/index.d.ts`,
+        ],
       }),
     )
     const tsc = createRequire(join(packageDir, 'package.json')).resolve(

@@ -130,8 +130,160 @@ export interface MyInterface {
 export function myFunction(param: MyInterface): void {}
 `,
       },
+      // Members with their own tag, and private members, are checked at
+      // their own visibility or not at all
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Secret {
+  value: string;
+}
+
+/**
+ * A public class.
+ * @public
+ */
+export class Pub {
+  /** @internal */
+  _s?: Secret;
+  /** @internal */
+  _get(): Secret | undefined {
+    return this._s;
+  }
+  private t?: Secret;
+  #u?: Secret;
+  constructor(private v?: Secret) {}
+}
+`,
+      },
+      // A typed variable's initializer and a satisfies check are not emitted
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Shape {
+  a: number;
+}
+
+/**
+ * A config.
+ * @public
+ */
+export const cfg = { a: 1 } satisfies Shape;
+
+/**
+ * A number.
+ * @public
+ */
+export const n: number = ({ a: 1 } as Shape).a;
+`,
+      },
+      // A type parameter shadows a tagged top-level name; nested and merged
+      // declarations do not make a top-level name less visible
+      {
+        code: `
+/**
+ * An internal alias.
+ * @internal
+ */
+type T = string;
+
+/**
+ * Identity.
+ * @public
+ */
+export function id<T>(x: T): T {
+  return x;
+}
+
+/**
+ * A public item.
+ * @public
+ */
+export interface Item {
+  name: string;
+}
+
+function local(): void {
+  /** @internal */
+  interface Item {
+    hidden: boolean;
+  }
+}
+
+/**
+ * A merged interface.
+ * @public
+ */
+export interface Merged {
+  a: string;
+}
+
+/** @internal */
+export interface Merged {
+  b: string;
+}
+
+/**
+ * Uses them.
+ * @public
+ */
+export function use(item: Item, merged: Merged): void {}
+`,
+      },
     ],
     invalid: [
+      // Overload signatures and ambient functions are checked
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Secret {
+  value: string;
+}
+
+/**
+ * Overloaded.
+ * @public
+ */
+export function f(x: Secret): void;
+export function f(x: string): void;
+export function f(x: unknown): void {}
+
+/**
+ * Ambient.
+ * @public
+ */
+export declare function g(): Secret;
+`,
+        errors: [
+          {
+            messageId: 'incompatibleReleaseTags',
+            data: {
+              exportedName: 'f',
+              exportedTag: '@public',
+              referencedName: 'Secret',
+              referencedTag: '@internal',
+            },
+          },
+          {
+            messageId: 'incompatibleReleaseTags',
+            data: {
+              exportedName: 'g',
+              exportedTag: '@public',
+              referencedName: 'Secret',
+              referencedTag: '@internal',
+            },
+          },
+        ],
+      },
       // Public API using internal type
       {
         code: `
@@ -554,6 +706,46 @@ export class Maker {
 }
 `,
       },
+      // A namespace import is a module, not a tagged declaration, and
+      // another package's declarations carry that package's tags
+      {
+        filename: 'index.ts',
+        code: `
+import * as S from './shapes'
+import type { VendorShape } from './vendor/index'
+
+/**
+ * All shapes.
+ * @public
+ */
+export type All = typeof S;
+
+/**
+ * A vendor shape.
+ * @public
+ */
+export type Wrapped = { shape: VendorShape };
+`,
+      },
+      // The checker resolves a type parameter that shadows a tagged name
+      {
+        filename: 'index.ts',
+        code: `
+/**
+ * An internal alias.
+ * @internal
+ */
+type T = string;
+
+/**
+ * Identity.
+ * @public
+ */
+export function id<T>(x: T): T {
+  return x;
+}
+`,
+      },
       // Untagged library types are not part of this package's API
       {
         filename: 'index.ts',
@@ -621,5 +813,22 @@ export type Options = typeof base;
         ],
       },
     ],
+  })
+})
+
+describe('incompatible-release-tags without the TypeScript parser', () => {
+  new RuleTester().run('incompatible-release-tags', incompatibleReleaseTags, {
+    valid: [
+      {
+        code: `
+/**
+ * A value.
+ * @public
+ */
+export const a = 1
+`,
+      },
+    ],
+    invalid: [],
   })
 })

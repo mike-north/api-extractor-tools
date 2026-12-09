@@ -21,8 +21,6 @@ export interface ApiExtractorConfig {
 
 // @alpha
 export interface ApiExtractorEslintPlugin {
-    // Warning: (ae-forgotten-export) The symbol "PluginConfigs" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     configs: PluginConfigs;
     // (undocumented)
@@ -134,6 +132,17 @@ export function parseTSDocComment(commentText: string): ParserContext;
 // @alpha
 const plugin: ApiExtractorEslintPlugin;
 export default plugin;
+
+// @alpha
+export interface PluginConfigs {
+    // (undocumented)
+    'recommended-legacy': {
+        plugins: string[];
+        rules: TSESLint.Linter.RulesRecord;
+    };
+    // (undocumented)
+    recommended: TSESLint.FlatConfig.Config;
+}
 
 // @alpha
 export interface PublicOnNonExportedRuleOptions {

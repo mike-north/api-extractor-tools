@@ -6,5 +6,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "vendor/*.ts"]
 }

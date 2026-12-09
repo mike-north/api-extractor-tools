@@ -63,9 +63,9 @@ export {
 
 /**
  * Plugin configuration type.
- * @internal
+ * @alpha
  */
-interface PluginConfigs {
+export interface PluginConfigs {
   recommended: TSESLint.FlatConfig.Config
   'recommended-legacy': {
     plugins: string[]
