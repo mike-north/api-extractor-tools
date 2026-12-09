@@ -35,6 +35,11 @@
   },
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "tools/module-declaration-merger"
+  },
   "packageManager": "pnpm@10.24.0",
   "dependencies": {
     "@microsoft/api-extractor": "^7.52.8",

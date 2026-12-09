@@ -30,8 +30,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'pnpm'
+
+      # npm trusted publishing (OIDC) needs npm 11.5.1 or later. Each package
+      # trusts this workflow file in the npm-publish environment; see
+      # scripts/setup-trusted-publishing.sh.
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -44,12 +50,14 @@ jobs:
         uses: changesets/action@v1
         with:
           version: pnpm changeset version
-          publish: pnpm changeset publish --provenance
+          publish: pnpm changeset publish
           commit: "ci: version packages"
           title: "ci: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # No NPM_TOKEN: npm authenticates with the job's OIDC token and
+          # adds provenance itself. Verbose logs show the OIDC exchange.
+          NPM_CONFIG_LOGLEVEL: verbose
 
       - name: Create GitHub Release
         if: steps.changesets.outputs.published == 'true'
