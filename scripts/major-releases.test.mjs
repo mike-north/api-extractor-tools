@@ -220,3 +220,17 @@ test('the release workflow hands the changesets action plain commands', () => {
   ].map((m) => m[1])
   assert.deepEqual(commands, ['pnpm version-packages', 'pnpm publish-packages'])
 })
+
+test('the version and publish scripts run the gate first', () => {
+  const { scripts } = JSON.parse(
+    readFileSync(join(repo, 'package.json'), 'utf8'),
+  )
+  assert.match(
+    scripts['version-packages'],
+    /^pnpm check:major-releases plan && /,
+  )
+  assert.match(
+    scripts['publish-packages'],
+    /^pnpm check:major-releases published && /,
+  )
+})
