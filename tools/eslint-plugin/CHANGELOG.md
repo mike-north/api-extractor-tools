@@ -1,5 +1,23 @@
 # @api-extractor-tools/eslint-plugin
 
+## 1.0.0
+
+### Major Changes
+
+- [#217](https://github.com/mike-north/api-extractor-tools/pull/217) [`7ed8f4c`](https://github.com/mike-north/api-extractor-tools/commit/7ed8f4cdae2d22e37e8e83a80854fdf6aa7bef33) Thanks [@mike-north](https://github.com/mike-north)! - Install `@typescript-eslint/utils` with the ESLint plugin so the package loads in production installs. The plugin now requires Node.js `^18.18.0 || ^20.9.0 || >=21.1.0`, ESLint `^8.57.0 || ^9.0.0`, and TypeScript `>=5.5.0 <6.0.0`.
+
+### Patch Changes
+
+- [#215](https://github.com/mike-north/api-extractor-tools/pull/215) [`12d1db1`](https://github.com/mike-north/api-extractor-tools/commit/12d1db16d9f03989564cb7ce1f91b3bcbe579413) Thanks [@mike-north](https://github.com/mike-north)! - Recognize source entry points in the `package-documentation` rule when `package.json` points to compiled files. Honor separate CommonJS, ESM, and declaration output directories, and resolve conditional and wildcard exports.
+
+- [#223](https://github.com/mike-north/api-extractor-tools/pull/223) [`21ccd05`](https://github.com/mike-north/api-extractor-tools/commit/21ccd05b40461d8b3143cfa1825bf346efa24e1d) Thanks [@mike-north](https://github.com/mike-north)! - Restore each package's published TypeScript declarations when checking its API report after a cached build.
+
+- [#245](https://github.com/mike-north/api-extractor-tools/pull/245) [`6dcfdd7`](https://github.com/mike-north/api-extractor-tools/commit/6dcfdd72e4777cfbb5365d6a0853158a8cf987e1) Thanks [@mike-north](https://github.com/mike-north)! - Report exported references in the `incompatible-release-tags` rule. The rule now reads the release tag of an exported declaration from its export statement, checks overloads and ambient functions, and follows `typeof` queries and `extends` and `implements` clauses. When the file is linted with type information, references resolve through the type checker, so tags of declarations imported from the same package's other source files count too. As in API Extractor, function bodies, typed variable initializers, and private members are not checked, and a member with its own release tag is checked at that tag. The rule no longer fails on files that another parser reads.
+
+- [#245](https://github.com/mike-north/api-extractor-tools/pull/245) [`6dcfdd7`](https://github.com/mike-north/api-extractor-tools/commit/6dcfdd72e4777cfbb5365d6a0853158a8cf987e1) Thanks [@mike-north](https://github.com/mike-north)! - Publish type declarations that resolve for consumers. The rule types no longer import `@typescript-eslint/utils/dist/ts-eslint`, a path that package's exports map hides, so `import plugin from '@api-extractor-tools/eslint-plugin'` type-checks under `NodeNext` resolution without `skipLibCheck`.
+
+  Export the `PluginConfigs` type that `ApiExtractorEslintPlugin` refers to, so the alpha declaration rollup is complete.
+
 ## 0.1.1
 
 ### Patch Changes
