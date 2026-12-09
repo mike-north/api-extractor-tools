@@ -1,18 +1,16 @@
 # @api-extractor-tools/eslint-plugin
 
-## 1.0.1
+## 0.2.0
 
-### Patch Changes
+This release was briefly published as 1.0.0 and 1.0.1 by mistake. Those versions are withdrawn; 0.2.0 has the same code.
 
-- [#246](https://github.com/mike-north/api-extractor-tools/pull/246) [`d8ed15c`](https://github.com/mike-north/api-extractor-tools/commit/d8ed15c89ceab30e6ca8d9191573fe3ce94f499b) Thanks [@mike-north](https://github.com/mike-north)! - Accept TypeScript 6.0 as a peer. The plugin now requires `@typescript-eslint/utils` `^8.58.0`, the first release that supports TypeScript `<6.1.0`.
-
-## 1.0.0
-
-### Major Changes
+### Minor Changes
 
 - [#217](https://github.com/mike-north/api-extractor-tools/pull/217) [`7ed8f4c`](https://github.com/mike-north/api-extractor-tools/commit/7ed8f4cdae2d22e37e8e83a80854fdf6aa7bef33) Thanks [@mike-north](https://github.com/mike-north)! - Install `@typescript-eslint/utils` with the ESLint plugin so the package loads in production installs. The plugin now requires Node.js `^18.18.0 || ^20.9.0 || >=21.1.0`, ESLint `^8.57.0 || ^9.0.0`, and TypeScript `>=5.5.0 <6.0.0`.
 
 ### Patch Changes
+
+- [#246](https://github.com/mike-north/api-extractor-tools/pull/246) [`d8ed15c`](https://github.com/mike-north/api-extractor-tools/commit/d8ed15c89ceab30e6ca8d9191573fe3ce94f499b) Thanks [@mike-north](https://github.com/mike-north)! - Accept TypeScript 6.0 as a peer. The plugin now requires `@typescript-eslint/utils` `^8.58.0`, the first release that supports TypeScript `<6.1.0`.
 
 - [#215](https://github.com/mike-north/api-extractor-tools/pull/215) [`12d1db1`](https://github.com/mike-north/api-extractor-tools/commit/12d1db16d9f03989564cb7ce1f91b3bcbe579413) Thanks [@mike-north](https://github.com/mike-north)! - Recognize source entry points in the `package-documentation` rule when `package.json` points to compiled files. Honor separate CommonJS, ESM, and declaration output directories, and resolve conditional and wildcard exports.
 
