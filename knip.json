@@ -90,7 +90,8 @@
         "src/index.ts",
         "src/node.ts",
         "test/**/*.test-d.ts",
-        "test/**/*.test.ts"
+        "test/**/*.test.ts",
+        "test/fixtures/**/*.ts"
       ],
       "ignoreDependencies": [
         "@api-extractor-tools/declaration-file-normalizer"

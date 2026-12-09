@@ -13,14 +13,19 @@ All available ESLint rules.
 
 ```typescript
 rules: {
-    readonly 'extra-release-tag': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"extraReleaseTag", [import("./extra-release-tag").ExtraReleaseTagRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'forgotten-export': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"forgottenExport", [import("./forgotten-export").ForgottenExportRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'incompatible-release-tags': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"incompatibleReleaseTags", [import("./incompatible-release-tags").IncompatibleReleaseTagsRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'missing-release-tag': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"missingReleaseTag", [import("..").MissingReleaseTagRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'override-keyword': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"missingOverrideKeyword", [import("..").OverrideKeywordRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'package-documentation': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"missingPackageDocumentation" | "unexpectedPackageDocumentation", [import("..").PackageDocumentationRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'public-on-non-exported': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"publicOnNonExported", [import("./public-on-non-exported").PublicOnNonExportedRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'public-on-private-member': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"publicOnPrivateMember", [import("./public-on-private-member").PublicOnPrivateMemberRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
-    readonly 'valid-enum-type': import("@typescript-eslint/utils/dist/ts-eslint").RuleModule<"missingValue" | "invalidValue" | "multipleEnumTypes" | "invalidConstruct" | "missingEnumType", [import("..").ValidEnumTypeRuleOptions], unknown, import("@typescript-eslint/utils/dist/ts-eslint").RuleListener>;
+    readonly 'extra-release-tag': TSESLint.RuleModule<'extraReleaseTag', [ExtraReleaseTagRuleOptions]>;
+    readonly 'forgotten-export': TSESLint.RuleModule<'forgottenExport', [ForgottenExportRuleOptions]>;
+    readonly 'incompatible-release-tags': TSESLint.RuleModule<'incompatibleReleaseTags', [IncompatibleReleaseTagsRuleOptions]>;
+    readonly 'missing-release-tag': TSESLint.RuleModule<'missingReleaseTag', [MissingReleaseTagRuleOptions]>;
+    readonly 'override-keyword': TSESLint.RuleModule<'missingOverrideKeyword', [OverrideKeywordRuleOptions]>;
+    readonly 'package-documentation': TSESLint.RuleModule<'missingPackageDocumentation' | 'unexpectedPackageDocumentation', [PackageDocumentationRuleOptions]>;
+    readonly 'public-on-non-exported': TSESLint.RuleModule<'publicOnNonExported', [PublicOnNonExportedRuleOptions]>;
+    readonly 'public-on-private-member': TSESLint.RuleModule<'publicOnPrivateMember', [PublicOnPrivateMemberRuleOptions]>;
+    readonly 'valid-enum-type': TSESLint.RuleModule<'invalidConstruct' | 'invalidValue' | 'missingEnumType' | 'missingValue' | 'multipleEnumTypes', [ValidEnumTypeRuleOptions]>;
 }
 ```
+
+## Remarks
+
+The type is spelled out through the public `TSESLint` namespace. Left to inference, TypeScript prints the rule type through `@typescript-eslint/utils/dist/ts-eslint`<!-- -->, a path that package's exports map does not expose, and the declarations then fail to resolve for consumers.
+
