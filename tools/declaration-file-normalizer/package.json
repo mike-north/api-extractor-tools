@@ -41,6 +41,11 @@
   "keywords": [],
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "tools/declaration-file-normalizer"
+  },
   "packageManager": "pnpm@10.25.0",
   "dependencies": {
     "typescript": "5.8.3"

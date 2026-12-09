@@ -30,8 +30,19 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'pnpm'
+
+      # npm trusted publishing (OIDC) needs npm 11.5.1 or later. Each package
+      # trusts this workflow file in the npm-publish environment; see
+      # scripts/setup-trusted-publishing.sh.
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@^11.5.1 && npm --version
+
+      # changesets/action writes an NPM_TOKEN .npmrc unless one exists. Without
+      # a token, npm authenticates through the workflow's OIDC identity.
+      - name: Configure npm registry
+        run: echo "registry=https://registry.npmjs.org/" > "$HOME/.npmrc"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -49,7 +60,6 @@ jobs:
           title: "ci: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
         if: steps.changesets.outputs.published == 'true'
