@@ -29,11 +29,38 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
         n.accessibility === 'private' ||
         n.key.type === AST_NODE_TYPES.PrivateIdentifier
       )
-    case AST_NODE_TYPES.TSParameterProperty:
-      return n.accessibility === 'private'
     default:
       return false
   }
+}
+
+/**
+ * The expressions a function body returns, not counting nested functions.
+ */
+function getReturnedExpressions(body: TSESTree.Node): TSESTree.Node[] {
+  const found: TSESTree.Node[] = []
+  function visit(n: TSESTree.Node): void {
+    if (isFunction(n)) return
+    if (n.type === AST_NODE_TYPES.ReturnStatement) {
+      if (n.argument) found.push(n.argument)
+      return
+    }
+    for (const [key, value] of Object.entries(n)) {
+      if (key === 'parent') continue
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item && typeof item === 'object' && 'type' in item) {
+          visit(item as TSESTree.Node)
+        }
+      }
+    }
+  }
+  if (body.type === AST_NODE_TYPES.BlockStatement) {
+    for (const statement of body.body) visit(statement)
+  } else {
+    // An arrow function's expression body is its return value.
+    found.push(body)
+  }
+  return found
 }
 
 /**
@@ -50,7 +77,7 @@ export function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
       n.type === AST_NODE_TYPES.AccessorProperty) &&
     n.typeAnnotation
   ) {
-    return [n.key, n.typeAnnotation, ...n.decorators]
+    return [n.key, n.typeAnnotation]
   }
   // A `satisfies` check leaves the expression's own type.
   if (n.type === AST_NODE_TYPES.TSSatisfiesExpression) {
@@ -62,8 +89,16 @@ export function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
   }
   const children: TSESTree.Node[] = []
   for (const [key, value] of Object.entries(n)) {
-    // A function's body is implementation, not part of its signature.
-    if (key === 'parent' || (key === 'body' && isFunction(n))) {
+    if (key === 'parent') {
+      continue
+    }
+    // A function's body is implementation, not part of its signature,
+    // except that an unannotated function's return type is inferred
+    // from what it returns.
+    if (key === 'body' && isFunction(n)) {
+      if (!('returnType' in n && n.returnType) && value) {
+        children.push(...getReturnedExpressions(value as TSESTree.Node))
+      }
       continue
     }
     for (const item of Array.isArray(value) ? value : [value]) {

@@ -120,8 +120,13 @@ export class Holder {
   private secret: Hidden = { x: 1 };
   #other: Hidden = { x: 2 };
   private helper(h: Hidden): void {}
-  constructor(private readonly dep: Hidden) {}
+  static {
+    const h: Hidden = { x: 3 };
+  }
+  accessor size: number = ({ x: 1 } as Hidden).x;
 }
+
+export const checked = { x: 1 } satisfies Hidden;
 `,
       },
       // A type parameter shadows a module-level name
@@ -145,6 +150,70 @@ export function make(): void {
       },
     ],
     invalid: [
+      // A parameter property's type stays in the constructor signature,
+      // even when the property itself is private
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  constructor(private readonly dep: Hidden) {}
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // An unannotated function's return type comes from what it returns
+      {
+        code: `
+interface Hidden { x: number }
+
+export function make() {
+  const local: number = 1;
+  return { x: local } as Hidden;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { x: number }
+
+export const make = () => ({ x: 1 }) as Hidden;
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  get value() {
+    return { x: 1 } as Hidden;
+  }
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
       // A public member's type is part of the signature
       {
         code: `

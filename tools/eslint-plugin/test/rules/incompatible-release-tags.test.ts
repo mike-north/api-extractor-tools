@@ -155,7 +155,7 @@ export class Pub {
   }
   private t?: Secret;
   #u?: Secret;
-  constructor(private v?: Secret) {}
+  private constructor() {}
 }
 `,
       },
@@ -238,6 +238,38 @@ export function use(item: Item, merged: Merged): void {}
       },
     ],
     invalid: [
+      // A private parameter property's type stays in the constructor
+      // signature
+      {
+        code: `
+/**
+ * An internal type.
+ * @internal
+ */
+export interface Secret {
+  value: string;
+}
+
+/**
+ * A public class.
+ * @public
+ */
+export class Pub {
+  constructor(private v?: Secret) {}
+}
+`,
+        errors: [
+          {
+            messageId: 'incompatibleReleaseTags',
+            data: {
+              exportedName: 'Pub',
+              exportedTag: '@public',
+              referencedName: 'Secret',
+              referencedTag: '@internal',
+            },
+          },
+        ],
+      },
       // Overload signatures and ambient functions are checked
       {
         code: `
