@@ -12,7 +12,7 @@ it('advertises the ESLint utility dependency’s supported runtime versions', ()
     engines: { node: '^18.18.0 || ^20.9.0 || >=21.1.0' },
     peerDependencies: {
       eslint: '^8.57.0 || ^9.0.0',
-      typescript: '>=5.5.0 <6.0.0',
+      typescript: '>=5.5.0 <6.1.0',
     },
   })
 })
