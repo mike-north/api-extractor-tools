@@ -6,8 +6,6 @@
 
 import { DocComment } from '@microsoft/tsdoc';
 import { ParserContext } from '@microsoft/tsdoc';
-import { RuleListener } from '@typescript-eslint/utils/dist/ts-eslint';
-import { RuleModule } from '@typescript-eslint/utils/dist/ts-eslint';
 import type { TSESLint } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
 
@@ -168,15 +166,15 @@ export interface ResolvedEntryPoints {
 
 // @alpha
 export const rules: {
-    readonly 'extra-release-tag': RuleModule<"extraReleaseTag", [ExtraReleaseTagRuleOptions], unknown, RuleListener>;
-    readonly 'forgotten-export': RuleModule<"forgottenExport", [ForgottenExportRuleOptions], unknown, RuleListener>;
-    readonly 'incompatible-release-tags': RuleModule<"incompatibleReleaseTags", [IncompatibleReleaseTagsRuleOptions], unknown, RuleListener>;
-    readonly 'missing-release-tag': RuleModule<"missingReleaseTag", [MissingReleaseTagRuleOptions], unknown, RuleListener>;
-    readonly 'override-keyword': RuleModule<"missingOverrideKeyword", [OverrideKeywordRuleOptions], unknown, RuleListener>;
-    readonly 'package-documentation': RuleModule<"missingPackageDocumentation" | "unexpectedPackageDocumentation", [PackageDocumentationRuleOptions], unknown, RuleListener>;
-    readonly 'public-on-non-exported': RuleModule<"publicOnNonExported", [PublicOnNonExportedRuleOptions], unknown, RuleListener>;
-    readonly 'public-on-private-member': RuleModule<"publicOnPrivateMember", [PublicOnPrivateMemberRuleOptions], unknown, RuleListener>;
-    readonly 'valid-enum-type': RuleModule<"missingValue" | "invalidValue" | "multipleEnumTypes" | "invalidConstruct" | "missingEnumType", [ValidEnumTypeRuleOptions], unknown, RuleListener>;
+    readonly 'extra-release-tag': TSESLint.RuleModule<'extraReleaseTag', [ExtraReleaseTagRuleOptions]>;
+    readonly 'forgotten-export': TSESLint.RuleModule<'forgottenExport', [ForgottenExportRuleOptions]>;
+    readonly 'incompatible-release-tags': TSESLint.RuleModule<'incompatibleReleaseTags', [IncompatibleReleaseTagsRuleOptions]>;
+    readonly 'missing-release-tag': TSESLint.RuleModule<'missingReleaseTag', [MissingReleaseTagRuleOptions]>;
+    readonly 'override-keyword': TSESLint.RuleModule<'missingOverrideKeyword', [OverrideKeywordRuleOptions]>;
+    readonly 'package-documentation': TSESLint.RuleModule<'missingPackageDocumentation' | 'unexpectedPackageDocumentation', [PackageDocumentationRuleOptions]>;
+    readonly 'public-on-non-exported': TSESLint.RuleModule<'publicOnNonExported', [PublicOnNonExportedRuleOptions]>;
+    readonly 'public-on-private-member': TSESLint.RuleModule<'publicOnPrivateMember', [PublicOnPrivateMemberRuleOptions]>;
+    readonly 'valid-enum-type': TSESLint.RuleModule<'invalidConstruct' | 'invalidValue' | 'missingEnumType' | 'missingValue' | 'multipleEnumTypes', [ValidEnumTypeRuleOptions]>;
 };
 
 // @alpha
