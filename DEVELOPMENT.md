@@ -221,6 +221,12 @@ adds an entry to `.github/major-release-approvals.json`:
 
 Agents and automation must never edit that file; ask the owner instead.
 
+Each approval names one exact version, so every prerelease (`1.0.0-next.0`,
+`1.0.0-next.1`, ...) needs its own entry. Remove an entry once that version is
+published, so it cannot approve a later accidental release of the same number.
+`pnpm changeset:validate` may call a `minor` bump on a 0.x package
+insufficient for a breaking change; the 0.x rule above wins.
+
 ### Changeset Examples
 
 **Good changeset summary:**

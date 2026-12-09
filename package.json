@@ -14,7 +14,7 @@
     "generate:api-report": "NX_TUI=false nx run-many -t generate:api-report --exclude api-extractor-tools --parallel",
     "generate:docs": "NX_TUI=false nx api-documenter",
     "test": "pnpm test:workspace && NX_TUI=false nx run-many -t test --exclude api-extractor-tools --parallel && pnpm test:entrypoints",
-    "test:workspace": "node --test scripts/ci-pilot.test.mjs scripts/check-major-releases.test.mjs",
+    "test:workspace": "node --test scripts/ci-pilot.test.mjs scripts/major-releases.test.mjs",
     "test:mutation": "pnpm build && pnpm --filter \"@api-extractor-tools/*\" --workspace-concurrency=1 exec stryker run ../../stryker.config.mjs",
     "test:types": "NX_TUI=false nx run-many -t test:types --exclude api-extractor-tools --parallel",
     "test:entrypoints": "node --test scripts/package-entrypoints.test.mjs",
@@ -32,6 +32,7 @@
     "changeset:validate": "node tools/changeset-change-detector/dist/cli.js validate",
     "check:major-releases": "node scripts/check-major-releases.mjs",
     "version-packages": "pnpm check:major-releases plan && changeset version",
+    "publish-packages": "pnpm check:major-releases published && changeset publish",
     "release": "pnpm check:major-releases && pnpm build && changeset publish"
   },
   "keywords": [],

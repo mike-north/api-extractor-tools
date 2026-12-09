@@ -4,7 +4,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { check, unapprovedMajors } from './check-major-releases.mjs'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import {
+  check,
+  parseRegistryEntry,
+  unapprovedMajors,
+} from './major-releases.mjs'
 
 function put(root, relativePath, contents) {
   const path = join(root, relativePath)
@@ -44,7 +51,10 @@ function workspace(t, { version = '0.1.1', approvals = [], changesets = {} }) {
 
 const major = "---\n'@scope/a': major\n---\n\nBreaking.\n"
 const minor = "---\n'@scope/a': minor\n---\n\nFeature.\n"
-const npm = (versions) => async (name) => versions[name] ?? null
+const npm = (latest) => async (name) =>
+  latest[name] === undefined
+    ? null
+    : { latest: latest[name], versions: [latest[name]] }
 
 test('a major changeset on a 0.x package is blocked', async (t) => {
   const root = workspace(t, { changesets: { m: major } })
@@ -154,4 +164,59 @@ test('unapprovedMajors rejects invalid versions', () => {
       ),
     /invalid version/,
   )
+})
+
+test('an approval for another package does not count', async (t) => {
+  const root = workspace(t, {
+    changesets: { m: major },
+    approvals: [{ package: '@scope/b', version: '1.0.0' }],
+  })
+  assert.equal((await check(root, ['plan'])).length, 1)
+})
+
+test('a version npm already has is not checked again', async (t) => {
+  // 0.2.0 published as latest while 1.0.1 is still on disk and on npm.
+  const root = workspace(t, { version: '1.0.1' })
+  const lookup = async () => ({ latest: '0.2.0', versions: ['1.0.1', '0.2.0'] })
+  assert.deepEqual(await check(root, ['published'], { lookup }), [])
+})
+
+test('registry documents without latest or versions fail closed', () => {
+  assert.deepEqual(
+    parseRegistryEntry('x', {
+      'dist-tags': { latest: '0.1.0' },
+      versions: { '0.1.0': {} },
+    }),
+    { latest: '0.1.0', versions: ['0.1.0'] },
+  )
+  assert.throws(() => parseRegistryEntry('x', { versions: {} }), /latest/)
+  assert.throws(
+    () => parseRegistryEntry('x', { 'dist-tags': { latest: '0.1.0' } }),
+    /versions/,
+  )
+})
+
+const repo = fileURLToPath(new URL('../', import.meta.url))
+
+test('the CLI rejects unknown or extra arguments', () => {
+  const cli = fileURLToPath(
+    new URL('check-major-releases.mjs', import.meta.url),
+  )
+  for (const args of [['bogus'], ['published', '&&', 'pnpm']]) {
+    const run = spawnSync(process.execPath, [cli, ...args], { cwd: repo })
+    assert.equal(run.status, 2, String(run.stderr))
+  }
+})
+
+test('the release workflow hands the changesets action plain commands', () => {
+  // changesets/action runs `version` and `publish` without a shell, so shell
+  // operators there would be passed through as arguments.
+  const workflow = readFileSync(
+    join(repo, '.github/workflows/release.yml'),
+    'utf8',
+  )
+  const commands = [
+    ...workflow.matchAll(/^\s+(?:version|publish): (.+)$/gm),
+  ].map((m) => m[1])
+  assert.deepEqual(commands, ['pnpm version-packages', 'pnpm publish-packages'])
 })
