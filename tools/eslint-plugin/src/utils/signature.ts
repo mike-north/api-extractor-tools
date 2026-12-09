@@ -57,6 +57,7 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
     case AST_NODE_TYPES.AwaitExpression:
       return getTypeDecidingParts(e.argument)
     case AST_NODE_TYPES.SpreadElement:
+      // Array spread keeps the element type.
       return getTypeDecidingParts(e.argument)
     case AST_NODE_TYPES.ConditionalExpression:
       return [
@@ -72,10 +73,10 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
     case AST_NODE_TYPES.ArrayExpression:
       return e.elements.flatMap((el) => (el ? getTypeDecidingParts(el) : []))
     case AST_NODE_TYPES.ObjectExpression:
+      // Object spread is flattened into the literal's members, so the
+      // spread type's name does not survive.
       return e.properties.flatMap((p) =>
-        p.type === AST_NODE_TYPES.Property
-          ? getTypeDecidingParts(p.value)
-          : getTypeDecidingParts(p),
+        p.type === AST_NODE_TYPES.Property ? getTypeDecidingParts(p.value) : [],
       )
     case AST_NODE_TYPES.NewExpression:
     case AST_NODE_TYPES.CallExpression:
@@ -125,9 +126,23 @@ function getReturnedTypeParts(body: TSESTree.Node): TSESTree.Node[] {
 }
 
 /**
+ * Options for {@link getSignatureChildren}.
+ */
+interface SignatureWalkOptions {
+  /**
+   * Whether to follow the returned values of functions without a return
+   * type annotation, which decide their inferred return type.
+   */
+  inferReturnTypes?: boolean
+}
+
+/**
  * The child nodes that can reach the declaration file.
  */
-export function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
+export function getSignatureChildren(
+  n: TSESTree.Node,
+  options: SignatureWalkOptions = {},
+): TSESTree.Node[] {
   // A typed variable's initializer is not emitted.
   if (n.type === AST_NODE_TYPES.VariableDeclarator && n.id.typeAnnotation) {
     return [n.id]
@@ -169,7 +184,11 @@ export function getSignatureChildren(n: TSESTree.Node): TSESTree.Node[] {
     // except that an unannotated function's return type is inferred
     // from what it returns.
     if (key === 'body' && isFunction(n)) {
-      if (!('returnType' in n && n.returnType) && value) {
+      if (
+        options.inferReturnTypes &&
+        !('returnType' in n && n.returnType) &&
+        value
+      ) {
         children.push(...getReturnedTypeParts(value as TSESTree.Node))
       }
       continue

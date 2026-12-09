@@ -158,6 +158,10 @@ export function total(items: number[]) {
 }
 
 export const label = () => String({ x: 1 } as Hidden);
+
+export function merged(h: object) {
+  return { ...(h as Hidden), y: 1 };
+}
 `,
       },
       // Known limit: without type information, a returned identifier's
@@ -178,9 +182,10 @@ export function make() {
       {
         code: `
 interface Hidden { x: number }
+interface Other { y: number }
 
 export class Holder {
-  private constructor(public dep: Hidden, private other: Hidden) {}
+  private constructor(public dep: Hidden, private other: Other) {}
 }
 `,
         errors: [

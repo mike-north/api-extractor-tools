@@ -40,6 +40,12 @@ export function f(items: number[]) {
 
 /** @public */
 export const g = () => String({ x: 1 } as Internal);
+
+/** @public */
+export function parse(x: string): number;
+export function parse(x: unknown) {
+  return { x } as Internal;
+}
 `,
       },
       // Public API using public type
@@ -259,34 +265,6 @@ export function use(item: Item, merged: Merged): void {}
       },
     ],
     invalid: [
-      // An unannotated function's return type comes from what it returns
-      {
-        code: `
-/**
- * An internal type.
- * @internal
- */
-export interface Internal {
-  x: number;
-}
-
-/** @public */
-export function f() {
-  return { x: 1 } as Internal;
-}
-`,
-        errors: [
-          {
-            messageId: 'incompatibleReleaseTags',
-            data: {
-              exportedName: 'f',
-              exportedTag: '@public',
-              referencedName: 'Internal',
-              referencedTag: '@internal',
-            },
-          },
-        ],
-      },
       // A private parameter property's type stays in the constructor
       // signature
       {

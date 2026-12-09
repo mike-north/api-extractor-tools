@@ -181,7 +181,9 @@ export const forgottenExport = createRule<
             referencedSymbols.set(name, { node: n, exportedName })
           }
         }
-        for (const child of getSignatureChildren(n)) {
+        for (const child of getSignatureChildren(n, {
+          inferReturnTypes: true,
+        })) {
           visit(child, typeParameters)
         }
       }
