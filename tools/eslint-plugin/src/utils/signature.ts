@@ -42,15 +42,27 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
 }
 
 /**
- * The parts of an expression that can decide its inferred type. Call
- * arguments, callbacks passed to calls, and operands of operators whose
- * result type does not depend on them are left out.
+ * The parts of an expression that can decide its inferred type. A type
+ * assertion supplies the type, while a const assertion preserves type
+ * references from its operand. Call arguments, callbacks passed to calls,
+ * and operands of operators whose result type does not depend on them
+ * are left out.
  */
 function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
   switch (e.type) {
     case AST_NODE_TYPES.TSAsExpression:
-    case AST_NODE_TYPES.TSTypeAssertion:
-      return [e.typeAnnotation]
+    case AST_NODE_TYPES.TSTypeAssertion: {
+      const { typeAnnotation } = e
+      // The parser represents the const modifier as a type reference named `const`.
+      if (
+        typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
+        typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
+        typeAnnotation.typeName.name === 'const'
+      ) {
+        return getTypeDecidingParts(e.expression)
+      }
+      return [typeAnnotation]
+    }
     case AST_NODE_TYPES.TSSatisfiesExpression:
     case AST_NODE_TYPES.TSNonNullExpression:
       return getTypeDecidingParts(e.expression)

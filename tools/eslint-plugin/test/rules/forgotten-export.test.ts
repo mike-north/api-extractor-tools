@@ -164,6 +164,14 @@ export function merged(h: object) {
 }
 `,
       },
+      // A const assertion on literal values emits only readonly literal types.
+      {
+        code: `
+export function make() {
+  return { label: 'visible', values: [1, 2] } as const;
+}
+`,
+      },
       // Known limit: without type information, a returned identifier's
       // type is not followed. API Extractor still reports this one.
       {
@@ -250,6 +258,75 @@ export function make() {
 interface Hidden { x: number }
 
 export const make = () => ({ x: 1 }) as Hidden;
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      // A const assertion preserves named types in the emitted return type.
+      {
+        code: `
+interface Hidden { label: string }
+
+export function make() {
+  return { value: { label: 'visible' } as Hidden } as const;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { label: string }
+interface Other { count: number }
+
+export function make() {
+  return {
+    nested: { value: { label: 'visible' } as Hidden } as const,
+    other: { count: 1 } as Other,
+  } as const;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Other', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { label: string }
+
+export function make() {
+  return [{ label: 'visible' } as Hidden] as const;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { label: string }
+
+export function make() {
+  return <const>{ value: { label: 'visible' } as Hidden };
+}
 `,
         errors: [
           {
