@@ -56,11 +56,24 @@ afterAll(() => {
 })
 
 const consumer = `
-import type { ESLint } from 'eslint'
-import plugin from '${manifest.name}'
+import type { ESLint, Linter } from 'eslint'
+import plugin, {
+  configs,
+  type ApiExtractorEslintPlugin,
+  type PluginConfigs,
+} from '${manifest.name}'
 import { resolveEntryPoints } from '${manifest.name}/node'
 
 export const asPlugin: ESLint.Plugin = plugin
+export const name: string = plugin.meta.name
+export const typed: Pick<ApiExtractorEslintPlugin, 'configs' | 'meta'> = plugin
+export const recommended = plugin.configs.recommended
+export const legacy: string[] = plugin.configs['recommended-legacy'].plugins
+export const named: PluginConfigs = configs
+export const flat: Linter.Config[] = [plugin.configs.recommended]
+export const withPlugin: Linter.Config = {
+  plugins: { '@api-extractor-tools': plugin },
+}
 export const entry = resolveEntryPoints
 `
 

@@ -5,6 +5,8 @@
 ```ts
 
 import { DocComment } from '@microsoft/tsdoc';
+import type { ESLint } from 'eslint';
+import type { Linter } from 'eslint';
 import { ParserContext } from '@microsoft/tsdoc';
 import type { TSESLint } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
@@ -19,17 +21,14 @@ export interface ApiExtractorConfig {
     messages?: ApiExtractorMessagesConfig;
 }
 
-// @alpha
+// @public
 export interface ApiExtractorEslintPlugin {
-    // (undocumented)
     configs: PluginConfigs;
-    // (undocumented)
     meta: {
         name: string;
         version: string;
     };
-    // (undocumented)
-    rules: typeof rules;
+    rules: NonNullable<ESLint.Plugin['rules']>;
 }
 
 // @alpha
@@ -58,6 +57,9 @@ export interface ApiExtractorMessagesConfig {
         default?: MessageConfig;
     };
 }
+
+// @public
+export const configs: PluginConfigs;
 
 // @alpha
 export interface EnumTypeExtraction {
@@ -115,6 +117,9 @@ export interface MessageConfig {
     logLevel: ApiExtractorLogLevel;
 }
 
+// @public
+export const meta: ApiExtractorEslintPlugin['meta'];
+
 // @alpha
 export interface MissingReleaseTagRuleOptions {
     severity?: ApiExtractorLogLevel;
@@ -129,20 +134,18 @@ export type PackageDocumentationRuleOptions = Record<string, never>;
 // @alpha
 export function parseTSDocComment(commentText: string): ParserContext;
 
-// @alpha
+// @public
 const plugin: ApiExtractorEslintPlugin;
 export default plugin;
 
-// @alpha
-export interface PluginConfigs {
-    // (undocumented)
+// @public
+export type PluginConfigs = {
     'recommended-legacy': {
         plugins: string[];
-        rules: TSESLint.Linter.RulesRecord;
+        rules: Linter.RulesRecord;
     };
-    // (undocumented)
-    recommended: TSESLint.FlatConfig.Config;
-}
+    recommended: Linter.Config;
+};
 
 // @alpha
 export interface PublicOnNonExportedRuleOptions {
