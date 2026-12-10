@@ -44,15 +44,29 @@ function relativize(location) {
 function writeSarif(paths) {
   const reports = paths.map((path) => JSON.parse(readFileSync(path, 'utf8')))
   const results = reports.flatMap(({ results }) =>
-    results.map(({ filePath, messages }) => ({ filePath, messages })),
+    results.map(({ filePath, messages }) => ({
+      filePath,
+      messages: messages.map((message) =>
+        message.fatal && !message.ruleId
+          ? { ...message, ruleId: 'eslint/parse-error' }
+          : message,
+      ),
+    })),
   )
   const rulesMeta = Object.assign(
     {},
     ...reports.map(({ metadata }) => metadata.rulesMeta),
+    {
+      'eslint/parse-error': {
+        type: 'problem',
+        docs: { description: 'File could not be parsed' },
+      },
+    },
   )
 
   const report = JSON.parse(formatSarif(results, { rulesMeta }))
   const [run] = report.runs
+  run.invocations ??= [{ executionSuccessful: true }]
   for (const artifact of run.artifacts ?? []) relativize(artifact.location)
   const notifications = (run.invocations ?? []).flatMap(
     ({ toolConfigurationNotifications }) =>

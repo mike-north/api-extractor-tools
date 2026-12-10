@@ -124,6 +124,34 @@ test('publishes one repository-relative SARIF report and preserves lint severity
   ])
 })
 
+test('publishes parse errors and rule violations as successful analysis results', (t) => {
+  const root = workspaceFixture(t)
+  lintPackage(root, 'tools/first', 'first')
+  put(root, 'tools/first/src/parse.js', 'const value = ;\n')
+  put(root, 'tools/first/src/rule.js', '\ndebugger\n')
+
+  const result = runReporter(root)
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  const {
+    runs: [run],
+  } = JSON.parse(readFileSync(join(root, reportPath), 'utf8'))
+  assert.equal(run.invocations[0].executionSuccessful, true)
+  const findings = run.results.map(({ ruleId, level, locations }) => {
+    const { artifactLocation, region } = locations[0].physicalLocation
+    return [
+      ruleId,
+      level,
+      artifactLocation.uri,
+      region.startLine,
+      region.startColumn,
+    ]
+  })
+  assert.deepEqual(findings.sort(), [
+    ['eslint/parse-error', 'error', 'tools/first/src/parse.js', 1, 15],
+    ['no-debugger', 'error', 'tools/first/src/rule.js', 2, 1],
+  ])
+})
+
 test('an incomplete run removes the old report and fails without publishing a partial analysis', (t) => {
   const root = workspaceFixture(t)
   lintPackage(root, 'tools/first', 'first')

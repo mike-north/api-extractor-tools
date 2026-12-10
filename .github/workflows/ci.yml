@@ -143,6 +143,34 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
+  node-20-runtime:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Test package runtimes
+        run: NX_TUI=false pnpm exec nx run-many -t test --exclude api-extractor-tools --parallel
+
+      - name: Test package entry points
+        run: pnpm test:entrypoints
+
   # The reporting job can publish results without granting write access to lint or build scripts.
   eslint-code-scanning:
     name: Publish ESLint to Code Scanning
@@ -152,6 +180,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      actions: read
 
     steps:
       - name: Checkout for source locations and fingerprints
@@ -159,7 +188,34 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check ESLint artifact availability
+        id: artifact
+        uses: actions/github-script@v7
+        with:
+          script: |
+            try {
+              const { data } = await github.rest.actions.getArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: Number('${{ needs.build-checks.outputs.eslint-artifact-id }}'),
+              });
+              if (data.expired) {
+                core.warning('ESLint SARIF artifact has expired; rerun the build job to publish it.');
+                core.setOutput('available', 'false');
+              } else {
+                core.setOutput('available', 'true');
+              }
+            } catch (error) {
+              if (error.status === 404 || error.status === 410) {
+                core.warning('ESLint SARIF artifact is missing or expired; rerun the build job to publish it.');
+                core.setOutput('available', 'false');
+              } else {
+                throw error;
+              }
+            }
+
       - name: Download ESLint SARIF
+        if: steps.artifact.outputs.available == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.build-checks.outputs.eslint-artifact-id }}
@@ -167,6 +223,7 @@ jobs:
           merge-multiple: true
 
       - name: Upload ESLint results
+        if: steps.artifact.outputs.available == 'true'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: .nx/eslint-sarif-upload/eslint.sarif
@@ -177,15 +234,17 @@ jobs:
   # GitHub would normally skip jobs that depend on it.
   build-and-test:
     runs-on: ubuntu-latest
-    needs: [source-checks, build-checks]
+    needs: [source-checks, build-checks, node-20-runtime]
     if: ${{ always() }}
 
     steps:
-      - name: Require both CI lanes to succeed
+      - name: Require CI lanes to succeed
         env:
           SOURCE_CHECKS_RESULT: ${{ needs.source-checks.result }}
           BUILD_CHECKS_RESULT: ${{ needs.build-checks.result }}
+          NODE_20_RESULT: ${{ needs.node-20-runtime.result }}
         run: |
           echo "Source checks: $SOURCE_CHECKS_RESULT"
           echo "Build and coverage checks: $BUILD_CHECKS_RESULT"
-          test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success
+          echo "Node 20 runtime tests: $NODE_20_RESULT"
+          test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success && test "$NODE_20_RESULT" = success
