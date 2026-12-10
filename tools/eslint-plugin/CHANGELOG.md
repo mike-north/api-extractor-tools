@@ -1,5 +1,13 @@
 # @api-extractor-tools/eslint-plugin
 
+## 0.2.1
+
+### Patch Changes
+
+- [#251](https://github.com/mike-north/api-extractor-tools/pull/251) [`4061aef`](https://github.com/mike-north/api-extractor-tools/commit/4061aefdc66b38c9ba0a3ea86596d09bc16ba677) Thanks [@mike-north](https://github.com/mike-north)! - Check only the declaration-file signature in the `forgotten-export` rule. Types used inside function bodies, typed variable and property initializers, static blocks, and private members are no longer reported. Type parameters that shadow a module-level name are ignored, and declarations inside functions no longer count as forgotten exports. For a function without a return type annotation, the rule checks the parts of its returned and yielded expressions that decide the inferred type, such as `as` assertions, object and array literals, and nested function signatures. Without type information it cannot follow a returned variable, so `const h: Hidden = …; return h` is left to API Extractor.
+
+  `incompatible-release-tags` shares the walk, without the return-value inference: it now checks a private constructor parameter property and a private constructor's public parameter properties, and it no longer checks typed class property initializers, static blocks, or decorators.
+
 ## 0.2.0
 
 1.0.1 was published by mistake and will be unpublished; 0.2.0 has the same code. 1.0.0 never reached npm.
