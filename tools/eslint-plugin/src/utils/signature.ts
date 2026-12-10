@@ -42,98 +42,22 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
 }
 
 /**
- * Whether an assertion preserves its operand's inferred type references.
- * The parser represents the const modifier as a type reference named `const`.
- */
-function isConstAssertion(annotation: TSESTree.TypeNode): boolean {
-  return (
-    annotation.type === AST_NODE_TYPES.TSTypeReference &&
-    annotation.typeName.type === AST_NODE_TYPES.Identifier &&
-    annotation.typeName.name === 'const'
-  )
-}
-
-/**
- * Whether a literal left operand determines a logical expression's type on
- * its own. With a nonliteral left operand, either side may contribute, so the
- * syntax-only walk can over-report references from an unreachable operand.
- */
-function hasShortCircuitingLiteralLeft({
-  left,
-  operator,
-}: TSESTree.LogicalExpression): boolean {
-  if (left.type !== AST_NODE_TYPES.Literal) {
-    return false
-  }
-  // A regular expression is truthy even if the parser couldn't construct
-  // its runtime value and represented it with null.
-  if ('regex' in left) {
-    return operator !== '&&'
-  }
-  if (operator === '??') {
-    return left.value !== null
-  }
-  return operator === '&&' ? !left.value : Boolean(left.value)
-}
-
-/**
- * A spread flattens a literal's properties, including through parentheses
- * and type wrappers. An ordinary assertion supplies the spread shape, whose
- * members are available for inline object types. Named shapes, variables,
- * and calls require type information to recover their properties.
- */
-function getObjectSpreadTypeDecidingParts(
-  argument: TSESTree.Expression,
-): TSESTree.Node[] {
-  let expression = argument
-  let assertedType: TSESTree.TypeNode | undefined
-  while (
-    expression.type === AST_NODE_TYPES.TSAsExpression ||
-    expression.type === AST_NODE_TYPES.TSTypeAssertion ||
-    expression.type === AST_NODE_TYPES.TSSatisfiesExpression ||
-    expression.type === AST_NODE_TYPES.TSNonNullExpression
-  ) {
-    // The outermost ordinary assertion supplies the type after unwrapping.
-    if (
-      !assertedType &&
-      (expression.type === AST_NODE_TYPES.TSAsExpression ||
-        expression.type === AST_NODE_TYPES.TSTypeAssertion) &&
-      !isConstAssertion(expression.typeAnnotation)
-    ) {
-      assertedType = expression.typeAnnotation
-    }
-    expression = expression.expression
-  }
-  if (expression.type !== AST_NODE_TYPES.ObjectExpression) {
-    return []
-  }
-  if (!assertedType) {
-    return getTypeDecidingParts(expression)
-  }
-  if (assertedType.type !== AST_NODE_TYPES.TSTypeLiteral) {
-    return []
-  }
-  // Object spread preserves member types but drops call and construct signatures.
-  return assertedType.members.filter(
-    (member) =>
-      member.type !== AST_NODE_TYPES.TSCallSignatureDeclaration &&
-      member.type !== AST_NODE_TYPES.TSConstructSignatureDeclaration,
-  )
-}
-
-/**
- * The parts of an expression that can decide its inferred type. A type
- * assertion supplies the type, while a const assertion preserves type
- * references from its operand. Call arguments, callbacks passed to calls,
- * and operands of operators whose result type does not depend on them
- * are left out.
+ * The parts of an expression that can decide its inferred type. Call
+ * arguments, callbacks passed to calls, and operands of operators whose
+ * result type does not depend on them are left out.
  */
 function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
   switch (e.type) {
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
       const { typeAnnotation } = e
-      if (isConstAssertion(typeAnnotation)) {
+      // The parser represents `const` as a type reference. The modifier
+      // preserves the operand's type dependencies, so use its normal walk.
+      if (
+        typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
+        typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
+        typeAnnotation.typeName.name === 'const'
+      ) {
         return getTypeDecidingParts(e.expression)
       }
       return [typeAnnotation]
@@ -152,9 +76,6 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
         ...getTypeDecidingParts(e.alternate),
       ]
     case AST_NODE_TYPES.LogicalExpression:
-      if (hasShortCircuitingLiteralLeft(e)) {
-        return getTypeDecidingParts(e.left)
-      }
       return [...getTypeDecidingParts(e.left), ...getTypeDecidingParts(e.right)]
     case AST_NODE_TYPES.SequenceExpression: {
       const last = e.expressions[e.expressions.length - 1]
@@ -163,12 +84,10 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
     case AST_NODE_TYPES.ArrayExpression:
       return e.elements.flatMap((el) => (el ? getTypeDecidingParts(el) : []))
     case AST_NODE_TYPES.ObjectExpression:
-      // Follow property values and flatten object literal spreads. Shorthand
-      // values and spreads of variables or calls require type information.
+      // Object spread is flattened into the literal's members, so the
+      // spread type's name does not survive.
       return e.properties.flatMap((p) =>
-        p.type === AST_NODE_TYPES.Property
-          ? getTypeDecidingParts(p.value)
-          : getObjectSpreadTypeDecidingParts(p.argument),
+        p.type === AST_NODE_TYPES.Property ? getTypeDecidingParts(p.value) : [],
       )
     case AST_NODE_TYPES.NewExpression:
     case AST_NODE_TYPES.CallExpression:
