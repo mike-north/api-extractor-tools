@@ -172,6 +172,79 @@ export function make() {
 }
 `,
       },
+      // TypeScript emits false with the const assertion and boolean without it.
+      // Neither declaration references Hidden.
+      {
+        code: `
+interface Hidden { label: string }
+
+export function readonlyResult() {
+  return { value: false && ({ label: 'visible' } as Hidden) } as const;
+}
+
+export function mutableResult() {
+  return { value: false && ({ label: 'visible' } as Hidden) };
+}
+`,
+      },
+      // These declarations use only their left operands' types.
+      {
+        code: `
+interface Hidden { label: string }
+
+export function trueResult() {
+  return { value: true || ({ label: 'visible' } as Hidden) } as const;
+}
+
+export function zeroResult() {
+  return { value: 0 ?? ({ label: 'visible' } as Hidden) } as const;
+}
+
+export function regexResult() {
+  return { value: /visible/ || ({ label: 'visible' } as Hidden) } as const;
+}
+
+export function bigintResult() {
+  return { value: 0n && ({ label: 'visible' } as Hidden) } as const;
+}
+`,
+      },
+      // Spread emits the properties of the asserted shape. The source
+      // property type, the spread object's name, and call signatures are erased.
+      {
+        code: `
+interface Hidden { label: string }
+
+export function structuralResult() {
+  return { ...({ value: { label: 'visible' } as Hidden } as { value: { label: string } }) } as const;
+}
+
+export function namedResult() {
+  return { ...({ label: 'visible' } as Hidden) } as const;
+}
+
+export function callableResult() {
+  return { ...({} as { (): Hidden }) } as const;
+}
+`,
+      },
+      // Spreads of variables and calls, and shorthand properties, require
+      // type information to recover Hidden. API Extractor reports it.
+      {
+        code: `
+interface Hidden { label: string }
+
+function wrap<T>(value: T) {
+  return { value };
+}
+
+export function make() {
+  const value: Hidden = { label: 'visible' };
+  const source = { value };
+  return { ...source, ...wrap<Hidden>(value), shorthand: { value } } as const;
+}
+`,
+      },
       // Known limit: without type information, a returned identifier's
       // type is not followed. API Extractor still reports this one.
       {
@@ -263,6 +336,82 @@ export const make = () => ({ x: 1 }) as Hidden;
           {
             messageId: 'forgottenExport',
             data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      // The right operand contributes Hidden when the left literal allows
+      // evaluation to continue, or when the left type is unknown to the rule.
+      {
+        code: `
+interface Hidden { label: string }
+interface Conditional { label: string }
+
+export function nullResult() {
+  return { value: null ?? ({ label: 'visible' } as Hidden) } as const;
+}
+
+export function unknownResult(flag: boolean) {
+  return { value: flag && ({ label: 'visible' } as Conditional) };
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'nullResult' },
+          },
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Conditional', exportedName: 'unknownResult' },
+          },
+        ],
+      },
+      // Spreading a literal flattens its properties and preserves their types.
+      {
+        code: `
+interface Hidden { label: string }
+interface Mutable { label: string }
+
+export function readonlyResult() {
+  return { ...{ value: { label: 'visible' } as Hidden } } as const;
+}
+
+export function mutableResult() {
+  return { ...{ value: { label: 'visible' } as Mutable } };
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'readonlyResult' },
+          },
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Mutable', exportedName: 'mutableResult' },
+          },
+        ],
+      },
+      // Wrappers preserve the literal's shape or supply an inline shape.
+      {
+        code: `
+interface Hidden { label: string }
+interface Asserted { label: string }
+
+export function checkedResult() {
+  return { ...(({ value: { label: 'visible' } as Hidden } as const) satisfies object) } as const;
+}
+
+export function assertedResult() {
+  return { ...({ value: { label: 'visible' } } as { value: Asserted }) } as const;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'checkedResult' },
+          },
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Asserted', exportedName: 'assertedResult' },
           },
         ],
       },
