@@ -1,5 +1,11 @@
 # @api-extractor-tools/eslint-plugin
 
+## 0.3.1
+
+### Patch Changes
+
+- [#256](https://github.com/mike-north/api-extractor-tools/pull/256) [`32d407e`](https://github.com/mike-north/api-extractor-tools/commit/32d407ede4d608c3df907f023108333e2c988196) Thanks [@mike-north](https://github.com/mike-north)! - Report the installed package version in ESLint's plugin metadata. TypeScript projects using ES modules can access `plugin.rules` and use the plugin in their ESLint configuration.
+
 ## 0.3.0
 
 ### Minor Changes
