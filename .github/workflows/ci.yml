@@ -191,13 +191,20 @@ jobs:
       - name: Check ESLint artifact availability
         id: artifact
         uses: actions/github-script@v7
+        env:
+          ARTIFACT_ID: ${{ needs.build-checks.outputs.eslint-artifact-id }}
         with:
           script: |
+            const rawArtifactId = process.env.ARTIFACT_ID;
+            const artifactId = Number(rawArtifactId);
+            if (!/^[0-9]+$/.test(rawArtifactId ?? '') || !Number.isSafeInteger(artifactId) || artifactId <= 0) {
+              throw new Error('ESLint SARIF artifact ID must be a positive safe integer.');
+            }
             try {
               const { data } = await github.rest.actions.getArtifact({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                artifact_id: Number('${{ needs.build-checks.outputs.eslint-artifact-id }}'),
+                artifact_id: artifactId,
               });
               if (data.expired) {
                 core.warning('ESLint SARIF artifact has expired; rerun the build job to publish it.');

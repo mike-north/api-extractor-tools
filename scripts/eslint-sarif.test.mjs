@@ -33,6 +33,55 @@ test('CI downloads the producer’s exact artifact and gives each retry its own 
   )
 })
 
+test('artifact lookup rejects invalid IDs before calling the API', async () => {
+  const workflow = readFileSync(
+    join(repository, '.github/workflows/ci.yml'),
+    'utf8',
+  )
+  const block = workflow.match(
+    /          script: \|\n((?:            .*\n|\n)+)/,
+  )?.[1]
+  assert.ok(block)
+  assert.doesNotMatch(block, /\$\{\{/)
+  const lookup = new (Object.getPrototypeOf(async function () {}).constructor)(
+    'process',
+    'github',
+    'context',
+    'core',
+    block,
+  )
+  const calls = []
+  const github = {
+    rest: {
+      actions: {
+        getArtifact: async (args) => {
+          calls.push(args.artifact_id)
+          return { data: { expired: false } }
+        },
+      },
+    },
+  }
+  const context = { repo: { owner: 'owner', repo: 'repo' } }
+  const core = { setOutput() {}, warning() {} }
+  for (const id of [
+    '',
+    '0',
+    '-1',
+    '1.5',
+    ' 1',
+    '9007199254740992',
+    "1');throw new Error('injected')//",
+  ]) {
+    await assert.rejects(
+      lookup({ env: { ARTIFACT_ID: id } }, github, context, core),
+      /positive safe integer/,
+    )
+  }
+  assert.deepEqual(calls, [])
+  await lookup({ env: { ARTIFACT_ID: '42' } }, github, context, core)
+  assert.deepEqual(calls, [42])
+})
+
 /** Give the fixture the repository's installed tools without copying its source. */
 function workspaceFixture(t) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'eslint-sarif-'))
