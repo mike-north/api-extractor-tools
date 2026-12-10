@@ -79,11 +79,11 @@ jobs:
           PACKAGE_COUNT=$(echo "${PUBLISHED_PACKAGES}" | jq '. | length')
           
           if [ "$PACKAGE_COUNT" -eq 1 ]; then
-            # Single package: use version as tag
-            VERSION=$(echo "${PUBLISHED_PACKAGES}" | jq -r '.[0].version')
-            PACKAGE_NAME=$(echo "${PUBLISHED_PACKAGES}" | jq -r '.[0].name' | sed 's/@.*\///')
-            RELEASE_TAG="v${VERSION}"
-            RELEASE_NAME="${PACKAGE_NAME} v${VERSION}"
+            # changesets/action has already created this package's release
+            # under its own tag (@scope/name@version). A bare v<version> tag
+            # is shared by every package and collides across them.
+            echo "Single package: the changesets release is the GitHub release."
+            exit 0
           else
             # Multiple packages: use readable date format with sequence number if needed
             RELEASE_DATE=$(date +%Y-%m-%d)
