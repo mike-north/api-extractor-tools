@@ -49,8 +49,20 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
 function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
   switch (e.type) {
     case AST_NODE_TYPES.TSAsExpression:
-    case AST_NODE_TYPES.TSTypeAssertion:
-      return [e.typeAnnotation]
+    case AST_NODE_TYPES.TSTypeAssertion: {
+      const { typeAnnotation } = e
+      // A bare `const` type reference preserves the operand's type dependencies.
+      // When the reference has type arguments, walk the asserted type as usual.
+      if (
+        typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
+        typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
+        typeAnnotation.typeName.name === 'const' &&
+        typeAnnotation.typeArguments === undefined
+      ) {
+        return getTypeDecidingParts(e.expression)
+      }
+      return [typeAnnotation]
+    }
     case AST_NODE_TYPES.TSSatisfiesExpression:
     case AST_NODE_TYPES.TSNonNullExpression:
       return getTypeDecidingParts(e.expression)

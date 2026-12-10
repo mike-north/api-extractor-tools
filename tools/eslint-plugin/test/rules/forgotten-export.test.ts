@@ -1,6 +1,9 @@
+/** Tests which local type names the forgotten-export rule reports. */
 import { RuleTester } from '@typescript-eslint/rule-tester'
-import { describe, it, afterAll } from 'vitest'
 import * as tseslintParser from '@typescript-eslint/parser'
+import ts from 'typescript'
+import { afterAll, describe, expect, it } from 'vitest'
+
 import { forgottenExport } from '../../src/rules/forgotten-export'
 
 RuleTester.afterAll = afterAll
@@ -17,7 +20,177 @@ const ruleTester = new RuleTester({
   },
 })
 
+/** The emitted return type of `make` determines the expected diagnostic by default. */
+const constAssertionCases = [
+  {
+    name: 'object literal',
+    referencesHidden: true,
+    code: `
+interface Hidden { label: string }
+
+export function make() {
+  return { value: { label: 'visible' } as Hidden } as const;
+}
+`,
+  },
+  {
+    name: 'nested const assertions',
+    referencesHidden: true,
+    code: `
+interface Hidden { label: string }
+
+export function make() {
+  return { nested: { value: { label: 'visible' } as Hidden } as const } as const;
+}
+`,
+  },
+  {
+    name: 'array literal',
+    referencesHidden: true,
+    code: `
+interface Hidden { label: string }
+
+export function make() {
+  return [{ label: 'visible' } as Hidden] as const;
+}
+`,
+  },
+  {
+    name: 'angle-bracket const assertion',
+    referencesHidden: true,
+    code: `
+interface Hidden { label: string }
+
+export function make() {
+  return <const>{ value: { label: 'visible' } as Hidden };
+}
+`,
+  },
+  {
+    name: 'literal values only',
+    referencesHidden: false,
+    code: `
+export function make() {
+  return { label: 'visible', values: [1, 2] } as const;
+}
+`,
+  },
+  {
+    name: 'type argument absent from the callee return type',
+    referencesHidden: false,
+    // The expression walk follows explicit call type arguments independently
+    // of the callee's return annotation. A const assertion uses that same walk.
+    reportsHidden: true,
+    code: `
+interface Hidden { label: string }
+
+declare function discard<T>(): number;
+
+export function make() {
+  return { value: discard<Hidden>() } as const;
+}
+`,
+  },
+]
+
 describe('forgotten-export', () => {
+  it('checks the emitted return types of const assertion fixtures', () => {
+    // Each fixture is its own module in one program so the compiler loads its
+    // standard library once. Both the fixture sources and declarations stay in memory.
+    const sources = new Map(
+      constAssertionCases.map(({ name, code }) => [`${name}.ts`, code]),
+    )
+    const declarations = new Map<string, string>()
+    const options: ts.CompilerOptions = {
+      declaration: true,
+      emitDeclarationOnly: true,
+      noEmitOnError: true,
+      strict: true,
+      lib: ['lib.es5.d.ts'],
+      types: [],
+      skipLibCheck: true,
+    }
+    const host = ts.createCompilerHost(options)
+    const program = ts.createProgram([...sources.keys()], options, {
+      ...host,
+      getSourceFile(
+        fileName,
+        languageVersion,
+        onError,
+        shouldCreateNewSourceFile,
+      ) {
+        const code = sources.get(fileName)
+        return code === undefined
+          ? host.getSourceFile(
+              fileName,
+              languageVersion,
+              onError,
+              shouldCreateNewSourceFile,
+            )
+          : ts.createSourceFile(fileName, code, languageVersion)
+      },
+      writeFile(fileName, content) {
+        declarations.set(fileName, content)
+      },
+    })
+    const result = program.emit()
+    expect(
+      result.diagnostics.map(({ messageText }) =>
+        ts.flattenDiagnosticMessageText(messageText, '\n'),
+      ),
+    ).toEqual([])
+    expect(result.emitSkipped).toBe(false)
+
+    for (const { name, referencesHidden } of constAssertionCases) {
+      const fileName = `${name}.d.ts`
+      const declaration = declarations.get(fileName)
+      expect(declaration, name).toBeDefined()
+      const source = ts.createSourceFile(
+        fileName,
+        declaration ?? '',
+        ts.ScriptTarget.Latest,
+      )
+      // Check the exported return type itself. A file-wide search could also
+      // match the compiler's separate declaration of the local `Hidden` type.
+      const fn = source.statements
+        .filter(ts.isFunctionDeclaration)
+        .find((node) => node.name?.text === 'make')
+      expect(
+        fn?.modifiers?.some(
+          (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+        ),
+        name,
+      ).toBe(true)
+      const returnType = fn?.type?.getText(source)
+      expect(returnType, name).toBeDefined()
+      expect(/\bHidden\b/.test(returnType ?? ''), name).toBe(referencesHidden)
+    }
+  })
+
+  ruleTester.run('const assertions in inferred returns', forgottenExport, {
+    valid: constAssertionCases
+      .filter(
+        ({ referencesHidden, reportsHidden }) =>
+          !(reportsHidden ?? referencesHidden),
+      )
+      .map(({ name, code }) => ({ name, code })),
+    invalid: constAssertionCases
+      .filter(
+        ({ referencesHidden, reportsHidden }) =>
+          reportsHidden ?? referencesHidden,
+      )
+      .map(({ name, code }) => ({
+        name,
+        code,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      })),
+  })
+
   ruleTester.run('forgotten-export', forgottenExport, {
     valid: [
       // Both the interface and function are exported
@@ -178,6 +351,40 @@ export function make() {
       },
     ],
     invalid: [
+      // The parser accepts type arguments after `const` in both assertion
+      // forms. The asserted type is checked as in any ordinary assertion.
+      {
+        name: '`as const<Hidden>` checks the asserted type',
+        code: `
+interface Hidden { x: number }
+
+export function make(x: unknown) {
+  return x as const<Hidden>;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        name: '`<const<Hidden>>` checks the asserted type',
+        code: `
+interface Hidden { x: number }
+
+export function make(x: unknown) {
+  return <const<Hidden>>x;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
       // A private constructor still declares its public parameter properties
       {
         code: `
