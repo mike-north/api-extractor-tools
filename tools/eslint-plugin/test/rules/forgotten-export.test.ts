@@ -70,8 +70,241 @@ export function myFunction(): Promise<void> {
 }
 `,
       },
+      // A local variable's type inside a function body is implementation
+      {
+        code: `
+interface Cluster { size: number }
+
+export function analyze(): number {
+  const clusters = new Map<string, Cluster>();
+  const hits: Cluster[] = [];
+  let parsed: Cluster;
+  return clusters.size + hits.length;
+}
+`,
+      },
+      // Arrow function and method bodies are implementation too
+      {
+        code: `
+interface Hidden { x: number }
+
+export const run = (): void => {
+  const h: Hidden = { x: 1 };
+};
+
+export class Runner {
+  go(): void {
+    const h: Hidden = { x: 1 };
+  }
+}
+`,
+      },
+      // A typed initializer does not reach the declaration file
+      {
+        code: `
+interface Hidden { x: number }
+
+export const value: number = ({ x: 1 } as Hidden).x;
+
+export class Holder {
+  count: number = ({ x: 1 } as Hidden).x;
+}
+`,
+      },
+      // Private members are left out of the declaration file
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  private secret: Hidden = { x: 1 };
+  #other: Hidden = { x: 2 };
+  private helper(h: Hidden): void {}
+  static {
+    const h: Hidden = { x: 3 };
+  }
+  accessor size: number = ({ x: 1 } as Hidden).x;
+}
+
+export const checked = { x: 1 } satisfies Hidden;
+`,
+      },
+      // A type parameter shadows a module-level name
+      {
+        code: `
+interface T { x: number }
+
+export function identity<T>(value: T): T {
+  return value;
+}
+`,
+      },
+      // A type declared inside a function is not a module-level symbol
+      {
+        code: `
+export function make(): void {
+  interface Local { x: number }
+  const l: Local = { x: 1 };
+}
+`,
+      },
+      // Call arguments and callbacks don't decide a return type
+      {
+        code: `
+interface Hidden { x: number }
+
+export function total(items: number[]) {
+  return items.map((i: number) => ({ x: i }) as Hidden).length;
+}
+
+export const label = () => String({ x: 1 } as Hidden);
+
+export function merged(h: object) {
+  return { ...(h as Hidden), y: 1 };
+}
+`,
+      },
+      // Known limit: without type information, a returned identifier's
+      // type is not followed. API Extractor still reports this one.
+      {
+        code: `
+interface Hidden { x: number }
+
+export function make() {
+  const h: Hidden = { x: 1 };
+  return h;
+}
+`,
+      },
     ],
     invalid: [
+      // A private constructor still declares its public parameter properties
+      {
+        code: `
+interface Hidden { x: number }
+interface Other { y: number }
+
+export class Holder {
+  private constructor(public dep: Hidden, private other: Other) {}
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // A generator's yielded values decide its return type
+      {
+        code: `
+interface Hidden { x: number }
+
+export function* gen() {
+  yield { x: 1 } as Hidden;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'gen' },
+          },
+        ],
+      },
+      // A parameter property's type stays in the constructor signature,
+      // even when the property itself is private
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  constructor(private readonly dep: Hidden) {}
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // An unannotated function's return type comes from what it returns
+      {
+        code: `
+interface Hidden { x: number }
+
+export function make() {
+  const local: number = 1;
+  return { x: local } as Hidden;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { x: number }
+
+export const make = () => ({ x: 1 }) as Hidden;
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  get value() {
+    return { x: 1 } as Hidden;
+  }
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // A public member's type is part of the signature
+      {
+        code: `
+interface Hidden { x: number }
+
+export class Holder {
+  value: Hidden = { x: 1 };
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'Holder' },
+          },
+        ],
+      },
+      // An untyped initializer's assertion sets the emitted type
+      {
+        code: `
+interface Hidden { x: number }
+
+export const value = { x: 1 } as Hidden;
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'value' },
+          },
+        ],
+      },
       // Interface used but not exported
       {
         code: `

@@ -33,8 +33,21 @@ jobs:
           node-version: '24'
           cache: 'pnpm'
 
+      # npm trusted publishing (OIDC) needs npm 11.5.1 or later. Each package
+      # trusts this workflow file in the npm-publish environment; see
+      # scripts/setup-trusted-publishing.sh.
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@^11.5.1 && npm --version
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Neither a version pull request nor a publish may raise a package's
+      # major version (0.x to 1.0 included) without the owner's approval in
+      # .github/major-release-approvals.json. Bot-authored version PRs get no
+      # CI, so this run is the gate that sees them.
+      - name: Block unapproved major releases
+        run: pnpm check:major-releases
 
       - name: Build
         run: pnpm build
@@ -43,13 +56,15 @@ jobs:
         id: changesets
         uses: changesets/action@v1
         with:
-          version: pnpm changeset version
-          publish: pnpm changeset publish --provenance
+          version: pnpm version-packages
+          publish: pnpm publish-packages
           commit: "ci: version packages"
           title: "ci: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # No NPM_TOKEN: npm authenticates with the job's OIDC token and
+          # adds provenance itself. Verbose logs show the OIDC exchange.
+          NPM_CONFIG_LOGLEVEL: verbose
 
       - name: Create GitHub Release
         if: steps.changesets.outputs.published == 'true'
@@ -64,11 +79,11 @@ jobs:
           PACKAGE_COUNT=$(echo "${PUBLISHED_PACKAGES}" | jq '. | length')
           
           if [ "$PACKAGE_COUNT" -eq 1 ]; then
-            # Single package: use version as tag
-            VERSION=$(echo "${PUBLISHED_PACKAGES}" | jq -r '.[0].version')
-            PACKAGE_NAME=$(echo "${PUBLISHED_PACKAGES}" | jq -r '.[0].name' | sed 's/@.*\///')
-            RELEASE_TAG="v${VERSION}"
-            RELEASE_NAME="${PACKAGE_NAME} v${VERSION}"
+            # changesets/action has already created this package's release
+            # under its own tag (@scope/name@version). A bare v<version> tag
+            # is shared by every package and collides across them.
+            echo "Single package: the changesets release is the GitHub release."
+            exit 0
           else
             # Multiple packages: use readable date format with sequence number if needed
             RELEASE_DATE=$(date +%Y-%m-%d)

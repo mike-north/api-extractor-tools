@@ -751,6 +751,7 @@ test('a warm declaration build reruns when the normalizer changes', (t) => {
 test('warm plugin builds restore the version from the package manifest', (t) => {
   const root = fixture(t)
   const packages = [
+    'eslint-plugin',
     'input-processor-protobuf',
     'plugin-json-schema',
     'plugin-openapi',
@@ -820,7 +821,12 @@ test('warm plugin builds restore the version from the package manifest', (t) => 
     assert.match(readFileSync(source, 'utf8'), /VERSION = '1\.2\.3'/)
     writeFileSync(source, staleVersion)
   }
-  assert.match(build(), /from the cache .*3 out of 3 tasks/)
+  assert.match(
+    stripVTControlCharacters(build()),
+    new RegExp(
+      `from the cache .*${packages.length} out of ${packages.length} tasks`,
+    ),
+  )
   for (const source of sources) {
     assert.match(readFileSync(source, 'utf8'), /VERSION = '1\.2\.3'/)
   }

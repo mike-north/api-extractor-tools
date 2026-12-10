@@ -176,11 +176,7 @@ function App() {
         const result = analyzeChanges(oldContent, newContent, ts, {
           policy: resolvedPolicy,
         })
-        // Convert to ASTComparisonReport format
-        const astReport = createASTComparisonReport(
-          result.results.map(r => ({ ...r.change, releaseType: r.releaseType }))
-        )
-        setReport(astReport)
+        setReport(createASTComparisonReport(result.results))
       } catch (error) {
         console.error('Analysis failed:', error)
         setReport(null)

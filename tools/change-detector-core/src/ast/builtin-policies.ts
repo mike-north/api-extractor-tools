@@ -4,7 +4,9 @@
  * These policies provide semantic versioning guidance for API changes.
  */
 
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import { rule, createPolicy, type Policy } from './rule-builder.js'
+import { breaksOutputAssignment } from './differ/output-compatibility.js'
 
 // =============================================================================
 // Semver Default Policy
@@ -14,11 +16,13 @@ import { rule, createPolicy, type Policy } from './rule-builder.js'
  * Standard semver policy for general API compatibility.
  *
  * Rules:
- * - Removals are always breaking (major)
+ * - Removing exports or accessible members is breaking (major)
  * - Required parameter additions are breaking (major)
+ * - Required interface member additions are breaking (major)
  * - Type narrowing is breaking (major)
  * - Optionality changes are breaking (major)
- * - Optional additions are non-breaking (minor)
+ * - Optional interface members have no release impact
+ * - Other optional additions are non-breaking (minor)
  * - Type widening is non-breaking (minor)
  * - Deprecations are patch-level
  * - Equivalent changes have no impact
@@ -36,6 +40,14 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .action('removed')
       .rationale('Removing an export breaks consumers who depend on it')
       .returns('major'),
+  )
+  .addRule(
+    rule('private-member-removal')
+      .action('removed')
+      .nested(true)
+      .when(({ oldNode }) => oldNode?.modifiers.has('private') ?? false)
+      .rationale('Removing a private member preserves external member access')
+      .returns('none'),
   )
   .addRule(
     rule('member-removal')
@@ -81,13 +93,24 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('major'),
   )
 
-  // Required property addition - breaking for implementers
   .addRule(
-    rule('required-property-addition')
-      .target('property')
+    rule('required-type-param-addition')
+      .target('type-parameter')
       .action('added')
       .hasTag('now-required')
-      .rationale('Adding required properties breaks existing implementers')
+      .rationale('Adding required type parameters breaks generic instantiation')
+      .returns('major'),
+  )
+
+  // Required structural or abstract member addition - breaking for consumers
+  .addRule(
+    rule('required-member-addition')
+      .nested(true)
+      .action('added')
+      .hasTag('now-required')
+      .rationale(
+        'Adding required structural or abstract members breaks existing consumers',
+      )
       .returns('major'),
   )
 
@@ -160,6 +183,19 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
+  .addRule(
+    rule('optional-interface-member-addition')
+      .action('added')
+      .hasTag('now-optional')
+      .when(
+        ({ newNode }) =>
+          newNode?.astNode?.type === AST_NODE_TYPES.TSPropertySignature ||
+          newNode?.astNode?.type === AST_NODE_TYPES.TSMethodSignature,
+      )
+      .rationale('Adding an optional interface member has no release impact')
+      .returns('none'),
+  )
+
   // Optional parameter/property addition - minor
   .addRule(
     rule('optional-addition')
@@ -179,7 +215,26 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Type widening - minor
+  // Widening values that consumers read is breaking
+  .addRule(
+    rule('output-type-widening')
+      .aspect('type')
+      .when(({ descriptor, nodeKind, oldNode }) => {
+        const astNode = oldNode?.astNode
+        const getter =
+          (astNode?.type === AST_NODE_TYPES.MethodDefinition ||
+            astNode?.type === AST_NODE_TYPES.TSAbstractMethodDefinition) &&
+          astNode.kind === 'get'
+        return (
+          breaksOutputAssignment(descriptor) &&
+          (getter || ['variable', 'property'].includes(nodeKind))
+        )
+      })
+      .rationale('Consumers reading the value may not handle the wider type')
+      .returns('major'),
+  )
+
+  // Other type widening - minor
   .addRule(
     rule('type-widening')
       .aspect('type')
@@ -188,13 +243,13 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Readonly addition - minor (more restrictive is safe)
+  // Readonly addition - breaking for consumers that assign properties
   .addRule(
     rule('readonly-added')
       .aspect('readonly')
       .impact('narrowing')
-      .rationale('Adding readonly is backward compatible for consumers')
-      .returns('minor'),
+      .rationale('Adding readonly breaks consumers that assign the property')
+      .returns('major'),
   )
 
   // Undeprecation - minor
@@ -206,12 +261,31 @@ export const semverDefaultPolicy: Policy = createPolicy(
       .returns('minor'),
   )
 
-  // Default type change - minor
+  // Adding a default makes an existing type parameter optional
   .addRule(
-    rule('default-type-change')
+    rule('default-type-equivalent')
       .aspect('default-type')
-      .rationale('Default type parameter changes are usually compatible')
+      .impact('equivalent')
+      .rationale('Equivalent default type spellings preserve compatibility')
       .returns('minor'),
+  )
+
+  .addRule(
+    rule('default-type-added')
+      .aspect('default-type')
+      .impact('widening')
+      .rationale('Adding a default type parameter is backward compatible')
+      .returns('minor'),
+  )
+
+  // Removing or changing a default can change an implicit type argument
+  .addRule(
+    rule('default-type-changed')
+      .aspect('default-type')
+      .rationale(
+        'Removing or changing a default type parameter breaks implicit type arguments',
+      )
+      .returns('major'),
   )
 
   // Default value removal - minor (must now provide explicitly)

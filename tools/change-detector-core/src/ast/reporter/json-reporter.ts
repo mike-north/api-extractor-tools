@@ -7,7 +7,12 @@
 
 import type { ReleaseType } from '../../types.js'
 import type { ClassifiedChange } from '../types.js'
-import type { ASTReporterOptions, ASTComparisonReport } from './types.js'
+import type {
+  ASTReporterOptions,
+  ASTComparisonReport,
+  DisplayChange,
+} from './types.js'
+import { groupChangesForDisplay } from './types.js'
 
 /**
  * JSON-serializable change representation.
@@ -81,11 +86,10 @@ function getDescriptorKey(change: ClassifiedChange): string {
  * Converts a classified change to JSON format.
  */
 function changeToJSON(
-  change: ClassifiedChange,
+  change: DisplayChange,
   options: ASTReporterOptions,
 ): ASTChangeJSON {
   const { descriptor } = change
-  // Handle nested changes that may not have releaseType set
   const json: ASTChangeJSON = {
     path: change.path,
     changeKind: getDescriptorKey(change),
@@ -94,7 +98,7 @@ function changeToJSON(
     aspect: descriptor.aspect,
     impact: descriptor.impact,
     nodeKind: change.nodeKind,
-    releaseType: change.releaseType ?? 'none',
+    releaseType: change.releaseType,
     explanation: change.explanation,
   }
 
@@ -132,16 +136,10 @@ function changeToJSON(
     json.newSignature = change.newNode.typeInfo.signature
   }
 
-  if (change.nestedChanges.length > 0 && !options.flattenNested) {
-    // Nested changes may not have releaseType - treat as 'none' if missing
-    json.nestedChanges = change.nestedChanges.map((nested) => {
-      const nestedWithRelease: ClassifiedChange = {
-        ...nested,
-        releaseType:
-          (nested as Partial<ClassifiedChange>).releaseType ?? 'none',
-      }
-      return changeToJSON(nestedWithRelease, options)
-    })
+  if (change.nestedChanges.length > 0) {
+    json.nestedChanges = change.nestedChanges.map((nested) =>
+      changeToJSON(nested, options),
+    )
   }
 
   return json
@@ -156,17 +154,17 @@ export function formatASTReportAsJSON(
   report: ASTComparisonReport,
   options: ASTReporterOptions = {},
 ): ASTReportJSON {
+  const { groups } = groupChangesForDisplay(report, options)
+
   return {
     releaseType: report.releaseType,
     stats: report.stats,
     changes: {
-      forbidden: report.byReleaseType.forbidden.map((c) =>
-        changeToJSON(c, options),
-      ),
-      major: report.byReleaseType.major.map((c) => changeToJSON(c, options)),
-      minor: report.byReleaseType.minor.map((c) => changeToJSON(c, options)),
-      patch: report.byReleaseType.patch.map((c) => changeToJSON(c, options)),
-      none: report.byReleaseType.none.map((c) => changeToJSON(c, options)),
+      forbidden: groups.forbidden.map((c) => changeToJSON(c, options)),
+      major: groups.major.map((c) => changeToJSON(c, options)),
+      minor: groups.minor.map((c) => changeToJSON(c, options)),
+      patch: groups.patch.map((c) => changeToJSON(c, options)),
+      none: groups.none.map((c) => changeToJSON(c, options)),
     },
   }
 }

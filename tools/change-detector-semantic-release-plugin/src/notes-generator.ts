@@ -77,7 +77,7 @@ export function generateNotes(
 export function formatAPIChangesAsMarkdown(
   report: ASTComparisonReport,
 ): string {
-  const { byReleaseType, stats } = report
+  const { byReleaseType } = report
   const sections: string[] = []
 
   // Get all changes
@@ -101,19 +101,28 @@ export function formatAPIChangesAsMarkdown(
   }
 
   // Added exports
-  const addedChanges = nonBreakingChanges.filter(
-    (c) => c.descriptor.action === 'added',
+  const addedExports = nonBreakingChanges.filter(
+    (c) => c.descriptor.action === 'added' && !c.context.isNested,
   )
-  if (addedChanges.length > 0) {
+  if (addedExports.length > 0) {
     sections.push('### Added Exports')
     sections.push('')
-    sections.push(...formatAddedExports(addedChanges))
+    sections.push(...formatAddedExports(addedExports))
     sections.push('')
   }
 
-  // Modified exports (non-breaking)
+  const addedMembers = nonBreakingChanges.filter(
+    (c) => c.descriptor.action === 'added' && c.context.isNested,
+  )
+  if (addedMembers.length > 0) {
+    sections.push('### Added Members')
+    sections.push('')
+    sections.push(...formatChangesAsList(addedMembers))
+    sections.push('')
+  }
+
   const modifiedChanges = nonBreakingChanges.filter(
-    (c) => c.descriptor.action !== 'added',
+    (c) => c.descriptor.action !== 'added' && !c.context.isNested,
   )
   if (modifiedChanges.length > 0) {
     sections.push('### Modified Exports')
@@ -122,15 +131,230 @@ export function formatAPIChangesAsMarkdown(
     sections.push('')
   }
 
+  const modifiedMembers = nonBreakingChanges.filter(
+    (c) => c.descriptor.action !== 'added' && c.context.isNested,
+  )
+  if (modifiedMembers.length > 0) {
+    sections.push('### Modified Members')
+    sections.push('')
+    sections.push(...formatChangesAsList(modifiedMembers))
+    sections.push('')
+  }
+
   // Summary stats
   sections.push('### Summary')
   sections.push('')
-  sections.push(`- **Added**: ${stats.minor}`)
-  sections.push(`- **Breaking**: ${stats.major + stats.forbidden}`)
-  sections.push(`- **Other Changes**: ${stats.patch}`)
+  sections.push(`- **Added**: ${addedExports.length + addedMembers.length}`)
+  sections.push(`- **Breaking**: ${breakingChanges.length}`)
+  sections.push(
+    `- **Other Changes**: ${modifiedChanges.length + modifiedMembers.length}`,
+  )
   sections.push('')
 
   return sections.join('\n')
+}
+
+function escapeMarkdownText(value: string): string {
+  const runs = scanBacktickRuns(value)
+  if (runs.firstStart === value.length)
+    return escapeMarkdownPunctuation(escapeMarkdownLineEndings(value))
+
+  return (
+    escapeMarkdownPunctuation(
+      escapeMarkdownLineEndings(value.slice(0, runs.firstStart)),
+    ) +
+    formatScannedCodeSpan(value, runs, runs.firstStart, runs.lastEnd, true) +
+    escapeMarkdownPunctuation(
+      escapeMarkdownLineEndings(value.slice(runs.lastEnd)),
+      false,
+    )
+  )
+}
+
+function escapeMarkdownLineEndings(value: string): string {
+  if (!/[¬§¶\r\n]/.test(value)) return value
+
+  const chunks: string[] = []
+  const chunkSize = 4 * 1024
+  const characters = new Uint16Array(chunkSize * 2)
+  const bytes = new Uint8Array(chunkSize * 4)
+  const decoder = new TextDecoder('utf-16le')
+  for (let offset = 0; offset < value.length; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, value.length)
+    let outputLength = 0
+    let containsSurrogate = false
+    const push = (character: number) => {
+      characters[outputLength] = character
+      bytes[outputLength * 2] = character
+      bytes[outputLength * 2 + 1] = character >>> 8
+      outputLength++
+      if (character >= 0xd800 && character <= 0xdfff) containsSurrogate = true
+    }
+    for (let index = offset; index < end; index++) {
+      const character = value.charCodeAt(index)
+      if (character === 13) push(167)
+      else if (character === 10) push(182)
+      else {
+        if (character === 172 || character === 167 || character === 182)
+          push(172)
+        push(character)
+      }
+    }
+    chunks.push(
+      containsSurrogate
+        ? String.fromCharCode(...characters.subarray(0, outputLength))
+        : decoder.decode(bytes.subarray(0, outputLength * 2)),
+    )
+  }
+  return chunks.join('')
+}
+
+function formatInlineCode(value: string): string {
+  // Quote multiline values so the escaped line endings cannot be mistaken
+  // for literal backslashes in an ordinary label. Reserve the opening quote.
+  const label =
+    /[\r\n]/.test(value) || value.startsWith('"')
+      ? JSON.stringify(value)
+      : value
+
+  return formatScannedCodeSpan(label, scanBacktickRuns(label), 0, label.length)
+}
+
+interface BacktickRuns {
+  positions: Uint32Array
+  lengths: Uint8Array
+  count: number
+  ticksByRunLength: Uint32Array
+  firstStart: number
+  lastEnd: number
+}
+
+function scanBacktickRuns(value: string): BacktickRuns {
+  const maxDelimiterLength = 80
+  const firstStart = value.indexOf('`')
+  const ticksByRunLength = new Uint32Array(maxDelimiterLength + 1)
+  if (firstStart === -1) {
+    return {
+      positions: new Uint32Array(),
+      lengths: new Uint8Array(),
+      count: 0,
+      ticksByRunLength,
+      firstStart: value.length,
+      lastEnd: value.length,
+    }
+  }
+
+  const capacity = Math.ceil((value.length - firstStart) / 2)
+  const positions = new Uint32Array(capacity)
+  const lengths = new Uint8Array(capacity)
+  let count = 0
+  let lastEnd = firstStart
+  let index = firstStart
+  while (index < value.length) {
+    const start = index
+    while (index < value.length && value.charCodeAt(index) === 96) index++
+    const length = index - start
+    lastEnd = index
+    if (length <= maxDelimiterLength) {
+      positions[count] = start
+      lengths[count] = length
+      count++
+      ticksByRunLength[length]! += length
+    }
+    index = value.indexOf('`', index)
+    if (index === -1) break
+  }
+
+  return {
+    positions,
+    lengths,
+    count,
+    ticksByRunLength,
+    firstStart,
+    lastEnd,
+  }
+}
+
+function formatScannedCodeSpan(
+  value: string,
+  runs: BacktickRuns,
+  rangeStart: number,
+  rangeEnd: number,
+  escapeLineEndings: boolean = false,
+): string {
+  // cmark-gfm accepts at most 80 backticks in a code span delimiter.
+  const maxDelimiterLength = 80
+
+  // Prefer an unused delimiter. If all lengths occur, split around the runs
+  // that require the fewest escapes and keep the rest inside code spans.
+  let delimiterLength = 1
+  let escapedTicks = runs.ticksByRunLength[1]!
+  for (
+    let length = 2;
+    length <= maxDelimiterLength && escapedTicks > 0;
+    length++
+  ) {
+    const ticks = runs.ticksByRunLength[length]!
+    if (ticks < escapedTicks) {
+      delimiterLength = length
+      escapedTicks = ticks
+    }
+  }
+
+  const delimiter = '`'.repeat(delimiterLength)
+  const wrap = (text: string) =>
+    wrapCodeSpan(
+      escapeLineEndings ? escapeMarkdownLineEndings(text) : text,
+      delimiter,
+    )
+  if (escapedTicks === 0) return wrap(value.slice(rangeStart, rangeEnd))
+
+  const parts: string[] = []
+  let start = rangeStart
+  for (let runIndex = 0; runIndex < runs.count; runIndex++) {
+    if (runs.lengths[runIndex] !== delimiterLength) continue
+    const index = runs.positions[runIndex]!
+    if (index < rangeStart || index >= rangeEnd) continue
+    if (index > start) parts.push(wrap(value.slice(start, index)))
+    parts.push('\\`'.repeat(delimiterLength))
+    start = index + delimiterLength
+  }
+  if (start < rangeEnd) parts.push(wrap(value.slice(start, rangeEnd)))
+  return parts.join('')
+}
+
+function escapeMarkdownPunctuation(
+  value: string,
+  escapeLeadingMarker: boolean = true,
+): string {
+  const punctuation = /[&<[\]\\_*~]/g
+  const leadingMarker = escapeLeadingMarker
+    ? /^( {0,3})([#>+=-]|\d+[.)])/.exec(value)
+    : null
+  if (!leadingMarker && !punctuation.test(value)) return value
+
+  punctuation.lastIndex = 0
+  let count = 0
+  for (const _ of value.matchAll(punctuation)) {
+    if (++count > 1024) return wrapCodeSpan(value, '`')
+  }
+  const escaped = value.replace(punctuation, '\\$&')
+  if (!leadingMarker) return escaped
+
+  const marker = leadingMarker[2]!
+  const markerIndex =
+    leadingMarker[1]!.length + (/^\d/.test(marker) ? marker.length - 1 : 0)
+  return `${escaped.slice(0, markerIndex)}\\${escaped.slice(markerIndex)}`
+}
+
+function wrapCodeSpan(label: string, delimiter: string): string {
+  const pad =
+    label.startsWith('`') ||
+    label.endsWith('`') ||
+    (label.startsWith(' ') && label.endsWith(' ') && /[^ ]/.test(label))
+      ? ' '
+      : ''
+  return delimiter + pad + label + pad + delimiter
 }
 
 /**
@@ -141,7 +365,9 @@ function formatChangesAsList(changes: ClassifiedChange[]): string[] {
 
   for (const change of changes) {
     const badge = getNodeKindBadge(change.nodeKind)
-    lines.push(`- ${badge} \`${change.path}\`: ${change.explanation}`)
+    lines.push(
+      `- ${badge} ${formatInlineCode(change.path)}: ${escapeMarkdownText(change.explanation)}`,
+    )
 
     // Add before/after if available and useful
     const before = change.oldNode?.typeInfo.signature
@@ -151,8 +377,8 @@ function formatChangesAsList(changes: ClassifiedChange[]): string[] {
       const beforeStr = truncateSignature(before)
       const afterStr = truncateSignature(after)
       if (beforeStr !== afterStr) {
-        lines.push(`  - Before: \`${beforeStr}\``)
-        lines.push(`  - After: \`${afterStr}\``)
+        lines.push(`  - Before: ${formatInlineCode(beforeStr)}`)
+        lines.push(`  - After: ${formatInlineCode(afterStr)}`)
       }
     }
   }
@@ -168,12 +394,13 @@ function formatAddedExports(changes: ClassifiedChange[]): string[] {
 
   for (const change of changes) {
     const badge = getNodeKindBadge(change.nodeKind)
+    const path = formatInlineCode(change.path)
     const signature = change.newNode?.typeInfo.signature
     if (signature) {
       const truncated = truncateSignature(signature)
-      lines.push(`- ${badge} \`${truncated}\``)
+      lines.push(`- ${badge} ${path}: ${formatInlineCode(truncated)}`)
     } else {
-      lines.push(`- ${badge} \`${change.path}\``)
+      lines.push(`- ${badge} ${path}`)
     }
   }
 

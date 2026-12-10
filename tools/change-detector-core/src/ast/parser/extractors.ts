@@ -21,57 +21,29 @@ function extractParameterInfo(
   param: TSESTree.Parameter,
   index: number,
 ): ParameterInfo {
-  let name = `arg${index}`
-  let typeStr = 'any'
-  let optional = false
-  let rest = false
-  let defaultValue: string | undefined
-
-  // Handle different parameter types
-  if (param.type === AST_NODE_TYPES.Identifier) {
-    name = param.name
-    if (param.typeAnnotation?.typeAnnotation) {
-      typeStr = getNodeText(source, param.typeAnnotation.typeAnnotation)
-    }
-    optional = param.optional ?? false
-  } else if (param.type === AST_NODE_TYPES.RestElement) {
-    rest = true
-    if (param.argument.type === AST_NODE_TYPES.Identifier) {
-      name = param.argument.name
-    }
-    if (param.typeAnnotation?.typeAnnotation) {
-      typeStr = getNodeText(source, param.typeAnnotation.typeAnnotation)
-    }
-  } else if (param.type === AST_NODE_TYPES.AssignmentPattern) {
-    if (param.left.type === AST_NODE_TYPES.Identifier) {
-      name = param.left.name
-      if (param.left.typeAnnotation?.typeAnnotation) {
-        typeStr = getNodeText(source, param.left.typeAnnotation.typeAnnotation)
-      }
-    }
-    optional = true
-    defaultValue = getNodeText(source, param.right)
-  } else if (param.type === AST_NODE_TYPES.TSParameterProperty) {
-    // Handle parameter properties (constructor parameters with visibility modifiers)
-    if (param.parameter.type === AST_NODE_TYPES.Identifier) {
-      name = param.parameter.name
-      if (param.parameter.typeAnnotation?.typeAnnotation) {
-        typeStr = getNodeText(
-          source,
-          param.parameter.typeAnnotation.typeAnnotation,
-        )
-      }
-      optional = param.parameter.optional ?? false
-    }
-  }
+  const parameter =
+    param.type === AST_NODE_TYPES.TSParameterProperty ? param.parameter : param
+  const pattern =
+    parameter.type === AST_NODE_TYPES.AssignmentPattern
+      ? parameter.left
+      : parameter
+  const rest = pattern.type === AST_NODE_TYPES.RestElement
+  const binding = rest ? pattern.argument : pattern
+  const annotation = parameter.typeAnnotation ?? pattern.typeAnnotation
+  const name =
+    binding.type === AST_NODE_TYPES.Identifier ? binding.name : `arg${index}`
 
   return {
     name,
-    normalizedName: `arg${index}`,
-    type: typeStr,
-    optional,
+    normalizedName: name === 'this' ? name : `arg${index}`,
+    type: annotation ? getNodeText(source, annotation.typeAnnotation) : 'any',
+    optional:
+      parameter.type === AST_NODE_TYPES.AssignmentPattern || parameter.optional,
     rest,
-    defaultValue,
+    defaultValue:
+      parameter.type === AST_NODE_TYPES.AssignmentPattern
+        ? getNodeText(source, parameter.right)
+        : undefined,
     location: toSourceRange(param),
   }
 }
@@ -98,6 +70,13 @@ function extractTypeParameterInfo(
   return {
     name,
     normalizedName: `T${index}`,
+    variance: param.in
+      ? param.out
+        ? 'in-out'
+        : 'in'
+      : param.out
+        ? 'out'
+        : undefined,
     constraint,
     default: defaultType,
     location: toSourceRange(param),
@@ -117,19 +96,16 @@ export function extractSignatureInfo(
     | TSESTree.TSConstructSignatureDeclaration
     | TSESTree.MethodDefinition
     | TSESTree.ArrowFunctionExpression
-    | TSESTree.FunctionExpression,
+    | TSESTree.FunctionExpression
+    | TSESTree.TSEmptyBodyFunctionExpression,
 ): SignatureInfo {
-  const typeParameters: TypeParameterInfo[] = []
   const parameters: ParameterInfo[] = []
 
-  // Extract type parameters
-  if ('typeParameters' in node && node.typeParameters?.params) {
-    for (let i = 0; i < node.typeParameters.params.length; i++) {
-      typeParameters.push(
-        extractTypeParameterInfo(source, node.typeParameters.params[i]!, i),
-      )
-    }
-  }
+  const declarations =
+    'typeParameters' in node ? (node.typeParameters?.params ?? []) : []
+  const typeParameters = declarations.map((param, index) =>
+    extractTypeParameterInfo(source, param, index),
+  )
 
   // Extract parameters
   const params = 'params' in node ? node.params : []
@@ -138,17 +114,35 @@ export function extractSignatureInfo(
   }
 
   // Extract return type
-  let returnType = 'void'
-  if ('returnType' in node && node.returnType?.typeAnnotation) {
-    returnType = getNodeText(source, node.returnType.typeAnnotation)
+  const annotation =
+    'returnType' in node ? node.returnType?.typeAnnotation : undefined
+  const returnType = annotation ? getNodeText(source, annotation) : 'any'
+  let normalizedReturnType = returnType
+  if (
+    annotation?.type === AST_NODE_TYPES.TSTypePredicate &&
+    annotation.parameterName.type === AST_NODE_TYPES.Identifier
+  ) {
+    const name = annotation.parameterName
+    const parameter = parameters.find(
+      (parameter) => parameter.name === name.name,
+    )
+    if (parameter) {
+      const start = annotation.range[0]
+      normalizedReturnType =
+        returnType.slice(0, name.range[0] - start) +
+        parameter.normalizedName +
+        returnType.slice(name.range[1] - start)
+    }
   }
 
   // Build normalized signature
   const typeParamStr =
     typeParameters.length > 0
       ? `<${typeParameters
-          .map((tp) => {
-            let s = tp.normalizedName
+          .map((tp, i) => {
+            let s = declarations[i]?.const
+              ? `const ${tp.normalizedName}`
+              : tp.normalizedName
             if (tp.constraint) s += ` extends ${tp.constraint}`
             if (tp.default) s += ` = ${tp.default}`
             return s
@@ -164,7 +158,7 @@ export function extractSignatureInfo(
     })
     .join(', ')
 
-  const normalized = `${typeParamStr}(${paramStr}): ${returnType}`
+  const normalized = `${typeParamStr}(${paramStr}): ${normalizedReturnType}`
 
   return {
     typeParameters,
@@ -302,22 +296,30 @@ export function extractBasicTypeInfo(
       }
     }
 
+    case AST_NODE_TYPES.ClassDeclaration:
+    case AST_NODE_TYPES.ClassExpression:
+      return {
+        signature: raw,
+        raw,
+        typeParameters: node.typeParameters?.params.map((param, index) =>
+          extractTypeParameterInfo(source, param, index),
+        ),
+      }
+
     case AST_NODE_TYPES.TSEnumDeclaration: {
-      // Use body.members for newer typescript-eslint versions
       const enumMembers = node.body?.members ?? node.members ?? []
-      const members = enumMembers.map((m: TSESTree.TSEnumMember) => {
+      const members = enumMembers.map((member) => {
         const name =
-          m.id.type === AST_NODE_TYPES.Identifier
-            ? m.id.name
-            : getNodeText(source, m.id)
-        const value = m.initializer ? getNodeText(source, m.initializer) : name
+          member.id.type === AST_NODE_TYPES.Identifier
+            ? member.id.name
+            : getNodeText(source, member.id)
+        const value = member.initializer
+          ? getNodeText(source, member.initializer)
+          : name
         return `${name} = ${value}`
       })
       const constPrefix = node.const ? 'const ' : ''
-      return {
-        signature: `${constPrefix}enum { ${members.join(', ')} }`,
-        raw,
-      }
+      return { signature: `${constPrefix}enum { ${members.join(', ')} }`, raw }
     }
 
     case AST_NODE_TYPES.VariableDeclarator: {

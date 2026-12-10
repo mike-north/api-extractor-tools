@@ -232,6 +232,34 @@ describe('entry-point', () => {
       },
     )
 
+    it('should map a workspace package that inherits a type-check-only configuration', () => {
+      // A monorepo package whose tsconfig.json only extends the workspace's
+      // type-check settings: no outDir anywhere, declarations built elsewhere.
+      const workspaceConfig = path.join(tempDir, 'tsconfig.json')
+      fs.writeFileSync(
+        workspaceConfig,
+        JSON.stringify({ compilerOptions: { noEmit: true, strict: true } }),
+      )
+      const pkgDir = path.join(tempDir, 'packages/example')
+      fs.mkdirSync(path.join(pkgDir, 'src'), { recursive: true })
+      const pkgPath = path.join(pkgDir, 'package.json')
+      fs.writeFileSync(
+        pkgPath,
+        JSON.stringify({ name: 'example', types: './dist/index.d.ts' }),
+      )
+      fs.writeFileSync(
+        path.join(pkgDir, 'tsconfig.json'),
+        JSON.stringify({ extends: workspaceConfig, include: ['src'] }),
+      )
+
+      expect(isEntryPoint(path.join(pkgDir, 'src/index.ts'), pkgPath)).toBe(
+        true,
+      )
+      expect(isEntryPoint(path.join(pkgDir, 'src/other.ts'), pkgPath)).toBe(
+        false,
+      )
+    })
+
     it('should use the source and output directories from tsconfig.json', () => {
       const pkgPath = path.join(tempDir, 'package.json')
       fs.writeFileSync(

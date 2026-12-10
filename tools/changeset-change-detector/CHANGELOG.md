@@ -1,5 +1,30 @@
 # @api-extractor-tools/changeset-change-detector
 
+## 0.1.1
+
+### Patch Changes
+
+- [#214](https://github.com/mike-north/api-extractor-tools/pull/214) [`3b72c50`](https://github.com/mike-north/api-extractor-tools/commit/3b72c5064000152bb7f19210157a885139ca04b5) Thanks [@mike-north](https://github.com/mike-north)! - Fail declaration comparisons when an input file is missing, unreadable, or cannot be parsed. The CLI reports the error on stderr and exits with status 1. Identical valid inputs still return a successful report with no changes.
+
+  Changeset validation reports failed declaration comparisons as package errors.
+
+- [#224](https://github.com/mike-north/api-extractor-tools/pull/224) [`f95a7ec`](https://github.com/mike-north/api-extractor-tools/commit/f95a7ec71617ac4c2056d27c36786bacc1416448) Thanks [@mike-north](https://github.com/mike-north)! - Include changes to every namespace member in release recommendations and reports, including unexported declarations. Preserve descriptive TypeScript container signatures for processors and compare member changes separately from declaration headers. Heritage and type parameter comparisons ignore formatting and preserve literal types. When a declaration changes in several ways, classify each aspect under the selected policy and report the highest severity.
+
+  Under the default policy, removing a private member has no release impact, removing a protected member is major, and adding a required interface member is major, including the first member and required call, construct, and index signatures. Optional interface member additions have no release impact. Adding the first runtime member to a namespace, switching between a field and an accessor, and retargeting a public alias to a different nominal declaration are major.
+
+  JSON, text, and Markdown group visible rows by their own severity and preserve distinct public paths, including aliases with quoted names. Report duplicate edits to private namespace declarations once under their public alias, and distinguish shadowed local declarations from public aliases. At the nesting limit, summarize deeper changes at the closest displayed ancestor while keeping every change in report counts and semantic-release notes. Flattened changes retain all descendants regardless of the nesting limit. The demo counts changes displayed in the report, including forbidden changes as breaking, and distinguishes additions from modifications.
+
+- [#223](https://github.com/mike-north/api-extractor-tools/pull/223) [`21ccd05`](https://github.com/mike-north/api-extractor-tools/commit/21ccd05b40461d8b3143cfa1825bf346efa24e1d) Thanks [@mike-north](https://github.com/mike-north)! - Restore each package's published TypeScript declarations when checking its API report after a cached build.
+
+- [#220](https://github.com/mike-north/api-extractor-tools/pull/220) [`5eeffa9`](https://github.com/mike-north/api-extractor-tools/commit/5eeffa931d494845b887141e5ad3b0f9fa06f239) Thanks [@mike-north](https://github.com/mike-north)! - Resolve release baselines per package using reachable SemVer tags and read historical declarations from the Git repository root, including for relocated packages. Recognize CommonJS and ESM declaration filenames and surface invalid refs, missing declarations, and parse failures. Strict Changesets validation and changeset generation fail when an included package cannot be analyzed.
+
+- [#221](https://github.com/mike-north/api-extractor-tools/pull/221) [`c0a4710`](https://github.com/mike-north/api-extractor-tools/commit/c0a47105c2758c17b81d6cc03114ec0e81f681b4) Thanks [@mike-north](https://github.com/mike-north)! - Detect removals from local export lists, including exports with a different public name, and report incompatible changes to exported type aliases as breaking.
+
+  Recognize local default and type-only exports, resolve export lists in Windows-style declaration paths, and preserve array elements, union members, and object properties when comparing aliases.
+
+- Updated dependencies [[`5eeffa9`](https://github.com/mike-north/api-extractor-tools/commit/5eeffa931d494845b887141e5ad3b0f9fa06f239), [`3b72c50`](https://github.com/mike-north/api-extractor-tools/commit/3b72c5064000152bb7f19210157a885139ca04b5), [`f95a7ec`](https://github.com/mike-north/api-extractor-tools/commit/f95a7ec71617ac4c2056d27c36786bacc1416448), [`21ccd05`](https://github.com/mike-north/api-extractor-tools/commit/21ccd05b40461d8b3143cfa1825bf346efa24e1d), [`c0a4710`](https://github.com/mike-north/api-extractor-tools/commit/c0a47105c2758c17b81d6cc03114ec0e81f681b4)]:
+  - @api-extractor-tools/change-detector@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

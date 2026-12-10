@@ -235,6 +235,17 @@ Description
 </td></tr>
 <tr><td>
 
+[PluginConfigs](./eslint-plugin.pluginconfigs.md)
+
+
+</td><td>
+
+**_(ALPHA)_** Plugin configuration type.
+
+
+</td></tr>
+<tr><td>
+
 [PublicOnNonExportedRuleOptions](./eslint-plugin.publiconnonexportedruleoptions.md)
 
 

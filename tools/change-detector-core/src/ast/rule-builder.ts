@@ -15,6 +15,8 @@
  */
 
 import type { ReleaseType } from '../types.js'
+import { otherChangeDetails } from './differ/change-details.js'
+import { changesBelowLimit, setChangesBelowLimit } from './differ/depth.js'
 import type {
   ApiChange,
   ChangeTarget,
@@ -445,6 +447,14 @@ export interface ClassificationResult extends ClassifiedChange {
   change: ApiChange
 }
 
+const releasePriorities: Record<ReleaseType, number> = {
+  forbidden: 5,
+  major: 4,
+  minor: 3,
+  patch: 2,
+  none: 1,
+}
+
 /**
  * Applies a policy to classify a single change.
  *
@@ -455,6 +465,36 @@ export interface ClassificationResult extends ClassifiedChange {
  * @alpha
  */
 export function classifyChange(
+  change: ApiChange,
+  policy: Policy,
+): ClassificationResult {
+  let result = classifyOwnChange(change, policy)
+  for (const detail of otherChangeDetails(change)) {
+    const tags = new Set(detail.descriptor.tags)
+    for (const tag of ['has-nested-changes', 'is-nested-change'] as const) {
+      if (change.descriptor.tags.has(tag)) tags.add(tag)
+    }
+    const candidate = classifyOwnChange(
+      { ...change, ...detail, descriptor: { ...detail.descriptor, tags } },
+      policy,
+    )
+    if (
+      releasePriorities[candidate.releaseType] >
+      releasePriorities[result.releaseType]
+    ) {
+      result = candidate
+    }
+  }
+  result.change = change
+  result.nestedChanges = classifyChanges(change.nestedChanges, policy)
+  const omitted = changesBelowLimit(change)
+  if (omitted.length > 0) {
+    setChangesBelowLimit(result, classifyChanges(omitted, policy))
+  }
+  return result
+}
+
+function classifyOwnChange(
   change: ApiChange,
   policy: Policy,
 ): ClassificationResult {
@@ -495,6 +535,34 @@ export function classifyChanges(
   return changes.map((change) => classifyChange(change, policy))
 }
 
+type ReleaseResult = Pick<ClassifiedChange, 'releaseType'> &
+  Partial<Pick<ApiChange, 'nestedChanges'>>
+
+function* walkClassifiedDescendants(
+  changes: readonly ApiChange[],
+): Generator<ClassifiedChange> {
+  for (const change of changes) {
+    if ('releaseType' in change && change.releaseType !== undefined) {
+      yield change as ClassifiedChange
+    }
+    yield* walkClassifiedDescendants(change.nestedChanges)
+    yield* walkClassifiedDescendants(changesBelowLimit(change))
+  }
+}
+
+/** Iterates over classified roots and descendants in tree order. */
+export function* walkClassifiedChanges<T extends ReleaseResult>(
+  changes: readonly T[],
+): Generator<T | ClassifiedChange> {
+  for (const change of changes) {
+    yield change
+    if (change.nestedChanges?.length) {
+      yield* walkClassifiedDescendants(change.nestedChanges)
+    }
+    yield* walkClassifiedDescendants(changesBelowLimit(change))
+  }
+}
+
 /**
  * Determines the overall release type from classification results.
  * Returns the highest severity: forbidden \> major \> minor \> patch \> none.
@@ -507,19 +575,11 @@ export function classifyChanges(
 export function determineOverallRelease(
   results: ReadonlyArray<Pick<ClassifiedChange, 'releaseType'>>,
 ): ReleaseType {
-  const priorities: Record<ReleaseType, number> = {
-    forbidden: 5,
-    major: 4,
-    minor: 3,
-    patch: 2,
-    none: 1,
-  }
-
   let highest: ReleaseType = 'none'
   let highestPriority = 1
 
-  for (const result of results) {
-    const priority = priorities[result.releaseType]
+  for (const result of walkClassifiedChanges(results)) {
+    const priority = releasePriorities[result.releaseType]
     if (priority > highestPriority) {
       highest = result.releaseType
       highestPriority = priority

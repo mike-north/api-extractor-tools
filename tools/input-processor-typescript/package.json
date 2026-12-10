@@ -1,6 +1,6 @@
 {
   "name": "@api-extractor-tools/input-processor-typescript",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "TypeScript input processor plugin for change-detector",
   "type": "module",
   "main": "dist/cjs/index.js",
@@ -28,6 +28,11 @@
   ],
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "tools/input-processor-typescript"
+  },
   "packageManager": "pnpm@10.24.0",
   "dependencies": {
     "@api-extractor-tools/change-detector-core": "workspace:*",

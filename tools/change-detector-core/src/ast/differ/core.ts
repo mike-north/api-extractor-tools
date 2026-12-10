@@ -2,20 +2,422 @@
  * Core differ functionality - main entry points.
  */
 
+import * as ts from 'typescript'
+import { AST_NODE_TYPES } from '@typescript-eslint/typescript-estree'
 import type {
+  AnalyzableNode,
   ModuleAnalysisWithTypes,
   ApiChange,
   ChangeDescriptor,
   DiffOptions,
-  DiffContext,
 } from '../types.js'
+import { declarationIdentity } from '../parser/bindings.js'
 import { matchNodes } from './matching.js'
 import { detectRenames } from './rename-detection.js'
 import {
   createSimpleDescriptor,
-  classifyChange,
+  describeChanges,
+  describeUnchanged,
 } from './change-classification.js'
+import { withChangeDetails } from './change-details.js'
 import { detectNestedChanges } from './nested-changes.js'
+import { preferPublicPaths } from './duplicate-paths.js'
+import {
+  exportAssignmentBinding,
+  onlyPrivateBindingRenames,
+} from './private-binding-renames.js'
+import { sameDeclarationSpelling } from './member-syntax.js'
+import {
+  prepareTypeParameterDefaultComparisons,
+  prepareTypeParameterVarianceComparisons,
+  typeParameterDefaultsIdentical,
+} from '../parser/core.js'
+import {
+  changesBelowLimit,
+  limitNestingDepth,
+  setChangesBelowLimit,
+} from './depth.js'
+
+function comparisonRoots(
+  analysis: ModuleAnalysisWithTypes,
+  referenced: ReadonlyMap<string, DeclarationReference>,
+  retiredPrivateNamespaces: ReadonlySet<string>,
+) {
+  const roots = new Map(analysis.exports)
+  const exported = new Set(Array.from(roots.values(), (node) => node.astNode))
+  const assignment = roots.get('export=')
+  for (const [name, node] of analysis.nodes) {
+    const reference = referenced.get(name)
+    const assignmentTarget =
+      node.kind === 'namespace' &&
+      node.astNode !== undefined &&
+      assignment?.astNode === node.astNode
+    const ambientExternalModule =
+      node.astNode?.type === AST_NODE_TYPES.TSModuleDeclaration &&
+      node.astNode.id.type === AST_NODE_TYPES.Literal
+    if (
+      !node.parent &&
+      (node.kind === 'namespace' || (node.kind === 'interface' && reference)) &&
+      (!exported.has(node.astNode) || assignmentTarget) &&
+      (node.kind !== 'namespace' ||
+        assignmentTarget ||
+        ambientExternalModule ||
+        !retiredPrivateNamespaces.has(name))
+    ) {
+      let key = name
+      while (roots.has(key)) key = `\0${key}`
+      roots.set(
+        key,
+        reference && !reference.whole
+          ? selectIndexedMembers(
+              analysis,
+              node,
+              reference.declaration,
+              reference.paths.values(),
+            )
+          : node,
+      )
+    }
+  }
+  return roots
+}
+
+function publicPaths(analysis: ModuleAnalysisWithTypes) {
+  const paths = new Set<string>()
+  function visit(node: AnalyzableNode): void {
+    if (paths.has(node.path)) return
+    paths.add(node.path)
+    for (const child of node.children.values()) {
+      if (node.kind !== 'namespace' || child.modifiers.has('exported')) {
+        visit(child)
+      }
+    }
+  }
+  for (const node of analysis.exports.values()) visit(node)
+  return paths
+}
+
+interface DeclarationReference {
+  whole: boolean
+  paths: Map<string, IndexedAccessKey[]>
+  declaration?: ts.InterfaceDeclaration
+  untrusted: boolean
+}
+
+interface IndexedAccessKey {
+  id: string
+  name: string
+  propertyName: string
+  display: string
+}
+
+function equivalentOldDefaultNodes(
+  oldAnalysis: ModuleAnalysisWithTypes,
+  newAnalysis: ModuleAnalysisWithTypes,
+): Set<string> {
+  const trusted = new Set<string>()
+  const source = oldAnalysis.program?.getSourceFile(oldAnalysis.filename)
+  if (!source) return trusted
+
+  const declarations = new Map<number, ts.TypeParameterDeclaration>()
+  const collect = (node: ts.Node): void => {
+    if (ts.isTypeParameterDeclaration(node)) {
+      declarations.set(node.getStart(source), node)
+    }
+    ts.forEachChild(node, collect)
+  }
+  collect(source)
+
+  for (const [path, oldNode] of oldAnalysis.nodes) {
+    const newNode = newAnalysis.nodes.get(path)
+    if (!newNode) continue
+    const newParameters = new Map(
+      (newNode.typeInfo.typeParameters ?? []).map((parameter) => [
+        parameter.name,
+        parameter,
+      ]),
+    )
+    for (const oldParameter of oldNode.typeInfo.typeParameters ?? []) {
+      const newParameter = newParameters.get(oldParameter.name)
+      if (
+        oldParameter.default === undefined ||
+        newParameter?.default === undefined ||
+        oldParameter.default === newParameter.default ||
+        typeParameterDefaultsIdentical(newParameter) !== true
+      ) {
+        continue
+      }
+      const declaration = declarations.get(oldParameter.location.start.offset)
+      if (declaration?.default) {
+        trusted.add(
+          `${source.fileName}:${declaration.default.pos}:${declaration.default.end}`,
+        )
+      }
+    }
+  }
+  return trusted
+}
+
+/** Finds local declarations exposed through the types of public exports. */
+function referencedTopLevelDeclarations(
+  analysis: ModuleAnalysisWithTypes,
+  trustedRoots: ReadonlySet<string> = new Set(),
+) {
+  const references = new Map<string, DeclarationReference>()
+  if (!analysis.symbols || !analysis.checker) return references
+  const exportedSymbols = Array.from(analysis.exports.keys()).flatMap(
+    (name) => {
+      const symbol = analysis.symbols.get(name)
+      return symbol ? [symbol] : []
+    },
+  )
+  const sourceFiles = new Set(
+    exportedSymbols.flatMap((symbol) =>
+      (symbol.getDeclarations() ?? []).map((declaration) =>
+        declaration.getSourceFile(),
+      ),
+    ),
+  )
+  const queue: [ts.Declaration, boolean][] = exportedSymbols.flatMap((symbol) =>
+    (symbol.getDeclarations() ?? []).map(
+      (declaration): [ts.Declaration, boolean] => [declaration, false],
+    ),
+  )
+  const seen = new Map<ts.Node, number>()
+
+  while (queue.length) {
+    const [declaration, inheritedTrust] = queue.pop()!
+    const trustBit = inheritedTrust ? 1 : 2
+    if ((seen.get(declaration) ?? 0) & trustBit) continue
+    seen.set(declaration, (seen.get(declaration) ?? 0) | trustBit)
+
+    const sourceFile = declaration.getSourceFile()
+    const visit = (node: ts.Node, parentTrust: boolean): void => {
+      const trusted =
+        parentTrust ||
+        trustedRoots.has(`${sourceFile.fileName}:${node.pos}:${node.end}`)
+      const member = node as ts.Node & {
+        modifiers?: ts.NodeArray<ts.ModifierLike>
+        name?: ts.Node
+      }
+      if (
+        member.modifiers?.some(
+          (modifier) => modifier.getText(sourceFile) === 'private',
+        ) ||
+        member.name?.getText(sourceFile).startsWith('#')
+      ) {
+        return
+      }
+      const parent = node.parent as ts.NamedDeclaration | undefined
+      const symbol =
+        parent?.name === node || !ts.isIdentifier(node)
+          ? undefined
+          : analysis.checker.getSymbolAtLocation(node)
+      for (const referenced of symbol?.getDeclarations() ?? []) {
+        if (!sourceFiles.has(referenced.getSourceFile())) continue
+        const paths = indexedAccessPaths(analysis.checker, node)
+        let topLevel: ts.Node = referenced
+        const referencedSourceFile = referenced.getSourceFile()
+        while (topLevel.parent && topLevel.parent !== referencedSourceFile) {
+          topLevel = topLevel.parent
+        }
+        const name = (topLevel as ts.NamedDeclaration).name
+        if (name && ts.isIdentifier(name)) {
+          const current: DeclarationReference = references.get(name.text) ?? {
+            whole: false,
+            paths: new Map(),
+            untrusted: false,
+          }
+          if (!trusted) current.untrusted = true
+          if (ts.isInterfaceDeclaration(topLevel)) {
+            current.declaration = topLevel
+          }
+          if (paths) {
+            for (const path of paths) {
+              current.paths.set(path.map(({ id }) => id).join('\0'), path)
+            }
+          } else {
+            current.whole = true
+          }
+          references.set(name.text, current)
+        }
+        if (paths && ts.isInterfaceDeclaration(topLevel)) {
+          for (const path of paths) {
+            const selected = selectedDeclaration(
+              analysis.checker,
+              topLevel,
+              path,
+            )
+            if (selected) queue.push([selected, trusted])
+          }
+        } else {
+          queue.push([referenced, trusted])
+        }
+      }
+      for (const child of node.getChildren(sourceFile)) visit(child, trusted)
+    }
+    visit(declaration, inheritedTrust)
+  }
+
+  return references
+}
+
+function indexedAccessPaths(
+  checker: ts.TypeChecker,
+  node: ts.Node,
+): IndexedAccessKey[][] | undefined {
+  let current = node
+  let paths: IndexedAccessKey[][] = [[]]
+  let selected = false
+  while (true) {
+    while (current.parent) {
+      const parent = current.parent
+      if (ts.isParenthesizedTypeNode(parent) && parent.type === current) {
+        current = parent
+      } else if (
+        ts.isTypeReferenceNode(parent) &&
+        parent.typeName === current &&
+        !parent.typeArguments?.length
+      ) {
+        current = parent
+      } else {
+        break
+      }
+    }
+    const parent = current.parent
+    if (
+      !parent ||
+      !ts.isIndexedAccessTypeNode(parent) ||
+      parent.objectType !== current
+    ) {
+      break
+    }
+    const keys = literalIndexKeys(checker, parent.indexType)
+    if (!keys) return undefined
+    paths = paths.flatMap((path) => keys.map((key) => [...path, key]))
+    selected = true
+    current = parent
+  }
+  return selected ? paths : undefined
+}
+
+function literalIndexKeys(
+  checker: ts.TypeChecker,
+  node: ts.TypeNode,
+): IndexedAccessKey[] | undefined {
+  let type = checker.getTypeAtLocation(node)
+  if (type.flags & ts.TypeFlags.TypeParameter) {
+    const constraint = checker.getBaseConstraintOfType(type)
+    if (!constraint) return undefined
+    type = constraint
+  }
+
+  const keys: IndexedAccessKey[] = []
+  const add = (candidate: ts.Type): boolean => {
+    if (candidate.isUnion()) return candidate.types.every(add)
+    if (candidate.isStringLiteral()) {
+      keys.push({
+        id: `string:${candidate.value}`,
+        name: candidate.value,
+        propertyName: candidate.value,
+        display: JSON.stringify(candidate.value),
+      })
+      return true
+    }
+    if (candidate.isNumberLiteral()) {
+      const value = String(candidate.value)
+      keys.push({
+        id: `number:${value}`,
+        name: value,
+        propertyName: value,
+        display: value,
+      })
+      return true
+    }
+    if (candidate.flags & ts.TypeFlags.UniqueESSymbol) {
+      const name = checker.symbolToString(candidate.symbol, node)
+      keys.push({
+        id: `symbol:${name}`,
+        name,
+        propertyName: String(candidate.symbol.escapedName),
+        display: `typeof ${name}`,
+      })
+      return true
+    }
+    return false
+  }
+
+  return add(type)
+    ? Array.from(new Map(keys.map((key) => [key.id, key])).values())
+    : undefined
+}
+
+function selectedDeclaration(
+  checker: ts.TypeChecker,
+  declaration: ts.InterfaceDeclaration,
+  path: IndexedAccessKey[],
+): ts.Declaration | undefined {
+  const symbol = checker.getSymbolAtLocation(declaration.name)
+  if (!symbol) return undefined
+  let type = checker.getDeclaredTypeOfSymbol(symbol)
+  let selected: ts.Declaration | undefined
+  for (const key of path) {
+    const property = type.getProperty(key.propertyName)
+    selected = property?.valueDeclaration ?? property?.declarations?.[0]
+    if (!property || !selected) return undefined
+    type = checker.getTypeOfSymbolAtLocation(property, selected)
+  }
+  return selected
+}
+
+function selectIndexedMembers(
+  analysis: ModuleAnalysisWithTypes,
+  node: AnalyzableNode,
+  declaration: ts.InterfaceDeclaration | undefined,
+  paths: Iterable<IndexedAccessKey[]>,
+): AnalyzableNode {
+  const children = new Map<string, AnalyzableNode>()
+  for (const path of paths) {
+    let type = declaration
+      ? analysis.checker.getDeclaredTypeOfSymbol(
+          analysis.checker.getSymbolAtLocation(declaration.name)!,
+        )
+      : undefined
+    for (const key of path) {
+      const property = type?.getProperty(key.propertyName)
+      const member = property?.valueDeclaration ?? property?.declarations?.[0]
+      type =
+        property && member
+          ? analysis.checker.getTypeOfSymbolAtLocation(property, member)
+          : undefined
+    }
+    const suffix = path.map((key) => `[${key.display}]`).join('')
+    const signature = type
+      ? analysis.checker.typeToString(
+          type,
+          undefined,
+          ts.TypeFormatFlags.NoTruncation,
+        )
+      : 'missing'
+    children.set(path.map(({ id }) => id).join('\0'), {
+      path: `${node.path}${suffix}`,
+      name: path.at(-1)!.name,
+      kind: 'property',
+      location: node.location,
+      parent: node.path,
+      typeInfo: { signature, raw: signature },
+      modifiers: new Set(),
+      children: new Map(),
+    })
+  }
+  return {
+    ...node,
+    typeInfo: { signature: 'interface', raw: 'interface' },
+    children,
+    extends: undefined,
+    implements: undefined,
+  }
+}
 
 /**
  * Default diff options.
@@ -48,20 +450,61 @@ export function diffModules(
 ): ApiChange[] {
   const opts: Required<DiffOptions> = { ...DEFAULT_DIFF_OPTIONS, ...options }
   const changes: ApiChange[] = []
+  if (onlyPrivateBindingRenames(oldAnalysis, newAnalysis)) return changes
+  prepareTypeParameterVarianceComparisons(oldAnalysis, newAnalysis)
+  prepareTypeParameterDefaultComparisons(oldAnalysis, newAnalysis)
+  const oldAssignment = exportAssignmentBinding(oldAnalysis)
+  const newAssignment = exportAssignmentBinding(newAnalysis)
+  if (
+    oldAssignment &&
+    newAssignment &&
+    oldAssignment.node.path !== newAssignment.node.path
+  ) {
+    changes.push({
+      descriptor: createSimpleDescriptor('export', 'renamed'),
+      path: 'export=',
+      nodeKind: oldAssignment.node.kind,
+      oldLocation: oldAssignment.node.location,
+      newLocation: newAssignment.node.location,
+      oldNode: oldAssignment.node,
+      newNode: newAssignment.node,
+      nestedChanges: [],
+      context: {
+        isNested: false,
+        depth: 0,
+        ancestors: [],
+      },
+      explanation: `Export assignment target changed from '${oldAssignment.node.name}' to '${newAssignment.node.name}'`,
+    })
+  }
 
   // Create diff context with each module's TypeChecker for semantic analysis
-  const context: DiffContext = {
+  const context = {
     oldChecker: oldAnalysis.checker,
     newChecker: newAnalysis.checker,
     options: opts,
     oldSymbols: oldAnalysis.symbols,
     newSymbols: newAnalysis.symbols,
+    newPublicPaths: publicPaths(newAnalysis),
+    bothDeclarationFiles: [oldAnalysis, newAnalysis].every(({ filename }) =>
+      /\.d\.(?:[cm]?ts)$/i.test(filename),
+    ),
   }
 
-  // Match exports (top-level comparison)
+  // Compare namespace declarations even if they have no public export.
+  const oldReferences = referencedTopLevelDeclarations(
+    oldAnalysis,
+    equivalentOldDefaultNodes(oldAnalysis, newAnalysis),
+  )
+  const newReferences = referencedTopLevelDeclarations(newAnalysis)
+  const retiredPrivateNamespaces = new Set(
+    [...oldReferences].flatMap(([name, reference]) =>
+      !reference.untrusted && !newReferences.has(name) ? [name] : [],
+    ),
+  )
   const { matched, removed, added } = matchNodes(
-    oldAnalysis.exports,
-    newAnalysis.exports,
+    comparisonRoots(oldAnalysis, oldReferences, retiredPrivateNamespaces),
+    comparisonRoots(newAnalysis, newReferences, retiredPrivateNamespaces),
   )
 
   // Detect renames among removed/added
@@ -141,51 +584,69 @@ export function diffModules(
 
   // Process modifications
   for (const { old: oldNode, new: newNode } of matched) {
-    const { descriptor, explanation } = classifyChange(
+    const oldIdentity = declarationIdentity(oldNode)
+    const newIdentity = declarationIdentity(newNode)
+    const stableIdentity =
+      !oldIdentity || !newIdentity || oldIdentity.path === newIdentity.path
+    if (
+      stableIdentity &&
+      (opts.includeNestedChanges || oldNode.kind === 'type-alias') &&
+      sameDeclarationSpelling(oldNode, newNode)
+    ) {
+      continue
+    }
+    const [primary, ...otherDetails] = describeChanges(
       oldNode,
       newNode,
       context,
     )
+    const { descriptor, explanation } =
+      primary ?? describeUnchanged(oldNode.kind)
     const nestedChanges = opts.includeNestedChanges
       ? detectNestedChanges(oldNode, newNode, opts, 0, [], context)
       : []
 
-    const isEquivalent =
-      descriptor.aspect === 'type' && descriptor.impact === 'equivalent'
-
     // Only report if there's an actual change
-    if (!isEquivalent || nestedChanges.length > 0) {
+    if (primary || nestedChanges.length > 0) {
       if (nestedChanges.length > 0) {
         descriptor.tags.add('has-nested-changes')
       }
 
-      changes.push({
-        descriptor,
-        path: oldNode.path,
-        nodeKind: oldNode.kind,
-        oldLocation: oldNode.location,
-        newLocation: newNode.location,
-        oldNode,
-        newNode,
-        nestedChanges,
-        context: {
-          isNested: false,
-          depth: 0,
-          ancestors: [],
-          oldType: oldNode.typeInfo.signature,
-          newType: newNode.typeInfo.signature,
-        },
-        explanation,
-      })
+      changes.push(
+        withChangeDetails(
+          {
+            descriptor,
+            path: oldNode.path,
+            nodeKind: oldNode.kind,
+            oldLocation: oldNode.location,
+            newLocation: newNode.location,
+            oldNode,
+            newNode,
+            nestedChanges,
+            context: {
+              isNested: false,
+              depth: 0,
+              ancestors: [],
+              oldType: oldNode.typeInfo.signature,
+              newType: newNode.typeInfo.signature,
+            },
+            explanation,
+          },
+          otherDetails,
+        ),
+      )
     }
   }
 
-  return changes
+  const uniqueChanges = preferPublicPaths(changes)
+  limitNestingDepth(uniqueChanges, opts.maxNestingDepth)
+  return uniqueChanges
 }
 
 /**
  * Flattens nested changes into a single array.
  * Useful for reporting or counting total changes.
+ * Clears nestedChanges on entries in the flat array.
  * Adds 'is-nested-change' tag to nested changes.
  *
  * Note: This function does NOT mutate the input changes.
@@ -197,20 +658,24 @@ export function flattenChanges(changes: ApiChange[]): ApiChange[] {
   const result: ApiChange[] = []
 
   function flatten(change: ApiChange, isNested = false): void {
-    if (isNested) {
-      // Create a new change with the tag added (don't mutate input)
-      const flatChange: ApiChange = {
+    const descendants = [...change.nestedChanges, ...changesBelowLimit(change)]
+    if (isNested || descendants.length > 0) {
+      const entry: ApiChange = {
         ...change,
-        descriptor: {
-          ...change.descriptor,
-          tags: new Set([...change.descriptor.tags, 'is-nested-change']),
-        },
+        nestedChanges: [],
+        descriptor: isNested
+          ? {
+              ...change.descriptor,
+              tags: new Set([...change.descriptor.tags, 'is-nested-change']),
+            }
+          : change.descriptor,
       }
-      result.push(flatChange)
+      setChangesBelowLimit(entry, [])
+      result.push(entry)
     } else {
       result.push(change)
     }
-    for (const nested of change.nestedChanges) {
+    for (const nested of descendants) {
       flatten(nested, true)
     }
   }

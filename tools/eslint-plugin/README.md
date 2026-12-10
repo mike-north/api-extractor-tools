@@ -160,7 +160,7 @@ export function foo() {}
 
 Requires that types and symbols referenced by exported APIs are also exported from the entry point.
 
-This rule mirrors API Extractor's `ae-forgotten-export` message.
+This rule mirrors API Extractor's `ae-forgotten-export` message. Like API Extractor, it checks only what reaches the declaration file: function bodies, typed variable and property initializers, and private members are not checked, and only module-level declarations count as forgotten.
 
 ```ts
 // ❌ Bad - MyInterface is used but not exported
@@ -467,7 +467,7 @@ The `recommended` configuration enables all rules with these defaults:
 
 - Node.js `^18.18.0 || ^20.9.0 || >=21.1.0`
 - ESLint `^8.57.0 || ^9.0.0`
-- TypeScript `>=5.5.0 <6.0.0`
+- TypeScript `>=5.5.0 <6.1.0`
 
 ## Related
 

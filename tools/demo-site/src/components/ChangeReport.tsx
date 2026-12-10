@@ -60,6 +60,10 @@ export function ChangeReport({ report, oldContent = '', newContent = '' }: Chang
   const oldHasExports = hasExports(oldContent)
   const newHasExports = hasExports(newContent)
   const showNoExportsWarning = oldContent && newContent && !oldHasExports && !newHasExports
+  const addedCount = [...report.byReleaseType.minor, ...report.byReleaseType.patch]
+    .filter((change) => change.descriptor.action === 'added').length
+  const breakingCount = report.stats.major + report.stats.forbidden
+  const totalCount = breakingCount + report.stats.minor + report.stats.patch
 
   return (
     <div>
@@ -132,11 +136,11 @@ export function ChangeReport({ report, oldContent = '', newContent = '' }: Chang
         <h3>Summary</h3>
         <div className="stats-grid">
           <div className="stat-card">
-            <div className="value">{report.stats.minor}</div>
+            <div className="value">{addedCount}</div>
             <div className="label">Added</div>
           </div>
           <div className="stat-card">
-            <div className="value">{report.stats.major}</div>
+            <div className="value">{breakingCount}</div>
             <div className="label">Breaking</div>
           </div>
           <div className="stat-card">
@@ -144,7 +148,7 @@ export function ChangeReport({ report, oldContent = '', newContent = '' }: Chang
             <div className="label">Patch</div>
           </div>
           <div className="stat-card">
-            <div className="value">{report.stats.total}</div>
+            <div className="value">{totalCount}</div>
             <div className="label">Total</div>
           </div>
         </div>

@@ -5,9 +5,9 @@
 ```ts
 
 import { DocComment } from '@microsoft/tsdoc';
+import type { ESLint } from 'eslint';
+import type { Linter } from 'eslint';
 import { ParserContext } from '@microsoft/tsdoc';
-import { RuleListener } from '@typescript-eslint/utils/dist/ts-eslint';
-import { RuleModule } from '@typescript-eslint/utils/dist/ts-eslint';
 import type { TSESLint } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
 
@@ -21,19 +21,14 @@ export interface ApiExtractorConfig {
     messages?: ApiExtractorMessagesConfig;
 }
 
-// @alpha
+// @public
 export interface ApiExtractorEslintPlugin {
-    // Warning: (ae-forgotten-export) The symbol "PluginConfigs" needs to be exported by the entry point index.d.ts
-    //
-    // (undocumented)
     configs: PluginConfigs;
-    // (undocumented)
     meta: {
         name: string;
         version: string;
     };
-    // (undocumented)
-    rules: typeof rules;
+    rules: NonNullable<ESLint.Plugin['rules']>;
 }
 
 // @alpha
@@ -62,6 +57,9 @@ export interface ApiExtractorMessagesConfig {
         default?: MessageConfig;
     };
 }
+
+// @public
+export const configs: PluginConfigs;
 
 // @alpha
 export interface EnumTypeExtraction {
@@ -119,6 +117,9 @@ export interface MessageConfig {
     logLevel: ApiExtractorLogLevel;
 }
 
+// @public
+export const meta: ApiExtractorEslintPlugin['meta'];
+
 // @alpha
 export interface MissingReleaseTagRuleOptions {
     severity?: ApiExtractorLogLevel;
@@ -133,9 +134,18 @@ export type PackageDocumentationRuleOptions = Record<string, never>;
 // @alpha
 export function parseTSDocComment(commentText: string): ParserContext;
 
-// @alpha
+// @public
 const plugin: ApiExtractorEslintPlugin;
 export default plugin;
+
+// @public
+export type PluginConfigs = {
+    'recommended-legacy': {
+        plugins: string[];
+        rules: Linter.RulesRecord;
+    };
+    recommended: Linter.Config;
+};
 
 // @alpha
 export interface PublicOnNonExportedRuleOptions {
@@ -166,18 +176,8 @@ export interface ResolvedEntryPoints {
     types?: string;
 }
 
-// @alpha
-export const rules: {
-    readonly 'extra-release-tag': RuleModule<"extraReleaseTag", [ExtraReleaseTagRuleOptions], unknown, RuleListener>;
-    readonly 'forgotten-export': RuleModule<"forgottenExport", [ForgottenExportRuleOptions], unknown, RuleListener>;
-    readonly 'incompatible-release-tags': RuleModule<"incompatibleReleaseTags", [IncompatibleReleaseTagsRuleOptions], unknown, RuleListener>;
-    readonly 'missing-release-tag': RuleModule<"missingReleaseTag", [MissingReleaseTagRuleOptions], unknown, RuleListener>;
-    readonly 'override-keyword': RuleModule<"missingOverrideKeyword", [OverrideKeywordRuleOptions], unknown, RuleListener>;
-    readonly 'package-documentation': RuleModule<"missingPackageDocumentation" | "unexpectedPackageDocumentation", [PackageDocumentationRuleOptions], unknown, RuleListener>;
-    readonly 'public-on-non-exported': RuleModule<"publicOnNonExported", [PublicOnNonExportedRuleOptions], unknown, RuleListener>;
-    readonly 'public-on-private-member': RuleModule<"publicOnPrivateMember", [PublicOnPrivateMemberRuleOptions], unknown, RuleListener>;
-    readonly 'valid-enum-type': RuleModule<"missingValue" | "invalidValue" | "multipleEnumTypes" | "invalidConstruct" | "missingEnumType", [ValidEnumTypeRuleOptions], unknown, RuleListener>;
-};
+// @public
+export const rules: ApiExtractorEslintPlugin['rules'];
 
 // @alpha
 export interface ValidEnumTypeRuleOptions {

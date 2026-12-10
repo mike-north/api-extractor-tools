@@ -10,6 +10,7 @@
 
 import { AST_NODE_TYPES, ESLintUtils, TSESTree } from '@typescript-eslint/utils'
 import type { ApiExtractorLogLevel } from '../types'
+import { getSignatureChildren, isPrivateMember } from '../utils/signature'
 
 const createRule = ESLintUtils.RuleCreator(
   (name) =>
@@ -117,6 +118,16 @@ export const forgottenExport = createRule<
     /**
      * Collects all defined symbols (types, interfaces, classes, etc.).
      */
+    function isTopLevel(node: TSESTree.Node): boolean {
+      const parent = node.parent
+      return (
+        parent?.type === AST_NODE_TYPES.Program ||
+        ((parent?.type === AST_NODE_TYPES.ExportNamedDeclaration ||
+          parent?.type === AST_NODE_TYPES.ExportDefaultDeclaration) &&
+          parent.parent?.type === AST_NODE_TYPES.Program)
+      )
+    }
+
     function collectDefinedSymbol(
       node:
         | TSESTree.FunctionDeclaration
@@ -126,6 +137,9 @@ export const forgottenExport = createRule<
         | TSESTree.TSEnumDeclaration
         | TSESTree.VariableDeclaration,
     ): void {
+      if (!isTopLevel(node)) {
+        return
+      }
       if (node.type === AST_NODE_TYPES.VariableDeclaration) {
         for (const declarator of node.declarations) {
           if (declarator.id.type === AST_NODE_TYPES.Identifier) {
@@ -138,69 +152,43 @@ export const forgottenExport = createRule<
     }
 
     /**
-     * Collects type references in exported declarations.
+     * Collects type references in the parts of an exported declaration that
+     * reach its declaration file. Function bodies, typed initializers, and
+     * private members are skipped, and so are names that a type parameter
+     * shadows.
      */
     function collectTypeReferences(
       node: TSESTree.Node,
       exportedName: string,
     ): void {
-      const visited = new WeakSet<object>()
-
-      // Helper to recursively find type references
-      function findTypeReferences(n: TSESTree.Node): void {
-        // Avoid infinite recursion
-        if (visited.has(n)) {
+      function visit(
+        n: TSESTree.Node,
+        typeParameters: ReadonlySet<string>,
+      ): void {
+        if (isPrivateMember(n)) {
           return
         }
-        visited.add(n)
-
-        if (n.type === AST_NODE_TYPES.TSTypeReference) {
-          const typeName = n.typeName
-          if (typeName.type === AST_NODE_TYPES.Identifier) {
-            const name = typeName.name
-            // Don't track built-in types
-            if (
-              ![
-                'string',
-                'number',
-                'boolean',
-                'void',
-                'any',
-                'unknown',
-                'never',
-              ].includes(name)
-            ) {
-              if (!referencedSymbols.has(name)) {
-                referencedSymbols.set(name, { node: n, exportedName })
-              }
-            }
+        if ('typeParameters' in n && n.typeParameters) {
+          const names = n.typeParameters.params.map((p) => p.name.name)
+          typeParameters = new Set([...typeParameters, ...names])
+        }
+        if (
+          n.type === AST_NODE_TYPES.TSTypeReference &&
+          n.typeName.type === AST_NODE_TYPES.Identifier
+        ) {
+          const name = n.typeName.name
+          if (!typeParameters.has(name) && !referencedSymbols.has(name)) {
+            referencedSymbols.set(name, { node: n, exportedName })
           }
         }
-
-        // Recursively check child nodes, but skip 'parent' property to avoid cycles
-        for (const key in n) {
-          if (key === 'parent') {
-            continue
-          }
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-          const child = (n as any)[key]
-          if (child && typeof child === 'object') {
-            if (Array.isArray(child)) {
-              for (const item of child) {
-                if (item && typeof item === 'object' && 'type' in item) {
-                  // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                  findTypeReferences(item)
-                }
-              }
-            } else if ('type' in child) {
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-              findTypeReferences(child)
-            }
-          }
+        for (const child of getSignatureChildren(n, {
+          inferReturnTypes: true,
+        })) {
+          visit(child, typeParameters)
         }
       }
 
-      findTypeReferences(node)
+      visit(node, new Set())
     }
 
     return {

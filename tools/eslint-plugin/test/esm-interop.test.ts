@@ -12,6 +12,7 @@
  * the bug only manifests in the compiled CJS output.
  */
 
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, it, expect } from 'vitest'
 
@@ -47,7 +48,6 @@ describe('CJS interop — built dist/index.js', () => {
   })
 
   describe('configs', () => {
-     
     const configs = moduleExports['configs'] as Record<string, unknown>
 
     it('configs.recommended exists', () => {
@@ -71,6 +71,16 @@ describe('CJS interop — built dist/index.js', () => {
     it('rules is an object', () => {
       expect(typeof rules).toBe('object')
       expect(rules).not.toBeNull()
+    })
+
+    it('exposes the same rule map as a read-only CommonJS export', () => {
+      const plugin = moduleExports['default'] as { rules: unknown }
+      expect(rules).toBe(plugin.rules)
+      expect(
+        Object.getOwnPropertyDescriptor(moduleExports, 'rules'),
+      ).toMatchObject({
+        writable: false,
+      })
     })
 
     const expectedRuleNames = [
@@ -99,8 +109,11 @@ describe('CJS interop — built dist/index.js', () => {
       expect(meta['name']).toBe('@api-extractor-tools/eslint-plugin')
     })
 
-    it('meta.version is defined', () => {
-      expect(meta['version']).toBeDefined()
+    it('reports the version of the package that was built', () => {
+      const manifest = JSON.parse(
+        readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+      ) as { version: string }
+      expect(meta['version']).toBe(manifest.version)
     })
   })
 })

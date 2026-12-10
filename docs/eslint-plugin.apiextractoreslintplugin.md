@@ -48,7 +48,7 @@ Description
 
 </td><td>
 
-PluginConfigs
+[PluginConfigs](./eslint-plugin.pluginconfigs.md)
 
 
 </td><td>

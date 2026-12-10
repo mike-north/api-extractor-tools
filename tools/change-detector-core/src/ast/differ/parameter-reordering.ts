@@ -2,7 +2,7 @@
  * Parameter reordering detection.
  */
 
-import type { AnalyzableNode } from '../types.js'
+import type { SignatureInfo } from '../types.js'
 import {
   detectParameterReordering as detectParamReorder,
   type ParameterInfo,
@@ -25,25 +25,13 @@ function toParamAnalysisInfo(
 }
 
 /**
- * Detects parameter reordering between two function/method nodes.
+ * Detects parameter reordering between two signatures.
  * Returns the analysis if reordering is detected, null otherwise.
  */
 export function detectParameterReordering(
-  oldNode: AnalyzableNode,
-  newNode: AnalyzableNode,
+  oldSig: SignatureInfo | undefined,
+  newSig: SignatureInfo | undefined,
 ): ParameterOrderAnalysis | null {
-  // Get call signatures from both nodes
-  const oldSigs = oldNode.typeInfo.callSignatures
-  const newSigs = newNode.typeInfo.callSignatures
-
-  if (!oldSigs?.length || !newSigs?.length) {
-    return null
-  }
-
-  // Compare first signatures (primary signature)
-  const oldSig = oldSigs[0]
-  const newSig = newSigs[0]
-
   if (!oldSig || !newSig) {
     return null
   }

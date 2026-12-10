@@ -1,6 +1,6 @@
 {
   "name": "@api-extractor-tools/module-declaration-merger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Merges ambient module declarations into api-extractor rollup files",
   "main": "dist/index.js",
   "types": "dist/module-declaration-merger-public.d.ts",
@@ -35,6 +35,11 @@
   },
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "tools/module-declaration-merger"
+  },
   "packageManager": "pnpm@10.24.0",
   "dependencies": {
     "@microsoft/api-extractor": "^7.52.8",

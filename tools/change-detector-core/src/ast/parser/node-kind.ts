@@ -16,6 +16,7 @@ export function getNodeKind(node: TSESTree.Node): NodeKind {
       return 'function'
 
     case AST_NODE_TYPES.ClassDeclaration:
+    case AST_NODE_TYPES.ClassExpression:
       return 'class'
 
     case AST_NODE_TYPES.TSInterfaceDeclaration:

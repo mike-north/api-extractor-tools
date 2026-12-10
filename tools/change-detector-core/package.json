@@ -1,6 +1,6 @@
 {
   "name": "@api-extractor-tools/change-detector-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Isomorphic core for detecting changes between TypeScript declaration files (browser + Node.js)",
   "type": "module",
   "main": "dist/cjs/index.js",
@@ -30,6 +30,11 @@
   ],
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "tools/change-detector-core"
+  },
   "packageManager": "pnpm@10.24.0",
   "dependencies": {
     "@microsoft/tsdoc": "^0.16.0",
