@@ -176,18 +176,8 @@ export interface ResolvedEntryPoints {
     types?: string;
 }
 
-// @alpha
-export const rules: {
-    readonly 'extra-release-tag': TSESLint.RuleModule<'extraReleaseTag', [ExtraReleaseTagRuleOptions]>;
-    readonly 'forgotten-export': TSESLint.RuleModule<'forgottenExport', [ForgottenExportRuleOptions]>;
-    readonly 'incompatible-release-tags': TSESLint.RuleModule<'incompatibleReleaseTags', [IncompatibleReleaseTagsRuleOptions]>;
-    readonly 'missing-release-tag': TSESLint.RuleModule<'missingReleaseTag', [MissingReleaseTagRuleOptions]>;
-    readonly 'override-keyword': TSESLint.RuleModule<'missingOverrideKeyword', [OverrideKeywordRuleOptions]>;
-    readonly 'package-documentation': TSESLint.RuleModule<'missingPackageDocumentation' | 'unexpectedPackageDocumentation', [PackageDocumentationRuleOptions]>;
-    readonly 'public-on-non-exported': TSESLint.RuleModule<'publicOnNonExported', [PublicOnNonExportedRuleOptions]>;
-    readonly 'public-on-private-member': TSESLint.RuleModule<'publicOnPrivateMember', [PublicOnPrivateMemberRuleOptions]>;
-    readonly 'valid-enum-type': TSESLint.RuleModule<'invalidConstruct' | 'invalidValue' | 'missingEnumType' | 'missingValue' | 'multipleEnumTypes', [ValidEnumTypeRuleOptions]>;
-};
+// @public
+export const rules: ApiExtractorEslintPlugin['rules'];
 
 // @alpha
 export interface ValidEnumTypeRuleOptions {

@@ -56,7 +56,7 @@ afterAll(() => {
 })
 
 const consumer = `
-import type { ESLint, Linter } from 'eslint'
+import type { ESLint, Linter, Rule } from 'eslint'
 import plugin, {
   configs,
   type ApiExtractorEslintPlugin,
@@ -66,7 +66,10 @@ import { resolveEntryPoints } from '${manifest.name}/node'
 
 export const asPlugin: ESLint.Plugin = plugin
 export const name: string = plugin.meta.name
-export const typed: Pick<ApiExtractorEslintPlugin, 'configs' | 'meta'> = plugin
+export const typed: ApiExtractorEslintPlugin = plugin
+export const rule: Rule.RuleModule = plugin.rules['missing-release-tag']
+// @ts-expect-error Rule implementations are objects, so their types must reject numeric assignments.
+export const severity: number = plugin.rules['missing-release-tag']
 export const recommended = plugin.configs.recommended
 export const legacy: string[] = plugin.configs['recommended-legacy'].plugins
 export const named: PluginConfigs = configs
