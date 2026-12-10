@@ -51,12 +51,13 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
       const { typeAnnotation } = e
-      // The parser represents `const` as a type reference. The modifier
-      // preserves the operand's type dependencies, so use its normal walk.
+      // A bare `const` type reference preserves the operand's type dependencies.
+      // When the reference has type arguments, walk the asserted type as usual.
       if (
         typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
         typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
-        typeAnnotation.typeName.name === 'const'
+        typeAnnotation.typeName.name === 'const' &&
+        typeAnnotation.typeArguments === undefined
       ) {
         return getTypeDecidingParts(e.expression)
       }

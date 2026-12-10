@@ -351,6 +351,40 @@ export function make() {
       },
     ],
     invalid: [
+      // The parser accepts type arguments after `const` in both assertion
+      // forms. The asserted type is checked as in any ordinary assertion.
+      {
+        name: '`as const<Hidden>` checks the asserted type',
+        code: `
+interface Hidden { x: number }
+
+export function make(x: unknown) {
+  return x as const<Hidden>;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
+      {
+        name: '`<const<Hidden>>` checks the asserted type',
+        code: `
+interface Hidden { x: number }
+
+export function make(x: unknown) {
+  return <const<Hidden>>x;
+}
+`,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      },
       // A private constructor still declares its public parameter properties
       {
         code: `
