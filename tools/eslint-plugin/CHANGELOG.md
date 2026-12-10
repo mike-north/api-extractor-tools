@@ -1,5 +1,13 @@
 # @api-extractor-tools/eslint-plugin
 
+## 0.3.0
+
+### Minor Changes
+
+- [#254](https://github.com/mike-north/api-extractor-tools/pull/254) [`cf1f955`](https://github.com/mike-north/api-extractor-tools/commit/cf1f9550949682a553fa4ba61842644fe2516fb7) Thanks [@mike-north](https://github.com/mike-north)! - Publish a minimal public API. The default-exported plugin object, its `ApiExtractorEslintPlugin` and `PluginConfigs` types, and named `configs` and `meta` exports are now `@public`, so the package's public declaration file is no longer empty. The plugin's `configs` and `rules` are typed with ESLint's own types (`Linter.Config`, `ESLint.Plugin['rules']`), so the plugin can be passed to `defineConfig` and `plugins: { … }` without casts. The types import from `eslint`, which ships its own types from ESLint 9; ESLint 8 users need `@types/eslint@9`, because version 8 of those types gives `Linter.Config` the legacy eslintrc shape.
+
+  Everything else, including the named `rules` export, the rule option types and the TSDoc helpers, stays `@alpha`.
+
 ## 0.2.1
 
 ### Patch Changes
