@@ -16,7 +16,8 @@
   },
   "scripts": {
     "clean": "rm -rf dist && node ../../scripts/clean-api-scratch.mjs eslint-plugin --keep-report",
-    "build": "tsc && node ../declaration-file-normalizer/dist/cli.js dist/index.d.ts",
+    "build": "node scripts/inject-version.mjs && tsc && node ../declaration-file-normalizer/dist/cli.js dist/index.d.ts",
+    "inject-version": "node scripts/inject-version.mjs",
     "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
     "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
     "test": "vitest run && pnpm test:types",
@@ -41,7 +42,13 @@
           "source",
           "tsConfig",
           "ciCacheVersion",
-          "declarationNormalizer"
+          "declarationNormalizer",
+          "{projectRoot}/package.json",
+          "{projectRoot}/scripts/inject-version.mjs"
+        ],
+        "outputs": [
+          "{projectRoot}/dist",
+          "{projectRoot}/src/version.ts"
         ]
       }
     }

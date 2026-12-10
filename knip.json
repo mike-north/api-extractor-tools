@@ -87,6 +87,7 @@
     },
     "tools/eslint-plugin": {
       "entry": [
+        "scripts/inject-version.mjs",
         "src/index.ts",
         "src/node.ts",
         "test/**/*.test-d.ts",

@@ -24,8 +24,9 @@
  */
 
 import type { ESLint, Linter } from 'eslint'
-import { rules } from './rules'
+import { rules as ruleImplementations } from './rules'
 import { recommendedRules, createFlatRecommendedConfig } from './configs'
+import { VERSION } from './version'
 
 // Re-export types
 export type {
@@ -95,8 +96,7 @@ export interface ApiExtractorEslintPlugin {
    *
    * @remarks
    * Typed with ESLint's own rule type, so that the plugin is assignable to
-   * ESLint's `Plugin` type. The named `rules` export keeps each rule's
-   * options and message IDs.
+   * ESLint's `Plugin` type.
    */
   rules: NonNullable<ESLint.Plugin['rules']>
   /** Ready-made configurations. */
@@ -110,10 +110,10 @@ export interface ApiExtractorEslintPlugin {
 const plugin: ApiExtractorEslintPlugin = {
   meta: {
     name: '@api-extractor-tools/eslint-plugin',
-    version: '0.0.1',
+    version: VERSION,
   },
   // typescript-eslint's rule type describes the same objects as ESLint's.
-  rules: rules as unknown as NonNullable<ESLint.Plugin['rules']>,
+  rules: ruleImplementations as unknown as ApiExtractorEslintPlugin['rules'],
   configs: {
     recommended: null as unknown as Linter.Config,
     'recommended-legacy': {
@@ -148,28 +148,29 @@ export const configs: PluginConfigs = plugin.configs
  */
 export const meta: ApiExtractorEslintPlugin['meta'] = plugin.meta
 
-// Named exports for CommonJS compatibility
-export { rules }
+/**
+ * The plugin's rules, also available as `plugin.rules`.
+ *
+ * @remarks
+ * Node exposes the CommonJS `module.exports` object as the ES module default
+ * import. This declaration gives that object the same ESLint rule type as the
+ * plugin object.
+ *
+ * @public
+ */
+export const rules: ApiExtractorEslintPlugin['rules'] = plugin.rules
+
 export { recommendedRules }
 
-// CJS→ESM interop: define the plugin's public `meta`, `configs`, and `rules`
-// properties directly on `module.exports` so that ESM consumers using Node's CJS
-// interop see `plugin.configs` on the default import rather than needing
-// `plugin.default.configs` (the "double-default" problem).
-// When TypeScript compiles `export default plugin` it sets `exports.default = plugin`,
-// but ESM interop wraps the whole module.exports object as the namespace — meaning
-// `import p from '...'` gives `module.exports`, not `module.exports.default`.
-// Defining these plugin properties on `module.exports` fixes this for ESM consumers
-// while leaving named CJS consumers unaffected.
-//
-// We use Object.defineProperty to redefine properties because TypeScript's CJS emit
-// defines named exports with getter-only descriptors, making direct assignment throw.
+// Expose the plugin's fields directly on the CommonJS module object used by
+// require() and Node's ESM default import. Keep the named rules export read-only.
 if (typeof module !== 'undefined') {
   const exportsObj = module.exports as Record<string, unknown>
   for (const key of ['meta', 'configs', 'rules'] as const) {
     Object.defineProperty(exportsObj, key, {
       enumerable: true,
       configurable: true,
+      writable: key !== 'rules',
       value: plugin[key],
     })
   }
