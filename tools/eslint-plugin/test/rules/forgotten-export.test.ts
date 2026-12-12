@@ -29,6 +29,7 @@ const constAssertionCases: {
   referencesHidden: boolean
   reportsHidden?: boolean
   diagnosticCodes?: number[]
+  emittedType?: string
 }[] = [
   {
     name: 'object literal',
@@ -108,7 +109,15 @@ const expressionCases: {
   referencesHidden: boolean
   reportsHidden?: boolean
   diagnosticCodes?: number[]
+  emittedType?: string
 }[] = [
+  {
+    name: 'yielded truthy short circuit',
+    expression: 'true || (x as Hidden)',
+    generator: true,
+    referencesHidden: false,
+    emittedType: 'Generator<boolean, void, unknown>',
+  },
   {
     name: 'preserves origin/main: shadowed undefined',
     expression: 'undefined && (x as Hidden)',
@@ -208,13 +217,21 @@ const expressionCases: {
   ...fixture,
   code: `interface Hidden { x: number }
 declare const x: Hidden;
-export function make() { ${'setup' in fixture ? fixture.setup : ''} return ${expression}; }`,
+export function${'generator' in fixture ? '*' : ''} make() { ${'setup' in fixture ? fixture.setup : ''} ${'generator' in fixture ? 'yield' : 'return'} ${expression}; }`,
 }))
+
+/** Match the forward-slash paths TypeScript supplies to compiler hosts. */
+function normalizeFixturePath(fileName: string): string {
+  return fileName.replace(/\\/g, '/')
+}
 
 /** Programs give the parser the compiler options for each in-memory fixture. */
 function expressionProgram(options: ts.CompilerOptions): ts.Program {
   const sources = new Map(
-    expressionCases.map(({ name, code }) => [path.resolve(`${name}.ts`), code]),
+    expressionCases.map(({ name, code }) => [
+      normalizeFixturePath(path.resolve(`${name}.ts`)),
+      code,
+    ]),
   )
   const host = ts.createCompilerHost(options)
   return ts.createProgram([...sources.keys()], options, {
@@ -225,7 +242,7 @@ function expressionProgram(options: ts.CompilerOptions): ts.Program {
       onError,
       shouldCreateNewSourceFile,
     ) {
-      const code = sources.get(fileName)
+      const code = sources.get(normalizeFixturePath(fileName))
       return code === undefined
         ? host.getSourceFile(
             fileName,
@@ -239,13 +256,18 @@ function expressionProgram(options: ts.CompilerOptions): ts.Program {
 }
 
 describe('forgotten-export', () => {
+  it('normalizes Windows fixture paths to TypeScript separators', () => {
+    expect(normalizeFixturePath('C:\\fixtures\\example.ts')).toBe(
+      'C:/fixtures/example.ts',
+    )
+  })
   const strictProgram = expressionProgram({ strict: true })
   it('checks the emitted return types of const assertion fixtures', () => {
     // Each fixture is its own module in one program so the compiler loads its
     // standard library once. Both the fixture sources and declarations stay in memory.
     const sources = new Map(
       [...constAssertionCases, ...expressionCases].map(({ name, code }) => [
-        `${name}.ts`,
+        normalizeFixturePath(`${name}.ts`),
         code,
       ]),
     )
@@ -255,7 +277,7 @@ describe('forgotten-export', () => {
       emitDeclarationOnly: true,
       noEmitOnError: false,
       strict: true,
-      lib: ['lib.es5.d.ts'],
+      lib: ['lib.es2020.d.ts'],
       types: [],
       skipLibCheck: true,
       target: ts.ScriptTarget.ES2020,
@@ -269,7 +291,7 @@ describe('forgotten-export', () => {
         onError,
         shouldCreateNewSourceFile,
       ) {
-        const code = sources.get(fileName)
+        const code = sources.get(normalizeFixturePath(fileName))
         return code === undefined
           ? host.getSourceFile(
               fileName,
@@ -299,7 +321,7 @@ describe('forgotten-export', () => {
     ).toEqual([])
     expect(result.emitSkipped).toBe(false)
 
-    for (const { name, referencesHidden } of [
+    for (const { name, referencesHidden, emittedType } of [
       ...constAssertionCases,
       ...expressionCases,
     ]) {
@@ -325,6 +347,7 @@ describe('forgotten-export', () => {
       const returnType = fn?.type?.getText(source)
       expect(returnType, name).toBeDefined()
       expect(/\bHidden\b/.test(returnType ?? ''), name).toBe(referencesHidden)
+      if (emittedType) expect(returnType, name).toBe(emittedType)
     }
   })
 
