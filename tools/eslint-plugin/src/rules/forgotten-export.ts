@@ -72,6 +72,10 @@ export const forgottenExport = createRule<
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
+    // Local exports can precede their declarations and declarations may merge
+    // or have overloads, so retain every declaration until the file is read.
+    const localDeclarations = new Map<string, TSESTree.Node[]>()
+    const localExports = new Map<string, string>()
     const referencedSymbols = new Map<
       string,
       { node: TSESTree.Node; exportedName: string }
@@ -85,12 +89,16 @@ export const forgottenExport = createRule<
     ): void {
       if (node.type === AST_NODE_TYPES.ExportNamedDeclaration) {
         // export { foo, bar }
-        if (node.specifiers) {
+        if (!node.source && node.specifiers) {
           for (const specifier of node.specifiers) {
             if (specifier.type === AST_NODE_TYPES.ExportSpecifier) {
-              if (specifier.exported.type === AST_NODE_TYPES.Identifier) {
-                exportedSymbols.add(specifier.exported.name)
-              }
+              const local = specifier.local.name
+              const exported =
+                specifier.exported.type === AST_NODE_TYPES.Identifier
+                  ? specifier.exported.name
+                  : specifier.exported.value
+              exportedSymbols.add(local)
+              if (!localExports.has(local)) localExports.set(local, exported)
             }
           }
         }
@@ -131,6 +139,7 @@ export const forgottenExport = createRule<
     function collectDefinedSymbol(
       node:
         | TSESTree.FunctionDeclaration
+        | TSESTree.TSDeclareFunction
         | TSESTree.ClassDeclaration
         | TSESTree.TSInterfaceDeclaration
         | TSESTree.TSTypeAliasDeclaration
@@ -140,14 +149,20 @@ export const forgottenExport = createRule<
       if (!isTopLevel(node)) {
         return
       }
+      function remember(name: string, declaration: TSESTree.Node): void {
+        definedSymbols.add(name)
+        const declarations = localDeclarations.get(name) ?? []
+        declarations.push(declaration)
+        localDeclarations.set(name, declarations)
+      }
       if (node.type === AST_NODE_TYPES.VariableDeclaration) {
         for (const declarator of node.declarations) {
           if (declarator.id.type === AST_NODE_TYPES.Identifier) {
-            definedSymbols.add(declarator.id.name)
+            remember(declarator.id.name, declarator)
           }
         }
       } else if ('id' in node && node.id) {
-        definedSymbols.add(node.id.name)
+        remember(node.id.name, node)
       }
     }
 
@@ -218,10 +233,31 @@ export const forgottenExport = createRule<
       },
 
       ExportDefaultDeclaration(node): void {
-        collectExportedSymbols(node)
+        const decl = node.declaration
+        if (decl.type === AST_NODE_TYPES.Identifier) {
+          exportedSymbols.add(decl.name)
+          if (!localExports.has(decl.name))
+            localExports.set(decl.name, 'default')
+        } else if (
+          decl.type === AST_NODE_TYPES.FunctionDeclaration ||
+          decl.type === AST_NODE_TYPES.TSDeclareFunction ||
+          decl.type === AST_NODE_TYPES.ClassDeclaration
+        ) {
+          if (decl.id) {
+            exportedSymbols.add(decl.id.name)
+            if (!localExports.has(decl.id.name))
+              localExports.set(decl.id.name, decl.id.name)
+          } else {
+            collectTypeReferences(decl, 'default')
+          }
+        }
       },
 
       FunctionDeclaration(node): void {
+        collectDefinedSymbol(node)
+      },
+
+      TSDeclareFunction(node): void {
         collectDefinedSymbol(node)
       },
 
@@ -246,6 +282,22 @@ export const forgottenExport = createRule<
       },
 
       'Program:exit'(): void {
+        for (const [name, exportedName] of localExports) {
+          const declarations = localDeclarations.get(name) ?? []
+          const hasOverloads = declarations.some(
+            (declaration) =>
+              declaration.type === AST_NODE_TYPES.TSDeclareFunction,
+          )
+          for (const declaration of declarations) {
+            // The implementation signature of an overload is not emitted.
+            if (
+              hasOverloads &&
+              declaration.type === AST_NODE_TYPES.FunctionDeclaration
+            )
+              continue
+            collectTypeReferences(declaration, exportedName)
+          }
+        }
         // Check for forgotten exports
         for (const [name, { node, exportedName }] of referencedSymbols) {
           if (definedSymbols.has(name) && !exportedSymbols.has(name)) {
