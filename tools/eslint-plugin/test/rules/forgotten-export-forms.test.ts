@@ -110,13 +110,13 @@ describe('forgotten-export export forms', () => {
     },
   )
 
-  // A merged default binding must preserve the inline form's attribution and order.
+  // A sole default interface preserves the inline form's attribution and order.
   it.each([false, true])(
     'preserves default interface diagnostic order with strict program %s',
     (strict) => {
       const prefix = 'interface First {} interface Second {} '
-      const inline = `${prefix}export interface D { value: First } export namespace D { export type T = Second }`
-      const defaulted = `${prefix}export default interface D { value: First } namespace D { export type T = Second }`
+      const inline = `${prefix}export interface D { first: First; second: Second }`
+      const defaulted = `${prefix}export default interface D { first: First; second: Second }`
       const expected = [
         'The symbol "First" needs to be exported because it is referenced by the exported API "D".',
         'The symbol "Second" needs to be exported because it is referenced by the exported API "D".',
@@ -126,30 +126,49 @@ describe('forgotten-export export forms', () => {
     },
   )
 
-  // Default interfaces expose the same signatures and merged bindings as inline exports.
-  it.each([
-    ['interface D { value: Hidden }', '', false],
-    ['interface D {}', 'namespace D { export type T = Hidden }', false],
-    ['interface D {}', 'interface D { value: Hidden }', false],
-    ['interface D { value: Hidden }', '', true],
-    ['interface D {}', 'namespace D { export type T = Hidden }', true],
-    ['interface D {}', 'interface D { value: Hidden }', true],
-  ])(
-    'checks default interface %s with merge %s and strict program %s',
-    (first, second, strict) => {
+  // Only a sole default interface gets the inline export's diagnostics.
+  it.each([false, true])(
+    'checks a sole default interface with strict program %s',
+    (strict) => {
       const prefix = 'interface Hidden {}\n'
       const expected = [
         'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
       ]
       expect(
+        diagnostics(`${prefix}export interface D { value: Hidden }`, strict),
+      ).toEqual(expected)
+      expect(
         diagnostics(
-          `${prefix}export ${first}\n${second ? `export ${second}` : ''}`,
+          `${prefix}export default interface D { value: Hidden }`,
           strict,
         ),
       ).toEqual(expected)
-      expect(
-        diagnostics(`${prefix}export default ${first}\n${second}`, strict),
-      ).toEqual(expected)
+    },
+  )
+
+  // Merged default interfaces retain the baseline behavior, including when
+  // another export independently exposes the same binding.
+  it.each([false, true])(
+    'preserves merged behavior with strict program %s',
+    (strict) => {
+      for (const [other, baseline] of [
+        ['namespace D { export type T = Hidden }', 'T'],
+        ['namespace D.Inner { export type T = Hidden }', 'T'],
+        ['const D: Hidden = {};', null],
+        ['interface D { other: Hidden }', null],
+      ]) {
+        const source = `interface Hidden {} export default interface D { value: Hidden } ${other}`
+        expect(diagnostics(source, strict)).toEqual(
+          baseline
+            ? [
+                `The symbol "Hidden" needs to be exported because it is referenced by the exported API "${baseline}".`,
+              ]
+            : [],
+        )
+        expect(diagnostics(`${source} export { D }`, strict)).toEqual([
+          'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+        ])
+      }
     },
   )
 

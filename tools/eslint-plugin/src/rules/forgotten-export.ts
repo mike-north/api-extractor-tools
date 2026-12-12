@@ -233,6 +233,7 @@ export const forgottenExport = createRule<
     return {
       Program(program): void {
         const localExports = new Set<string>()
+        const defaultInterfaces: TSESTree.TSInterfaceDeclaration[] = []
         const dottedNamespaces = new Map<
           string,
           TSESTree.TSModuleDeclaration[]
@@ -259,11 +260,12 @@ export const forgottenExport = createRule<
             else if (
               (decl.type === AST_NODE_TYPES.FunctionDeclaration ||
                 decl.type === AST_NODE_TYPES.TSDeclareFunction ||
-                decl.type === AST_NODE_TYPES.ClassDeclaration ||
-                decl.type === AST_NODE_TYPES.TSInterfaceDeclaration) &&
+                decl.type === AST_NODE_TYPES.ClassDeclaration) &&
               decl.id
             )
               localExports.add(decl.id.name)
+            else if (decl.type === AST_NODE_TYPES.TSInterfaceDeclaration)
+              defaultInterfaces.push(decl)
           }
           const decl =
             statement.type === AST_NODE_TYPES.ExportNamedDeclaration ||
@@ -289,6 +291,24 @@ export const forgottenExport = createRule<
           program,
           true,
         )
+        // A default interface is checked only when its binding has no other
+        // top-level declarations; merged default meanings are TypeScript-specific.
+        for (const decl of defaultInterfaces) {
+          const definitions = moduleScope?.set.get(decl.id.name)?.defs
+          if (
+            definitions &&
+            definitions.filter((definition) => {
+              const node = definition.node
+              return isTopLevel(
+                node.type === AST_NODE_TYPES.VariableDeclarator
+                  ? node.parent
+                  : node,
+              )
+            }).length === 1 &&
+            !dottedNamespaces.has(decl.id.name)
+          )
+            localExports.add(decl.id.name)
+        }
         const addSignature = (declaration: TSESTree.Node): void => {
           const boundary =
             declaration.type === AST_NODE_TYPES.VariableDeclarator
