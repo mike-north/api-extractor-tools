@@ -233,6 +233,7 @@ export const forgottenExport = createRule<
     return {
       Program(program): void {
         const localExports = new Set<string>()
+        const defaultInterfaces: TSESTree.TSInterfaceDeclaration[] = []
         const dottedNamespaces = new Map<
           string,
           TSESTree.TSModuleDeclaration[]
@@ -263,6 +264,8 @@ export const forgottenExport = createRule<
               decl.id
             )
               localExports.add(decl.id.name)
+            else if (decl.type === AST_NODE_TYPES.TSInterfaceDeclaration)
+              defaultInterfaces.push(decl)
           }
           const decl =
             statement.type === AST_NODE_TYPES.ExportNamedDeclaration ||
@@ -288,6 +291,18 @@ export const forgottenExport = createRule<
           program,
           true,
         )
+        // All module-scope definitions, including imports and hoisted vars,
+        // count as other bindings. Dotted namespaces need a separate check
+        // because the scope manager omits their leftmost binding.
+        for (const decl of defaultInterfaces) {
+          const definitions = moduleScope?.set.get(decl.id.name)?.defs
+          if (
+            definitions?.length === 1 &&
+            definitions[0]?.node === decl &&
+            !dottedNamespaces.has(decl.id.name)
+          )
+            localExports.add(decl.id.name)
+        }
         const addSignature = (declaration: TSESTree.Node): void => {
           const boundary =
             declaration.type === AST_NODE_TYPES.VariableDeclarator

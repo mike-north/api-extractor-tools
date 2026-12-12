@@ -84,6 +84,154 @@ const prelude =
   'interface Hidden { x: number } class HiddenClass {} namespace Namespace { export interface Member {} } const hiddenValue = 1;\n'
 
 describe('forgotten-export export forms', () => {
+  // Ambient modules retain the existing rule behavior, including its scope limits.
+  it.each([false, true])(
+    'preserves ambient behavior with strict program %s',
+    (strict) => {
+      for (const source of [
+        'interface Hidden {} declare module "m" { export default interface D { value: Hidden } }',
+        'interface Hidden {} declare module "m" { interface D { value: Hidden } export { D as Alias } }',
+        'interface Hidden {} declare module "a" { export interface Hidden {} } declare module "b" { interface D { value: Hidden } export { D as Alias } }',
+      ]) {
+        expect(diagnostics(source, strict)).toEqual([])
+      }
+    },
+  )
+
+  // A default in one ambient module must not change another module's output.
+  it.each([false, true])(
+    'preserves cross-module diagnostics with strict program %s',
+    (strict) => {
+      const source =
+        'interface D {} declare module "a" { export default interface D {} } declare module "b" { export interface B { value: D } }'
+      expect(diagnostics(source, strict)).toEqual([
+        'The symbol "D" needs to be exported because it is referenced by the exported API "B".',
+      ])
+    },
+  )
+
+  // A sole default interface preserves the inline form's attribution and order.
+  it.each([false, true])(
+    'preserves default interface diagnostic order with strict program %s',
+    (strict) => {
+      const prefix = 'interface First {} interface Second {} '
+      const inline = `${prefix}export interface D { first: First; second: Second }`
+      const defaulted = `${prefix}export default interface D { first: First; second: Second }`
+      const expected = [
+        'The symbol "First" needs to be exported because it is referenced by the exported API "D".',
+        'The symbol "Second" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(diagnostics(inline, strict)).toEqual(expected)
+      expect(diagnostics(defaulted, strict)).toEqual(expected)
+      const sharedPrefix =
+        'interface Hidden {} interface Other {} export interface Earlier { value: Hidden } '
+      const sharedExpected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "Earlier".',
+        'The symbol "Other" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(
+        diagnostics(
+          `${sharedPrefix}export interface D { value: Hidden; other: Other }`,
+          strict,
+        ),
+      ).toEqual(sharedExpected)
+      expect(
+        diagnostics(
+          `${sharedPrefix}export default interface D { value: Hidden; other: Other }`,
+          strict,
+        ),
+      ).toEqual(sharedExpected)
+    },
+  )
+
+  // Import bindings retain the baseline behavior even when they share a name.
+  it.each([false, true])(
+    'preserves behavior with imported bindings and strict program %s',
+    (strict) => {
+      for (const imported of [
+        'import { value as D } from "./peer";',
+        'import D from "./peer";',
+        'import * as D from "./peer";',
+        'import D = require("./peer");',
+      ]) {
+        expect(
+          diagnostics(
+            `${imported} interface Hidden {} export default interface D { value: Hidden }`,
+            strict,
+          ),
+        ).toEqual([])
+      }
+    },
+  )
+
+  // Only a sole default interface gets the inline export's diagnostics.
+  it.each([false, true])(
+    'checks a sole default interface with strict program %s',
+    (strict) => {
+      const prefix = 'interface Hidden {}\n'
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(
+        diagnostics(`${prefix}export interface D { value: Hidden }`, strict),
+      ).toEqual(expected)
+      expect(
+        diagnostics(
+          `${prefix}export default interface D { value: Hidden }`,
+          strict,
+        ),
+      ).toEqual(expected)
+    },
+  )
+
+  // Merged default interfaces retain the baseline behavior, including when
+  // another export independently exposes the same binding.
+  it.each([false, true])(
+    'preserves merged behavior with strict program %s',
+    (strict) => {
+      for (const [other, baseline] of [
+        ['namespace D { export type T = Hidden }', 'T'],
+        ['namespace D.Inner { export type T = Hidden }', 'T'],
+        ['const D: Hidden = {};', null],
+        ['interface D { other: Hidden }', null],
+      ]) {
+        const source = `interface Hidden {} export default interface D { value: Hidden } ${other}`
+        expect(diagnostics(source, strict)).toEqual(
+          baseline
+            ? [
+                `The symbol "Hidden" needs to be exported because it is referenced by the exported API "${baseline}".`,
+              ]
+            : [],
+        )
+        expect(diagnostics(`${source} export { D }`, strict)).toEqual([
+          'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+        ])
+      }
+    },
+  )
+
+  it.each([false, true])(
+    'accepts exported references in default interfaces with strict program %s',
+    (strict) => {
+      expect(
+        diagnostics(
+          'export interface Hidden {}\nexport default interface D { value: Hidden }',
+          strict,
+        ),
+      ).toEqual([])
+    },
+  )
+
+  it('emits the signature of a default interface', () => {
+    expect(
+      declarationOutput(
+        'interface Hidden {}\nexport default interface D { value: Hidden }',
+      ),
+    ).toBe(
+      'interface Hidden {\n}\nexport default interface D {\n    value: Hidden;\n}\nexport {};\n',
+    )
+  })
+
   it('resolves aliases by local binding rather than public spelling', () => {
     const expected = [
       'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
