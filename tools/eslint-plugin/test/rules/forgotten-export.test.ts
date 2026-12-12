@@ -21,7 +21,13 @@ const ruleTester = new RuleTester({
 })
 
 /** The emitted return type of `make` determines the expected diagnostic by default. */
-const constAssertionCases = [
+const constAssertionCases: {
+  name: string
+  code: string
+  referencesHidden: boolean
+  reportsHidden?: boolean
+  diagnosticCodes?: number[]
+}[] = [
   {
     name: 'object literal',
     referencesHidden: true,
@@ -99,7 +105,33 @@ const expressionCases: {
   code: string
   referencesHidden: boolean
   reportsHidden?: boolean
+  diagnosticCodes?: number[]
 }[] = [
+  {
+    name: 'shadowed undefined',
+    expression: 'undefined && (x as Hidden)',
+    setup: 'const undefined = true;',
+    referencesHidden: true,
+  },
+  {
+    name: 'generic spread interrupts overwrite',
+    expression: '{ value: x as Hidden, ...t, ...{ value: 0 } }',
+    referencesHidden: true,
+    diagnosticCodes: [2783],
+  },
+  {
+    name: 'computed key interrupts overwrite',
+    expression: '{ value: x as Hidden, [key]: 1, ...{ value: 0 } }',
+    referencesHidden: false,
+    reportsHidden: true,
+    diagnosticCodes: [2783],
+  },
+  {
+    name: 'regex short circuit',
+    expression: '/re/ || (x as Hidden)',
+    referencesHidden: false,
+    diagnosticCodes: [2872],
+  },
   {
     name: 'inline spread',
     expression: '{ ...{ value: x as Hidden } }',
@@ -119,6 +151,7 @@ const expressionCases: {
     name: 'spread after same key',
     expression: '{ value: 0, ...{ value: x as Hidden } }',
     referencesHidden: true,
+    diagnosticCodes: [2783],
   },
   {
     name: 'distinct keys',
@@ -187,16 +220,24 @@ const expressionCases: {
     name: `falsy ${left}`,
     expression: `${left} && (x as Hidden)`,
     referencesHidden: false,
+    ...(left === 'undefined' ? { reportsHidden: true } : {}),
+    ...(["''", 'null', 'undefined'].includes(left)
+      ? { diagnosticCodes: [2873] }
+      : left === '0n'
+        ? { diagnosticCodes: [2872] }
+        : {}),
   })),
   ...['true', '1', "'yes'", '1n', '(true as const)'].map((left) => ({
     name: `truthy ${left}`,
     expression: `${left} || (x as Hidden)`,
     referencesHidden: false,
+    ...(["'yes'", '1n'].includes(left) ? { diagnosticCodes: [2872] } : {}),
   })),
   ...['false', '0', "''", '1n'].map((left) => ({
     name: `non-nullish ${left}`,
     expression: `${left} ?? (x as Hidden)`,
     referencesHidden: false,
+    diagnosticCodes: [2869],
   })),
 ].map(({ expression, ...fixture }) => ({
   ...fixture,
@@ -205,7 +246,7 @@ declare const x: Hidden;
 declare const other: { value: number };
 declare const key: string;
 declare function discard<T>(): number;
-export function make() { return ${expression}; }`,
+export function make<T extends object>(t: T) { ${'setup' in fixture ? fixture.setup : ''} return ${expression}; }`,
 }))
 
 describe('forgotten-export', () => {
@@ -253,6 +294,14 @@ describe('forgotten-export', () => {
       },
     })
     const result = program.emit()
+    const diagnostics = ts.getPreEmitDiagnostics(program)
+    expect(diagnostics.map((d) => [d.file?.fileName, d.code]).sort()).toEqual(
+      [...constAssertionCases, ...expressionCases]
+        .flatMap(({ name, diagnosticCodes = [] }) =>
+          diagnosticCodes.map((code) => [`${name}.ts`, code]),
+        )
+        .sort(),
+    )
     expect(
       result.diagnostics.map(({ messageText }) =>
         ts.flattenDiagnosticMessageText(messageText, '\n'),

@@ -48,9 +48,8 @@ function literalValue(
   n: TSESTree.Node,
 ): { truthy: boolean; nullish: boolean } | undefined {
   n = transparentExpression(n)
-  if (n.type === AST_NODE_TYPES.Identifier && n.name === 'undefined')
-    return { truthy: false, nullish: true }
-  if (n.type !== AST_NODE_TYPES.Literal || 'regex' in n) return undefined
+  if (n.type !== AST_NODE_TYPES.Literal) return undefined
+  if ('regex' in n) return { truthy: true, nullish: false }
   if ('bigint' in n) return { truthy: BigInt(n.bigint) !== 0n, nullish: false }
   return { truthy: Boolean(n.value), nullish: n.value === null }
 }
@@ -68,7 +67,12 @@ function objectTypeParts(
       if (member.type === AST_NODE_TYPES.SpreadElement) {
         const arg = transparentExpression(member.argument)
         if (arg.type === AST_NODE_TYPES.ObjectExpression) visit(arg, true)
-        else opaque = true
+        else {
+          // An opaque spread may create a separate intersection in emit, so
+          // later keys cannot prove earlier members were overwritten.
+          seen.clear()
+          opaque = true
+        }
         continue
       }
       const key = member.key
@@ -95,11 +99,15 @@ function objectTypeParts(
                 String(p.key.value) === staticKey)),
         )
         if (!paired && staticKey !== undefined) seen.add(staticKey)
-        if (staticKey === undefined) opaque = true
+        if (staticKey === undefined) {
+          seen.clear()
+          opaque = true
+        }
         continue
       }
       if (staticKey === undefined) {
         if (!inSpread) parts.push(...getTypeDecidingParts(member.value))
+        seen.clear()
         opaque = true
       } else {
         if (!seen.has(staticKey) && (!opaque || !inSpread)) {
