@@ -32,6 +32,20 @@ const constAssertionCases: {
   emittedType?: string
 }[] = [
   {
+    name: 'parenthesized const in inferred return',
+    referencesHidden: false,
+    reportsHidden: true,
+    emittedType: '(const)',
+    code: `
+interface Hidden { x: number }
+declare const x: Hidden;
+export function make() {
+  // @ts-expect-error parenthesized const is an unknown type
+  return { value: x as Hidden } as (const);
+}
+`,
+  },
+  {
     name: 'object literal',
     referencesHidden: true,
     code: `
@@ -208,12 +222,18 @@ const expressionCases: {
     "'yes'",
     '1n',
     '(true as const)',
+    '(<const>true)',
     '(true satisfies boolean)',
   ].map((left) => ({
     name: `truthy ${left}`,
     expression: `${left} || (x as Hidden)`,
     referencesHidden: false,
     ...(["'yes'", '1n'].includes(left) ? { diagnosticCodes: [2872] } : {}),
+  })),
+  ...['(true as con\\u0073t)', '(<con\\u0073t>true)'].map((left, index) => ({
+    name: `escaped const ${index === 0 ? 'as' : 'angle bracket'}`,
+    expression: `${left} || (x as Hidden)`,
+    referencesHidden: false,
   })),
   ...['false', '0', "''", '1n'].map((left) => ({
     name: `non-nullish ${left}`,
@@ -237,7 +257,7 @@ function normalizeFixturePath(fileName: string): string {
 /** Programs give the parser the compiler options for each in-memory fixture. */
 function expressionProgram(options: ts.CompilerOptions): ts.Program {
   const sources = new Map(
-    expressionCases.map(({ name, code }) => [
+    [...expressionCases, ...constAssertionCases].map(({ name, code }) => [
       normalizeFixturePath(path.resolve(`${name}.ts`)),
       code,
     ]),
@@ -545,6 +565,41 @@ describe('forgotten-export', () => {
         ],
       })),
   })
+
+  ruleTester.run(
+    'const assertions in inferred returns with a program',
+    forgottenExport,
+    {
+      valid: constAssertionCases
+        .filter(
+          ({ referencesHidden, reportsHidden }) =>
+            !(reportsHidden ?? referencesHidden),
+        )
+        .map(({ name, code }) => ({
+          name,
+          code,
+          filename: path.resolve(`${name}.ts`),
+          languageOptions: { parserOptions: { programs: [strictProgram] } },
+        })),
+      invalid: constAssertionCases
+        .filter(
+          ({ referencesHidden, reportsHidden }) =>
+            reportsHidden ?? referencesHidden,
+        )
+        .map(({ name, code }) => ({
+          name,
+          code,
+          filename: path.resolve(`${name}.ts`),
+          languageOptions: { parserOptions: { programs: [strictProgram] } },
+          errors: [
+            {
+              messageId: 'forgottenExport',
+              data: { name: 'Hidden', exportedName: 'make' },
+            },
+          ],
+        })),
+    },
+  )
 
   ruleTester.run('forgotten-export', forgottenExport, {
     valid: [

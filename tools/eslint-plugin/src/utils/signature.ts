@@ -4,33 +4,13 @@
  * @internal
  */
 
-import { AST_NODE_TYPES, TSESLint, TSESTree } from '@typescript-eslint/utils'
+import { AST_NODE_TYPES, TSESTree } from '@typescript-eslint/utils'
 
 function isFunction(n: TSESTree.Node): boolean {
   return (
     n.type === AST_NODE_TYPES.FunctionDeclaration ||
     n.type === AST_NODE_TYPES.FunctionExpression ||
     n.type === AST_NODE_TYPES.ArrowFunctionExpression
-  )
-}
-
-/** Const assertions preserve the expression's inferred type, unlike type assertions. */
-function isConstAssertion(
-  n: TSESTree.TSAsExpression | TSESTree.TSTypeAssertion,
-  sourceCode: TSESLint.SourceCode | undefined,
-): boolean {
-  const t = n.typeAnnotation
-  // The parser discards type parentheses, but TypeScript requires the `const`
-  // keyword directly after `as` or `<` for the assertion to preserve the type.
-  const previous = sourceCode?.getTokenBefore(t)
-  const token = sourceCode?.getFirstToken(t)
-  return (
-    t.type === AST_NODE_TYPES.TSTypeReference &&
-    t.typeName.type === AST_NODE_TYPES.Identifier &&
-    t.typeName.name === 'const' &&
-    t.typeArguments === undefined &&
-    token?.value === 'const' &&
-    previous?.value === (n.type === AST_NODE_TYPES.TSAsExpression ? 'as' : '<')
   )
 }
 
@@ -44,7 +24,7 @@ function transparentExpression(
   if (
     (n.type === AST_NODE_TYPES.TSAsExpression ||
       n.type === AST_NODE_TYPES.TSTypeAssertion) &&
-    isConstAssertion(n, options.sourceCode)
+    options.isConstAssertion?.(n)
   )
     return transparentExpression(n.expression, options)
   return n
@@ -105,7 +85,14 @@ function getTypeDecidingParts(
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
       const { typeAnnotation } = e
-      if (isConstAssertion(e, options.sourceCode)) {
+      // A bare `const` type reference preserves the operand's type dependencies.
+      // When the reference has type arguments, walk the asserted type as usual.
+      if (
+        typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
+        typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
+        typeAnnotation.typeName.name === 'const' &&
+        typeAnnotation.typeArguments === undefined
+      ) {
         return getTypeDecidingParts(e.expression, options)
       }
       return [typeAnnotation]
@@ -208,8 +195,10 @@ function getReturnedTypeParts(
  * Options for {@link getSignatureChildren}.
  */
 interface SignatureWalkOptions {
-  /** Source tokens distinguish const assertions from parenthesized type references. */
-  sourceCode?: TSESLint.SourceCode
+  /** Classify assertions on literal operands using the parser's TypeScript nodes. */
+  isConstAssertion?: (
+    node: TSESTree.TSAsExpression | TSESTree.TSTypeAssertion,
+  ) => boolean
   /**
    * Whether to follow the returned values of functions without a return
    * type annotation, which decide their inferred return type.

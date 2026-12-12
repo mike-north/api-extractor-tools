@@ -9,6 +9,7 @@
  */
 
 import { AST_NODE_TYPES, ESLintUtils, TSESTree } from '@typescript-eslint/utils'
+import * as ts from 'typescript'
 import type { ApiExtractorLogLevel } from '../types'
 import { getSignatureChildren, isPrivateMember } from '../utils/signature'
 
@@ -192,7 +193,17 @@ export const forgottenExport = createRule<
           }
         }
         for (const child of getSignatureChildren(n, {
-          sourceCode: context.sourceCode,
+          isConstAssertion: (assertion) => {
+            const node =
+              context.sourceCode.parserServices?.esTreeNodeToTSNodeMap?.get(
+                assertion,
+              )
+            return (
+              node !== undefined &&
+              (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+              ts.isConstTypeReference(node.type)
+            )
+          },
           inferReturnTypes: true,
           pruneLiteralShortCircuits,
         })) {
