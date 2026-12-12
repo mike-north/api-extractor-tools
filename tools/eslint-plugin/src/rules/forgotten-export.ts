@@ -64,11 +64,21 @@ export const forgottenExport = createRule<
   create(context) {
     const options = context.options[0] ?? {}
     const severity = options.severity ?? 'warning'
-
     // If severity is 'none', disable the rule
     if (severity === 'none') {
       return {}
     }
+
+    // The program's checker incorporates explicit options and the compiler's
+    // version-specific defaults. With strict null checks, undefined cannot be
+    // assigned to string. Without a program, conservatively check both sides.
+    const checker = context.sourceCode.parserServices?.program?.getTypeChecker()
+    const pruneLiteralShortCircuits =
+      checker !== undefined &&
+      !checker.isTypeAssignableTo(
+        checker.getUndefinedType(),
+        checker.getStringType(),
+      )
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
@@ -196,7 +206,21 @@ export const forgottenExport = createRule<
           }
         }
         for (const child of getSignatureChildren(n, {
+          isConstAssertion: (assertion) => {
+            const type = assertion.typeAnnotation
+            // Parentheses around the type make it an ordinary assertion, even
+            // though ESTree omits the parenthesized type node itself.
+            return (
+              type.type === AST_NODE_TYPES.TSTypeReference &&
+              type.typeName.type === AST_NODE_TYPES.Identifier &&
+              type.typeName.name === 'const' &&
+              type.typeArguments === undefined &&
+              context.sourceCode.getTokenBefore(type)?.value ===
+                (assertion.type === AST_NODE_TYPES.TSAsExpression ? 'as' : '<')
+            )
+          },
           inferReturnTypes: true,
+          pruneLiteralShortCircuits,
         })) {
           visit(child, typeParameters)
         }

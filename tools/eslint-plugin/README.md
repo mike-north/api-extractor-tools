@@ -164,6 +164,10 @@ This rule mirrors API Extractor's `ae-forgotten-export` message. Like API Extrac
 
 Default exports and local export lists are checked using the same signature traversal as inline exports. Re-exports from other modules are not checked.
 
+With type information and strict null checks enabled, supported literal-led short-circuit return and yield expressions are checked only for operands that can determine the emitted type. Regex literals and non-null assertions are checked on both sides, as are all expressions without either type information or strict null checks. Const assertions and `satisfies` preserve literal classification.
+
+The rule uses the program's effective strict null checks setting, including TypeScript's version-dependent defaults.
+
 ```ts
 // ❌ Bad - MyInterface is used but not exported
 interface MyInterface {
