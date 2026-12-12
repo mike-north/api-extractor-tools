@@ -9,7 +9,6 @@
  */
 
 import { AST_NODE_TYPES, ESLintUtils, TSESTree } from '@typescript-eslint/utils'
-import * as ts from 'typescript'
 import type { ApiExtractorLogLevel } from '../types'
 import { getSignatureChildren, isPrivateMember } from '../utils/signature'
 
@@ -194,14 +193,16 @@ export const forgottenExport = createRule<
         }
         for (const child of getSignatureChildren(n, {
           isConstAssertion: (assertion) => {
-            const node =
-              context.sourceCode.parserServices?.esTreeNodeToTSNodeMap?.get(
-                assertion,
-              )
+            const type = assertion.typeAnnotation
+            // Parentheses around the type make it an ordinary assertion, even
+            // though ESTree omits the parenthesized type node itself.
             return (
-              node !== undefined &&
-              (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
-              ts.isConstTypeReference(node.type)
+              type.type === AST_NODE_TYPES.TSTypeReference &&
+              type.typeName.type === AST_NODE_TYPES.Identifier &&
+              type.typeName.name === 'const' &&
+              type.typeArguments === undefined &&
+              context.sourceCode.getTokenBefore(type)?.value ===
+                (assertion.type === AST_NODE_TYPES.TSAsExpression ? 'as' : '<')
             )
           },
           inferReturnTypes: true,

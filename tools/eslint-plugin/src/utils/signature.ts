@@ -195,7 +195,7 @@ function getReturnedTypeParts(
  * Options for {@link getSignatureChildren}.
  */
 interface SignatureWalkOptions {
-  /** Classify assertions on literal operands using the parser's TypeScript nodes. */
+  /** Classify assertions that preserve a literal operand for pruning. */
   isConstAssertion?: (
     node: TSESTree.TSAsExpression | TSESTree.TSTypeAssertion,
   ) => boolean

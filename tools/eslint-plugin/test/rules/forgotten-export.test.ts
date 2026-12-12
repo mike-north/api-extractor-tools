@@ -380,36 +380,48 @@ describe('forgotten-export', () => {
     }
   })
 
-  ruleTester.run('literal short circuits', forgottenExport, {
-    valid: expressionCases
-      .filter(
-        ({ referencesHidden, reportsHidden }) =>
-          !(reportsHidden ?? referencesHidden),
-      )
-      .map(({ name, code }) => ({
-        name,
-        code,
-        filename: path.resolve(`${name}.ts`),
-        languageOptions: { parserOptions: { programs: [strictProgram] } },
-      })),
-    invalid: expressionCases
-      .filter(
-        ({ referencesHidden, reportsHidden }) =>
-          reportsHidden ?? referencesHidden,
-      )
-      .map(({ name, code }) => ({
-        name,
-        code,
-        filename: path.resolve(`${name}.ts`),
-        languageOptions: { parserOptions: { programs: [strictProgram] } },
-        errors: [
-          {
-            messageId: 'forgottenExport',
-            data: { name: 'Hidden', exportedName: 'make' },
-          },
-        ],
-      })),
-  })
+  // The pruning classifier uses ESTree and tokens only, so its result does not
+  // depend on the parser's TypeScript version or on node maps being available.
+  for (const preserveNodeMaps of [true, false]) {
+    ruleTester.run(
+      `literal short circuits with node maps ${preserveNodeMaps}`,
+      forgottenExport,
+      {
+        valid: expressionCases
+          .filter(
+            ({ referencesHidden, reportsHidden }) =>
+              !(reportsHidden ?? referencesHidden),
+          )
+          .map(({ name, code }) => ({
+            name,
+            code,
+            filename: path.resolve(`${name}.ts`),
+            languageOptions: {
+              parserOptions: { programs: [strictProgram], preserveNodeMaps },
+            },
+          })),
+        invalid: expressionCases
+          .filter(
+            ({ referencesHidden, reportsHidden }) =>
+              reportsHidden ?? referencesHidden,
+          )
+          .map(({ name, code }) => ({
+            name,
+            code,
+            filename: path.resolve(`${name}.ts`),
+            languageOptions: {
+              parserOptions: { programs: [strictProgram], preserveNodeMaps },
+            },
+            errors: [
+              {
+                messageId: 'forgottenExport',
+                data: { name: 'Hidden', exportedName: 'make' },
+              },
+            ],
+          })),
+      },
+    )
+  }
 
   for (const [label, options] of [
     ['without a program', undefined],
