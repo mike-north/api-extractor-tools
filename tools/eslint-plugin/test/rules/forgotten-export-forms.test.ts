@@ -123,6 +123,44 @@ describe('forgotten-export export forms', () => {
       ]
       expect(diagnostics(inline, strict)).toEqual(expected)
       expect(diagnostics(defaulted, strict)).toEqual(expected)
+      const sharedPrefix =
+        'interface Hidden {} interface Other {} export interface Earlier { value: Hidden } '
+      const sharedExpected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "Earlier".',
+        'The symbol "Other" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(
+        diagnostics(
+          `${sharedPrefix}export interface D { value: Hidden; other: Other }`,
+          strict,
+        ),
+      ).toEqual(sharedExpected)
+      expect(
+        diagnostics(
+          `${sharedPrefix}export default interface D { value: Hidden; other: Other }`,
+          strict,
+        ),
+      ).toEqual(sharedExpected)
+    },
+  )
+
+  // Import bindings retain the baseline behavior even when they share a name.
+  it.each([false, true])(
+    'preserves behavior with imported bindings and strict program %s',
+    (strict) => {
+      for (const imported of [
+        'import { value as D } from "./peer";',
+        'import D from "./peer";',
+        'import * as D from "./peer";',
+        'import D = require("./peer");',
+      ]) {
+        expect(
+          diagnostics(
+            `${imported} interface Hidden {} export default interface D { value: Hidden }`,
+            strict,
+          ),
+        ).toEqual([])
+      }
     },
   )
 

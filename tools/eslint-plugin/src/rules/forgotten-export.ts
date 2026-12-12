@@ -291,20 +291,14 @@ export const forgottenExport = createRule<
           program,
           true,
         )
-        // A default interface is checked only when its binding has no other
-        // top-level declarations; merged default meanings are TypeScript-specific.
+        // All module-scope definitions, including imports and hoisted vars,
+        // count as other bindings. Dotted namespaces need a separate check
+        // because the scope manager omits their leftmost binding.
         for (const decl of defaultInterfaces) {
           const definitions = moduleScope?.set.get(decl.id.name)?.defs
           if (
-            definitions &&
-            definitions.filter((definition) => {
-              const node = definition.node
-              return isTopLevel(
-                node.type === AST_NODE_TYPES.VariableDeclarator
-                  ? node.parent
-                  : node,
-              )
-            }).length === 1 &&
+            definitions?.length === 1 &&
+            definitions[0]?.node === decl &&
             !dottedNamespaces.has(decl.id.name)
           )
             localExports.add(decl.id.name)
