@@ -259,7 +259,8 @@ export const forgottenExport = createRule<
             else if (
               (decl.type === AST_NODE_TYPES.FunctionDeclaration ||
                 decl.type === AST_NODE_TYPES.TSDeclareFunction ||
-                decl.type === AST_NODE_TYPES.ClassDeclaration) &&
+                decl.type === AST_NODE_TYPES.ClassDeclaration ||
+                decl.type === AST_NODE_TYPES.TSInterfaceDeclaration) &&
               decl.id
             )
               localExports.add(decl.id.name)

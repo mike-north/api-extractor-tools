@@ -84,6 +84,55 @@ const prelude =
   'interface Hidden { x: number } class HiddenClass {} namespace Namespace { export interface Member {} } const hiddenValue = 1;\n'
 
 describe('forgotten-export export forms', () => {
+  // Default interfaces expose the same signatures and merged bindings as inline exports.
+  it.each([
+    ['interface D { value: Hidden }', '', false],
+    ['interface D {}', 'namespace D { export type T = Hidden }', false],
+    ['interface D {}', 'interface D { value: Hidden }', false],
+    ['interface D { value: Hidden }', '', true],
+    ['interface D {}', 'namespace D { export type T = Hidden }', true],
+    ['interface D {}', 'interface D { value: Hidden }', true],
+  ])(
+    'checks default interface %s with merge %s and strict program %s',
+    (first, second, strict) => {
+      const prefix = 'interface Hidden {}\n'
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(
+        diagnostics(
+          `${prefix}export ${first}\n${second ? `export ${second}` : ''}`,
+          strict,
+        ),
+      ).toEqual(expected)
+      expect(
+        diagnostics(`${prefix}export default ${first}\n${second}`, strict),
+      ).toEqual(expected)
+    },
+  )
+
+  it.each([false, true])(
+    'accepts exported references in default interfaces with strict program %s',
+    (strict) => {
+      expect(
+        diagnostics(
+          'export interface Hidden {}\nexport default interface D { value: Hidden }',
+          strict,
+        ),
+      ).toEqual([])
+    },
+  )
+
+  it('emits the signature of a default interface', () => {
+    expect(
+      declarationOutput(
+        'interface Hidden {}\nexport default interface D { value: Hidden }',
+      ),
+    ).toBe(
+      'interface Hidden {\n}\nexport default interface D {\n    value: Hidden;\n}\nexport {};\n',
+    )
+  })
+
   it('resolves aliases by local binding rather than public spelling', () => {
     const expected = [
       'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
