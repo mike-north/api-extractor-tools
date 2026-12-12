@@ -231,6 +231,37 @@ export const forgottenExport = createRule<
     }
 
     return {
+      TSModuleBlock(block): void {
+        // Resolve named defaults in their own module scope before traversal, so
+        // merged signatures are visited at their ordinary declaration positions.
+        const scope = context.sourceCode.scopeManager?.acquire(block.parent)
+        for (const statement of block.body) {
+          if (statement.type !== AST_NODE_TYPES.ExportDefaultDeclaration)
+            continue
+          const decl = statement.declaration
+          if (
+            (decl.type !== AST_NODE_TYPES.TSInterfaceDeclaration &&
+              decl.type !== AST_NODE_TYPES.TSDeclareFunction &&
+              decl.type !== AST_NODE_TYPES.FunctionDeclaration &&
+              decl.type !== AST_NODE_TYPES.ClassDeclaration) ||
+            !decl.id
+          )
+            continue
+          indirectSignatures.add(decl)
+          for (const definition of scope?.set.get(decl.id.name)?.defs ?? []) {
+            const candidate = definition.node
+            const parent = candidate.parent
+            if (
+              parent === block ||
+              ((parent.type === AST_NODE_TYPES.ExportNamedDeclaration ||
+                parent.type === AST_NODE_TYPES.ExportDefaultDeclaration) &&
+                parent.parent === block)
+            )
+              indirectSignatures.add(candidate)
+          }
+        }
+      },
+
       Program(program): void {
         const localExports = new Set<string>()
         const dottedNamespaces = new Map<
@@ -337,7 +368,6 @@ export const forgottenExport = createRule<
       },
 
       ExportDefaultDeclaration(node): void {
-        if (node.parent.type !== AST_NODE_TYPES.Program) return
         const decl = node.declaration
         if (
           decl.type === AST_NODE_TYPES.FunctionDeclaration ||
