@@ -280,7 +280,7 @@ describe('forgotten-export export forms', () => {
     ])
   })
 
-  it('prioritizes nested inline exports over indirect dotted namespaces', () => {
+  it('matches inline attribution for indirect dotted namespaces', () => {
     const declaration = 'namespace D.Inner { export const value: Hidden = {} }'
     const inline = diagnostics(`interface Hidden {} export ${declaration}`)
     expect(inline).toEqual([
@@ -293,9 +293,7 @@ describe('forgotten-export export forms', () => {
     ]) {
       expect(
         diagnostics(`interface Hidden {} ${declaration} ${suffix}`),
-      ).toEqual([
-        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "value".',
-      ])
+      ).toEqual(inline)
     }
   })
 
@@ -318,17 +316,34 @@ describe('forgotten-export export forms', () => {
     ]) {
       expect(
         diagnostics(`${prefix} ${ordinary} ${declaration} ${suffix}`),
-      ).toEqual([
-        'The symbol "Other" needs to be exported because it is referenced by the exported API "D".',
-        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "value".',
-      ])
+      ).toEqual(inline)
     }
     expect(
       diagnostics(`${prefix} export default ${ordinary} ${declaration}`),
-    ).toEqual([
-      'The symbol "Other" needs to be exported because it is referenced by the exported API "D".',
-      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "value".',
-    ])
+    ).toEqual(inline)
+  })
+
+  it('attributes nested namespace references to the enclosing exported declaration', () => {
+    const prefix = 'interface Hidden {} '
+    const namespace = 'namespace D { export const value: Hidden = {} }'
+    const expected = [
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+    ]
+    expect(diagnostics(`${prefix}export ${namespace}`)).toEqual(expected)
+    for (const suffix of [
+      'export { D }',
+      'export { D as Alias }',
+      'export default D',
+    ]) {
+      expect(diagnostics(`${prefix}${namespace} ${suffix}`)).toEqual(expected)
+    }
+    const classDeclaration = 'class D {}'
+    expect(
+      diagnostics(`${prefix}export ${classDeclaration} export ${namespace}`),
+    ).toEqual(expected)
+    expect(
+      diagnostics(`${prefix}export default ${classDeclaration} ${namespace}`),
+    ).toEqual(expected)
   })
 
   it('matches inline destructuring when a type shares its binding name', () => {
@@ -406,11 +421,7 @@ describe('forgotten-export export forms', () => {
         'export default D',
       ]) {
         const source = `${prefix}${first}\n${second}\n${suffix}`
-        expect(diagnostics(source)).toEqual(
-          second.startsWith('namespace')
-            ? expected.map((message) => message.replace('"D"', '"T"'))
-            : expected,
-        )
+        expect(diagnostics(source)).toEqual(expected)
         expect(declarationOutput(source)).toBe(
           `interface Hidden {\n    x: number;\n}\n${emittedFirst}\n${emittedSecond}\n${suffix};\n`,
         )
@@ -458,11 +469,7 @@ describe('forgotten-export export forms', () => {
       expect(diagnostics(`${prefix}export ${first}\nexport ${second}`)).toEqual(
         expected,
       )
-      expect(diagnostics(source)).toEqual(
-        second === 'namespace D { export type T = Hidden }'
-          ? expected.map((message) => message.replace('"D"', '"T"'))
-          : expected,
-      )
+      expect(diagnostics(source)).toEqual(expected)
       // TypeScript rejects a default class merged with an interface, but the
       // syntax-only rule still matches the inline form for that input.
       if (emitted !== null) expect(declarationOutput(source)).toBe(emitted)
@@ -493,7 +500,7 @@ describe('forgotten-export export forms', () => {
         `${prelude} function D(x: Hidden): void {} export { D }; export function E(x: Hidden): void {}`,
       ),
     ).toEqual([
-      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "E".',
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
     ])
     expect(
       diagnostics(
@@ -542,6 +549,14 @@ describe('forgotten-export export forms', () => {
     expect(diagnostics(source)).toEqual([])
     expect(declarationOutput(source)).toBe(
       'declare const D = 0;\nexport { D };\n',
+    )
+  })
+
+  it('keeps declaration order and the inline name when exporting multiple declarators', () => {
+    const prefix = 'interface First {} interface Second {} '
+    const declaration = 'const A: First = {}, B: Second = {}'
+    expect(diagnostics(`${prefix}${declaration}; export { B, A }`)).toEqual(
+      diagnostics(`${prefix}export ${declaration}`),
     )
   })
 

@@ -72,12 +72,8 @@ export const forgottenExport = createRule<
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
-    // Resolve local exports after all declarations are known.
-    const localExports = new Set<string>()
-    // The scope manager omits the leftmost binding of a dotted namespace.
-    const dottedNamespaces = new Map<string, TSESTree.TSModuleDeclaration[]>()
-    // Indirect signatures are walked after inline exports, in declaration order.
-    const signatures = new Set<TSESTree.Node>()
+    // Associate each exported binding's signature with its traversal boundary.
+    const indirectSignatures = new Map<TSESTree.Node, Set<TSESTree.Node>>()
     const referencedSymbols = new Map<
       string,
       { node: TSESTree.Node; exportedName: string }
@@ -97,13 +93,6 @@ export const forgottenExport = createRule<
                 specifier.exported.type === AST_NODE_TYPES.Identifier
               ) {
                 exportedSymbols.add(specifier.exported.name)
-              }
-              if (
-                !node.source &&
-                node.parent.type === AST_NODE_TYPES.Program &&
-                specifier.local.type === AST_NODE_TYPES.Identifier
-              ) {
-                localExports.add(specifier.local.name)
               }
             }
           }
@@ -217,6 +206,105 @@ export const forgottenExport = createRule<
     }
 
     return {
+      Program(program): void {
+        const localExports = new Set<string>()
+        const dottedNamespaces = new Map<
+          string,
+          TSESTree.TSModuleDeclaration[]
+        >()
+        // The scope manager omits the leftmost binding of a dotted namespace.
+        for (const statement of program.body) {
+          if (
+            statement.type === AST_NODE_TYPES.ExportNamedDeclaration &&
+            !statement.source
+          ) {
+            for (const specifier of statement.specifiers) {
+              if (
+                specifier.type === AST_NODE_TYPES.ExportSpecifier &&
+                specifier.local.type === AST_NODE_TYPES.Identifier
+              )
+                localExports.add(specifier.local.name)
+            }
+          } else if (
+            statement.type === AST_NODE_TYPES.ExportDefaultDeclaration
+          ) {
+            const decl = statement.declaration
+            if (decl.type === AST_NODE_TYPES.Identifier)
+              localExports.add(decl.name)
+            else if (
+              (decl.type === AST_NODE_TYPES.FunctionDeclaration ||
+                decl.type === AST_NODE_TYPES.TSDeclareFunction ||
+                decl.type === AST_NODE_TYPES.ClassDeclaration) &&
+              decl.id
+            )
+              localExports.add(decl.id.name)
+          }
+          const decl =
+            statement.type === AST_NODE_TYPES.ExportNamedDeclaration ||
+            statement.type === AST_NODE_TYPES.ExportDefaultDeclaration
+              ? statement.declaration
+              : statement
+          if (
+            decl?.type === AST_NODE_TYPES.TSModuleDeclaration &&
+            decl.id.type === AST_NODE_TYPES.TSQualifiedName
+          ) {
+            let left = decl.id.left
+            while (left.type === AST_NODE_TYPES.TSQualifiedName)
+              left = left.left
+            if (left.type === AST_NODE_TYPES.Identifier) {
+              const declarations = dottedNamespaces.get(left.name) ?? []
+              declarations.push(decl)
+              dottedNamespaces.set(left.name, declarations)
+            }
+          }
+        }
+        // The innermost program scope resolves merged module bindings.
+        const moduleScope = context.sourceCode.scopeManager?.acquire(
+          program,
+          true,
+        )
+        const addSignature = (declaration: TSESTree.Node): void => {
+          const boundary =
+            declaration.type === AST_NODE_TYPES.VariableDeclarator
+              ? declaration.parent
+              : declaration
+          if (!isTopLevel(boundary)) return
+          const signatures =
+            indirectSignatures.get(boundary) ?? new Set<TSESTree.Node>()
+          signatures.add(declaration)
+          indirectSignatures.set(boundary, signatures)
+        }
+        for (const name of localExports) {
+          for (const declaration of dottedNamespaces.get(name) ?? [])
+            addSignature(declaration)
+          const variable = moduleScope?.set.get(name)
+          if (!variable) continue
+          for (const definition of variable.defs) {
+            const boundary =
+              definition.node.type === AST_NODE_TYPES.VariableDeclarator
+                ? definition.node.parent
+                : definition.node
+            if (!isTopLevel(boundary)) continue
+            addSignature(definition.node)
+            exportedSymbols.add(name)
+          }
+        }
+      },
+
+      '*': (node: TSESTree.Node): void => {
+        // Inline named exports are already walked at their export wrapper.
+        if (node.parent?.type === AST_NODE_TYPES.ExportNamedDeclaration) return
+        // Export specifier order must not reorder declarators in a statement.
+        const declarations = [...(indirectSignatures.get(node) ?? [])].sort(
+          (a, b) => a.range[0] - b.range[0],
+        )
+        // An inline variable statement attributes every declarator to its first.
+        const name = declarations[0] && signatureName(declarations[0])
+        for (const declaration of declarations) {
+          collectTypeReferences(declaration, name ?? '<unknown>')
+        }
+      },
+
       ExportNamedDeclaration(node): void {
         collectExportedSymbols(node)
 
@@ -230,17 +318,14 @@ export const forgottenExport = createRule<
       ExportDefaultDeclaration(node): void {
         if (node.parent.type !== AST_NODE_TYPES.Program) return
         const decl = node.declaration
-        if (decl.type === AST_NODE_TYPES.Identifier) {
-          localExports.add(decl.name)
-        } else if (
+        if (
           decl.type === AST_NODE_TYPES.FunctionDeclaration ||
           decl.type === AST_NODE_TYPES.TSDeclareFunction ||
           decl.type === AST_NODE_TYPES.ClassDeclaration
         ) {
           // Named defaults expose all declarations merged with the binding;
           // anonymous defaults have only their own signature to inspect.
-          if (decl.id) localExports.add(decl.id.name)
-          else signatures.add(decl)
+          if (!decl.id) collectTypeReferences(decl, signatureName(decl))
         }
       },
 
@@ -268,51 +353,7 @@ export const forgottenExport = createRule<
         collectDefinedSymbol(node)
       },
 
-      TSModuleDeclaration(node): void {
-        if (
-          !isTopLevel(node) ||
-          node.id.type !== AST_NODE_TYPES.TSQualifiedName
-        )
-          return
-        let left = node.id.left
-        while (left.type === AST_NODE_TYPES.TSQualifiedName) left = left.left
-        if (left.type !== AST_NODE_TYPES.Identifier) return
-        const declarations = dottedNamespaces.get(left.name) ?? []
-        declarations.push(node)
-        dottedNamespaces.set(left.name, declarations)
-      },
-
-      'Program:exit'(program): void {
-        // A program's innermost scope is its module scope when parsed as a module.
-        const moduleScope = context.sourceCode.scopeManager?.acquire(
-          program,
-          true,
-        )
-        for (const name of localExports) {
-          for (const declaration of dottedNamespaces.get(name) ?? []) {
-            signatures.add(declaration)
-          }
-          const variable = moduleScope?.set.get(name)
-          if (!variable) continue
-          // Scope definitions preserve merged declarations and individual
-          // declarators; exporting one binding does not expose its siblings.
-          for (const definition of variable.defs) {
-            const statement =
-              definition.node.type === AST_NODE_TYPES.VariableDeclarator
-                ? definition.node.parent
-                : definition.node
-            if (!isTopLevel(statement)) continue
-            signatures.add(definition.node)
-            exportedSymbols.add(name)
-          }
-        }
-        // Inline walks retain their original encounter order and attribution.
-        // Sort only indirect declarations to preserve their relative order.
-        for (const declaration of [...signatures].sort(
-          (a, b) => a.range[0] - b.range[0],
-        )) {
-          collectTypeReferences(declaration, signatureName(declaration))
-        }
+      'Program:exit'(): void {
         // Check for forgotten exports
         for (const [name, { node, exportedName }] of referencedSymbols) {
           if (definedSymbols.has(name) && !exportedSymbols.has(name)) {
