@@ -4,6 +4,7 @@ import { Linter } from 'eslint'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { forgottenExport } from '../../src/rules/forgotten-export'
+import { normalizeFixturePath } from '../utils/normalize-fixture-path'
 
 /** Compare semantic diagnostics, since export syntax moves source locations. */
 function diagnostics(code: string, strict = false): string[] {
@@ -13,7 +14,7 @@ function diagnostics(code: string, strict = false): string[] {
   const host = ts.createCompilerHost(options)
   const original = host.getSourceFile.bind(host)
   host.getSourceFile = (name, version, onError, create) =>
-    name === filename
+    normalizeFixturePath(name) === normalizeFixturePath(filename)
       ? ts.createSourceFile(name, code, version)
       : original(name, version, onError, create)
   const program = strict

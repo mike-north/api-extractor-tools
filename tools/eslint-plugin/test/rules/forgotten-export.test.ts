@@ -7,6 +7,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { forgottenExport } from '../../src/rules/forgotten-export'
+import { normalizeFixturePath } from '../utils/normalize-fixture-path'
 
 RuleTester.afterAll = afterAll
 RuleTester.describe = describe
@@ -272,11 +273,6 @@ const exportFormCases = ['false &&', 'true &&'].flatMap((operator) =>
   })),
 )
 
-/** Match the forward-slash paths TypeScript supplies to compiler hosts. */
-function normalizeFixturePath(fileName: string): string {
-  return fileName.replace(/\\/g, '/')
-}
-
 /** Programs give the parser the compiler options for each in-memory fixture. */
 function expressionProgram(options: ts.CompilerOptions): ts.Program {
   const sources = new Map(
@@ -313,6 +309,9 @@ describe('forgotten-export', () => {
   it('normalizes Windows fixture paths to TypeScript separators', () => {
     expect(normalizeFixturePath('C:\\fixtures\\example.ts')).toBe(
       'C:/fixtures/example.ts',
+    )
+    expect(normalizeFixturePath('C:/fixtures/example.ts')).toBe(
+      normalizeFixturePath('C:\\fixtures\\example.ts'),
     )
   })
   const strictProgram = expressionProgram({ strict: true })
