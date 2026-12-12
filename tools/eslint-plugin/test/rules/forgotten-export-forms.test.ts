@@ -84,6 +84,47 @@ const prelude =
   'interface Hidden { x: number } class HiddenClass {} namespace Namespace { export interface Member {} } const hiddenValue = 1;\n'
 
 describe('forgotten-export export forms', () => {
+  it.each([false, true])(
+    'matches ambient default merges and their diagnostic order with strict program %s',
+    (strict) => {
+      const fixtures = [
+        {
+          prefix: 'interface D {}',
+          inline: 'export interface D { next: D }',
+          indirect: 'export default interface D { next: D }',
+          expected: [],
+        },
+        {
+          prefix: 'interface First {} interface Second {}',
+          inline:
+            'export namespace D.N { export type T = First } export interface D { value: Second }',
+          indirect:
+            'namespace D.N { export type T = First } export default interface D { value: Second }',
+          expected: [
+            'The symbol "First" needs to be exported because it is referenced by the exported API "<unknown>".',
+            'The symbol "Second" needs to be exported because it is referenced by the exported API "D".',
+          ],
+        },
+        {
+          prefix: 'interface Hidden {}',
+          inline: 'export interface D {} export const D: Hidden;',
+          indirect: 'export default interface D {} const D: Hidden;',
+          expected: [
+            'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+          ],
+        },
+      ]
+      for (const { prefix, inline, indirect, expected } of fixtures) {
+        expect(
+          diagnostics(`${prefix} declare module "m" { ${inline} }`, strict),
+        ).toEqual(expected)
+        expect(
+          diagnostics(`${prefix} declare module "m" { ${indirect} }`, strict),
+        ).toEqual(expected)
+      }
+    },
+  )
+
   // Ambient defaults must visit the same module-local signatures as inline exports.
   it.each([false, true])(
     'matches ambient defaults with strict program %s',
