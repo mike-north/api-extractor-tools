@@ -10,7 +10,11 @@
 
 import { AST_NODE_TYPES, ESLintUtils, TSESTree } from '@typescript-eslint/utils'
 import type { ApiExtractorLogLevel } from '../types'
-import { getSignatureChildren, isPrivateMember } from '../utils/signature'
+import {
+  getSignatureChildren,
+  getTypeDecidingParts,
+  isPrivateMember,
+} from '../utils/signature'
 
 const createRule = ESLintUtils.RuleCreator(
   (name) =>
@@ -144,6 +148,7 @@ export const forgottenExport = createRule<
         | TSESTree.TSInterfaceDeclaration
         | TSESTree.TSTypeAliasDeclaration
         | TSESTree.TSEnumDeclaration
+        | TSESTree.TSModuleDeclaration
         | TSESTree.VariableDeclaration,
     ): void {
       if (!isTopLevel(node)) {
@@ -159,9 +164,80 @@ export const forgottenExport = createRule<
         for (const declarator of node.declarations) {
           if (declarator.id.type === AST_NODE_TYPES.Identifier) {
             remember(declarator.id.name, declarator)
+            continue
           }
+          // Without type information, only a direct path through inline literal
+          // annotations identifies a binding's emitted type. Do not guess from
+          // initializers, named types, computed keys, rest, or defaults.
+          function bindings(
+            pattern: TSESTree.Node,
+            projected?: TSESTree.Node,
+          ): void {
+            if (pattern.type === AST_NODE_TYPES.Identifier) {
+              if (projected) remember(pattern.name, projected)
+            } else if (pattern.type === AST_NODE_TYPES.ObjectPattern) {
+              const annotation = projected
+              for (const property of pattern.properties) {
+                if (
+                  property.type !== AST_NODE_TYPES.RestElement &&
+                  !property.computed
+                ) {
+                  const key =
+                    property.key.type === AST_NODE_TYPES.Identifier
+                      ? property.key.name
+                      : property.key.type === AST_NODE_TYPES.Literal
+                        ? String(property.key.value)
+                        : undefined
+                  const member =
+                    annotation?.type === AST_NODE_TYPES.TSTypeLiteral &&
+                    key !== undefined &&
+                    annotation.members.find(
+                      (m) =>
+                        m.type === AST_NODE_TYPES.TSPropertySignature &&
+                        !m.computed &&
+                        ((m.key.type === AST_NODE_TYPES.Identifier &&
+                          m.key.name === key) ||
+                          (m.key.type === AST_NODE_TYPES.Literal &&
+                            String(m.key.value) === key)),
+                    )
+                  bindings(
+                    property.value,
+                    member && member.type === AST_NODE_TYPES.TSPropertySignature
+                      ? member.typeAnnotation?.typeAnnotation
+                      : undefined,
+                  )
+                }
+              }
+            } else if (pattern.type === AST_NODE_TYPES.ArrayPattern) {
+              const annotation = projected
+              pattern.elements.forEach((element, index) => {
+                if (!element || annotation?.type !== AST_NODE_TYPES.TSTupleType)
+                  return
+                // A rest tuple element makes subsequent positions ambiguous.
+                if (
+                  annotation.elementTypes
+                    .slice(0, index + 1)
+                    .some(
+                      (part) =>
+                        part.type === AST_NODE_TYPES.TSRestType ||
+                        (part.type === AST_NODE_TYPES.TSNamedTupleMember &&
+                          part.elementType.type === AST_NODE_TYPES.TSRestType),
+                    )
+                )
+                  return
+                const part = annotation.elementTypes[index]
+                bindings(
+                  element,
+                  part?.type === AST_NODE_TYPES.TSNamedTupleMember
+                    ? part.elementType
+                    : part,
+                )
+              })
+            }
+          }
+          bindings(declarator.id, declarator.id.typeAnnotation?.typeAnnotation)
         }
-      } else if ('id' in node && node.id) {
+      } else if ('id' in node && node.id?.type === AST_NODE_TYPES.Identifier) {
         remember(node.id.name, node)
       }
     }
@@ -183,9 +259,89 @@ export const forgottenExport = createRule<
         if (isPrivateMember(n)) {
           return
         }
+        // Implementations of overloaded methods are absent from declaration emit.
+        if (
+          n.type === AST_NODE_TYPES.MethodDefinition &&
+          n.value.body &&
+          n.parent.type === AST_NODE_TYPES.ClassBody
+        ) {
+          const key = !n.computed
+            ? n.key.type === AST_NODE_TYPES.Identifier
+              ? n.key.name
+              : n.key.type === AST_NODE_TYPES.Literal
+                ? String(n.key.value)
+                : undefined
+            : undefined
+          if (
+            key &&
+            n.parent.body.some(
+              (member) =>
+                member !== n &&
+                member.type === AST_NODE_TYPES.MethodDefinition &&
+                !member.value.body &&
+                member.static === n.static &&
+                !member.computed &&
+                ((member.key.type === AST_NODE_TYPES.Identifier &&
+                  member.key.name === key) ||
+                  (member.key.type === AST_NODE_TYPES.Literal &&
+                    String(member.key.value) === key)),
+            )
+          )
+            return
+        }
         if ('typeParameters' in n && n.typeParameters) {
           const names = n.typeParameters.params.map((p) => p.name.name)
           typeParameters = new Set([...typeParameters, ...names])
+        }
+        if (n.type === AST_NODE_TYPES.TSMappedType) {
+          typeParameters = new Set([...typeParameters, n.key.name])
+        }
+        if (n.type === AST_NODE_TYPES.TSConditionalType) {
+          const inferred = new Set(typeParameters)
+          function collectInfer(part: TSESTree.Node): void {
+            if (part.type === AST_NODE_TYPES.TSInferType)
+              inferred.add(part.typeParameter.name.name)
+            for (const child of getSignatureChildren(part)) collectInfer(child)
+          }
+          collectInfer(n.extendsType)
+          visit(n.checkType, typeParameters)
+          visit(n.extendsType, typeParameters)
+          visit(n.trueType, inferred)
+          visit(n.falseType, typeParameters)
+          return
+        }
+        if (
+          n.type === AST_NODE_TYPES.VariableDeclarator &&
+          !n.id.typeAnnotation
+        ) {
+          if (n.init)
+            for (const part of getTypeDecidingParts(n.init))
+              visit(part, typeParameters)
+          return
+        }
+        if (
+          n.type === AST_NODE_TYPES.TSInterfaceHeritage ||
+          n.type === AST_NODE_TYPES.TSClassImplements ||
+          ((n.type === AST_NODE_TYPES.ClassDeclaration ||
+            n.type === AST_NODE_TYPES.ClassExpression) &&
+            n.superClass)
+        ) {
+          let expression =
+            n.type === AST_NODE_TYPES.ClassDeclaration ||
+            n.type === AST_NODE_TYPES.ClassExpression
+              ? n.superClass
+              : n.expression
+          while (expression?.type === AST_NODE_TYPES.MemberExpression)
+            expression = expression.object
+          if (
+            expression?.type === AST_NODE_TYPES.Identifier &&
+            !typeParameters.has(expression.name) &&
+            !referencedSymbols.has(expression.name)
+          )
+            referencedSymbols.set(expression.name, {
+              node: expression,
+              exportedName,
+            })
         }
         if (
           n.type === AST_NODE_TYPES.TSTypeReference &&
@@ -228,7 +384,15 @@ export const forgottenExport = createRule<
             }
           }
 
-          collectTypeReferences(decl, exportedName)
+          if (
+            decl.type === AST_NODE_TYPES.FunctionDeclaration ||
+            decl.type === AST_NODE_TYPES.TSDeclareFunction
+          ) {
+            if (decl.id && !localExports.has(decl.id.name))
+              localExports.set(decl.id.name, exportedName)
+          } else {
+            collectTypeReferences(decl, exportedName)
+          }
         }
       },
 
@@ -274,6 +438,10 @@ export const forgottenExport = createRule<
       },
 
       TSEnumDeclaration(node): void {
+        collectDefinedSymbol(node)
+      },
+
+      TSModuleDeclaration(node): void {
         collectDefinedSymbol(node)
       },
 

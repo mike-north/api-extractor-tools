@@ -96,6 +96,125 @@ const cases = [
     fragment: 'function make(x: Hidden): void',
     exportedName: 'default',
   },
+  {
+    name: 'destructured object',
+    code: 'const { item }: { item: Hidden } = { item: { x: 1 } }; export { item }',
+    fragment: 'const item: Hidden',
+    exportedName: 'item',
+  },
+  {
+    name: 'destructured array default',
+    code: 'const [item]: [Hidden] = [{ x: 1 }]; export default item',
+    fragment: 'const item: Hidden',
+    exportedName: 'default',
+  },
+  {
+    name: 'nested literal binding',
+    code: 'const { outer: [item] }: { outer: [Hidden] } = { outer: [{ x: 1 }] }; export { item }',
+    fragment: 'const item: Hidden',
+    exportedName: 'item',
+  },
+  {
+    name: 'literal key binding',
+    code: 'const { "item": item }: { "item": Hidden } = { item: { x: 1 } }; export { item }',
+    fragment: 'const item: Hidden',
+    exportedName: 'item',
+  },
+  {
+    name: 'interface heritage',
+    code: 'interface Public extends Hidden {} export { Public }',
+    fragment: 'interface Public extends Hidden',
+    exportedName: 'Public',
+  },
+  {
+    name: 'inline interface heritage',
+    code: 'export interface Public extends Hidden {}',
+    fragment: 'interface Public extends Hidden',
+    exportedName: 'Public',
+  },
+  {
+    name: 'default class heritage',
+    code: 'const Hidden = class {}; export default class extends Hidden {}',
+    fragment: 'class extends Hidden',
+    exportedName: 'default',
+  },
+  {
+    name: 'inline implements',
+    code: 'export class Public implements Hidden { x = 1 }',
+    fragment: 'class Public implements Hidden',
+    exportedName: 'Public',
+  },
+  {
+    name: 'qualified heritage',
+    code: 'namespace HiddenNamespace { export interface Base { x: number } } interface Public extends HiddenNamespace.Base {} export { Public }',
+    fragment: 'interface Public extends HiddenNamespace.Base',
+    exportedName: 'Public',
+    hiddenName: 'HiddenNamespace',
+  },
+]
+
+/** These signatures deliberately omit the hidden name from their public types. */
+const validEmits = [
+  {
+    name: 'property access',
+    code: 'const value = ({} as Hidden).x; export { value }',
+    fragment: 'const value: number',
+  },
+  {
+    name: 'property access default',
+    code: 'const value = ({} as Hidden).x; export default value',
+    fragment: 'const value: number',
+  },
+  {
+    name: 'function implementation',
+    code: 'export function f(x: string): string; export function f(x: string | Hidden): string { return "" }',
+    fragment: 'function f(x: string): string',
+  },
+  {
+    name: 'method implementation',
+    code: 'class C { m(x: string): string; m(x: string | Hidden): string { return "" } } export { C }',
+    fragment: 'm(x: string): string',
+  },
+  {
+    name: 'mapped shadow',
+    code: 'declare function Key(): void; export type Public<T> = { [Key in keyof T]: Key }',
+    fragment: '[Key in keyof T]: Key',
+  },
+  {
+    name: 'infer shadow',
+    code: 'declare function Key(): void; export type Public<T> = T extends Promise<infer Key> ? Key : never',
+    fragment: 'infer Key',
+  },
+  {
+    name: 'inline method implementation',
+    code: 'export class C { m(x: string): string; m(x: string | Hidden): string { return "" } }',
+    fragment: 'm(x: string): string',
+  },
+  {
+    name: 'local function implementation',
+    code: 'function f(x: string): string; function f(x: string | Hidden): string { return "" } export { f }',
+    fragment: 'function f(x: string): string',
+  },
+  {
+    name: 'default function implementation',
+    code: 'export default function f(x: string): string; export default function f(x: string | Hidden): string { return "" }',
+    fragment: 'function f(x: string): string',
+  },
+  {
+    name: 'binding sibling',
+    code: 'const { item, other }: { item: number; other: Hidden } = { item: 1, other: { x: 1 } }; export { item }',
+    fragment: 'const item: number',
+  },
+  {
+    name: 'inferred binding sibling',
+    code: 'const { item, other } = { item: 1, other: {} as Hidden }; export { item }',
+    fragment: 'const item: number',
+  },
+  {
+    name: 'binding from named type',
+    code: 'interface Container { item: number; other: Hidden } declare const container: Container; const { item }: Container = container; export { item }',
+    fragment: 'const item: number',
+  },
 ]
 
 describe('forgotten-export export forms', () => {
@@ -117,7 +236,7 @@ describe('forgotten-export export forms', () => {
   })
   it('emits each expected public signature', () => {
     const sources = new Map(
-      cases.map(({ name, code }) => [
+      [...cases, ...validEmits].map(({ name, code }) => [
         `${name}.ts`,
         `interface Hidden { x: number }\n${code}`,
       ]),
@@ -157,8 +276,12 @@ describe('forgotten-export export forms', () => {
     })
     expect(ts.getPreEmitDiagnostics(program)).toEqual([])
     expect(program.emit().emitSkipped).toBe(false)
-    for (const { name, fragment } of cases)
+    for (const { name, fragment } of [...cases, ...validEmits])
       expect(declarations.get(`${name}.d.ts`), name).toContain(fragment)
+    for (const { name } of validEmits)
+      expect(declarations.get(`${name}.d.ts`), name).not.toMatch(
+        /(?:value|x):.*Hidden/,
+      )
   })
 
   const tester = new RuleTester({
@@ -169,6 +292,16 @@ describe('forgotten-export export forms', () => {
   })
   tester.run('export forms', forgottenExport, {
     valid: [
+      'interface Hidden { x: number } const { item = {} as Hidden }: { item?: number } = {}; export { item }',
+      'interface Hidden { x: number } const { ...item }: { other: Hidden } = { other: { x: 1 } }; export { item }',
+      'interface Hidden { x: number } const key = "item"; const { [key]: item }: { item: Hidden } = { item: { x: 1 } }; export { item }',
+      'interface Hidden { x: number } const [item = {} as Hidden]: [number?] = []; export default item',
+      'interface Hidden { x: number } class C { "m"(x: string): string; "m"(x: string | Hidden): string { return "" } } export { C }',
+      'interface Hidden { x: number } const [first, ...item]: [number, Hidden] = [1, { x: 1 }]; export { item }',
+      'interface Hidden { x: number } const { item }: { item: number; other: Hidden } = { item: 1, other: { x: 1 } }; export default item',
+      ...validEmits.map(
+        ({ code }) => `interface Hidden { x: number }\n${code}`,
+      ),
       'interface Hidden { x: number } function local(x: Hidden): void {}',
       'interface Hidden { x: number } function local(x: Hidden): void {} export { local } from "./other"',
       'interface Hidden { x: number } export * from "./other"',
@@ -187,12 +320,12 @@ describe('forgotten-export export forms', () => {
       'interface Hidden { x: number } const h: Hidden = { x: 1 }; const local = { ...h }; export { local }',
       'type Hidden = string & { x: number }; function local(x: string): string; function local(x: unknown) { return x as Hidden } export { local }',
     ],
-    invalid: cases.map(({ code, exportedName }) => ({
+    invalid: cases.map(({ code, exportedName, hiddenName }) => ({
       code: `interface Hidden { x: number }\n${code}`,
       errors: [
         {
           messageId: 'forgottenExport',
-          data: { name: 'Hidden', exportedName },
+          data: { name: hiddenName ?? 'Hidden', exportedName },
         },
       ],
     })),
