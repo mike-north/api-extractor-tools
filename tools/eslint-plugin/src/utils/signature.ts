@@ -29,10 +29,7 @@ function isConstAssertion(
 
 /** Unwrap only constructs that preserve the expression's own inferred type. */
 function transparentExpression(n: TSESTree.Node): TSESTree.Node {
-  if (
-    n.type === AST_NODE_TYPES.TSSatisfiesExpression ||
-    n.type === AST_NODE_TYPES.TSNonNullExpression
-  )
+  if (n.type === AST_NODE_TYPES.TSSatisfiesExpression)
     return transparentExpression(n.expression)
   if (
     (n.type === AST_NODE_TYPES.TSAsExpression ||
@@ -51,7 +48,8 @@ function literalValue(
   if (n.type === AST_NODE_TYPES.TemplateLiteral && n.expressions.length === 0)
     return { truthy: Boolean(n.quasis[0]?.value.cooked), nullish: false }
   if (n.type !== AST_NODE_TYPES.Literal) return undefined
-  if ('regex' in n) return { truthy: true, nullish: false }
+  // RegExp's declared type depends on the configured library.
+  if ('regex' in n) return undefined
   if ('bigint' in n) return { truthy: BigInt(n.bigint) !== 0n, nullish: false }
   return { truthy: Boolean(n.value), nullish: n.value === null }
 }

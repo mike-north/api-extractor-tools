@@ -143,10 +143,24 @@ const expressionCases: {
     referencesHidden: true,
   },
   {
-    name: 'regex short circuit',
+    name: 'preserves origin/main: regex short circuit',
     expression: '/re/ || (x as Hidden)',
     referencesHidden: false,
+    reportsHidden: true,
     diagnosticCodes: [2872],
+  },
+  {
+    name: 'preserves origin/main: non-null assertion on true',
+    expression: 'true! || (x as Hidden)',
+    referencesHidden: false,
+    reportsHidden: true,
+  },
+  {
+    name: 'preserves origin/main: non-null assertion on null',
+    expression: 'null! || (x as Hidden)',
+    referencesHidden: false,
+    reportsHidden: true,
+    diagnosticCodes: [2873],
   },
   {
     name: 'empty template short circuit',
@@ -177,7 +191,6 @@ const expressionCases: {
     '1n',
     '(true as const)',
     '(true satisfies boolean)',
-    'true!',
   ].map((left) => ({
     name: `truthy ${left}`,
     expression: `${left} || (x as Hidden)`,
@@ -393,7 +406,7 @@ describe('forgotten-export', () => {
       [
         'truthy true',
         'truthy (true satisfies boolean)',
-        'truthy true!',
+        'preserves origin/main: non-null assertion on true',
       ].includes(name),
     )
     const program = expressionProgram({
