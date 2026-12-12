@@ -7,6 +7,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { forgottenExport } from '../../src/rules/forgotten-export'
+import { normalizeFixturePath } from '../utils/normalize-fixture-path'
 
 RuleTester.afterAll = afterAll
 RuleTester.describe = describe
@@ -249,18 +250,38 @@ export function${'generator' in fixture ? '*' : ''} make() { ${'setup' in fixtur
 ${'generator' in fixture ? 'yield' : 'return'} ${expression}; }`,
 }))
 
-/** Match the forward-slash paths TypeScript supplies to compiler hosts. */
-function normalizeFixturePath(fileName: string): string {
-  return fileName.replace(/\\/g, '/')
-}
+/** Equivalent public signatures must receive the same short-circuit analysis. */
+const exportFormCases = ['false &&', 'true &&'].flatMap((operator) =>
+  (
+    [
+      ['inline', 'export function D() { return EXPRESSION }'],
+      ['list', 'function D() { return EXPRESSION } export { D }'],
+      ['alias', 'function D() { return EXPRESSION } export { D as Alias }'],
+      [
+        'default binding',
+        'function D() { return EXPRESSION } export default D',
+      ],
+      [
+        'default declaration',
+        'export default function D() { return EXPRESSION }',
+      ],
+    ] as const
+  ).map(([form, declaration]) => ({
+    name: `${operator} ${form}`,
+    code: `interface Hidden { x: number } declare const x: Hidden; ${declaration.replace('EXPRESSION', `${operator} (x as Hidden)`)}`,
+    reportsHidden: operator === 'true &&',
+  })),
+)
 
 /** Programs give the parser the compiler options for each in-memory fixture. */
 function expressionProgram(options: ts.CompilerOptions): ts.Program {
   const sources = new Map(
-    [...expressionCases, ...constAssertionCases].map(({ name, code }) => [
-      normalizeFixturePath(path.resolve(`${name}.ts`)),
-      code,
-    ]),
+    [...expressionCases, ...constAssertionCases, ...exportFormCases].map(
+      ({ name, code }) => [
+        normalizeFixturePath(path.resolve(`${name}.ts`)),
+        code,
+      ],
+    ),
   )
   const host = ts.createCompilerHost(options)
   return ts.createProgram([...sources.keys()], options, {
@@ -289,8 +310,35 @@ describe('forgotten-export', () => {
     expect(normalizeFixturePath('C:\\fixtures\\example.ts')).toBe(
       'C:/fixtures/example.ts',
     )
+    expect(normalizeFixturePath('C:/fixtures/example.ts')).toBe(
+      normalizeFixturePath('C:\\fixtures\\example.ts'),
+    )
   })
   const strictProgram = expressionProgram({ strict: true })
+  ruleTester.run('strict short-circuit export form parity', forgottenExport, {
+    valid: exportFormCases
+      .filter((fixture) => !fixture.reportsHidden)
+      .map(({ name, code }) => ({
+        name,
+        code,
+        filename: path.resolve(`${name}.ts`),
+        languageOptions: { parserOptions: { programs: [strictProgram] } },
+      })),
+    invalid: exportFormCases
+      .filter((fixture) => fixture.reportsHidden)
+      .map(({ name, code }) => ({
+        name,
+        code,
+        filename: path.resolve(`${name}.ts`),
+        languageOptions: { parserOptions: { programs: [strictProgram] } },
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'D' },
+          },
+        ],
+      })),
+  })
   it('checks the emitted return types of const assertion fixtures', () => {
     // Each fixture is its own module in one program so the compiler loads its
     // standard library once. Both the fixture sources and declarations stay in memory.
