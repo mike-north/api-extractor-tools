@@ -103,15 +103,37 @@ describe('forgotten-export export forms', () => {
     }
   })
 
-  it('does not treat namespace exports or re-exports as module exports', () => {
+  it('preserves inline exported-name collection and does not resolve re-exports', () => {
     const code = `${prelude} namespace N { export interface Hidden {} } export function D(x: Hidden): void {}`
-    expect(diagnostics(code)).toHaveLength(1)
+    expect(diagnostics(code)).toEqual([])
     expect(
       diagnostics(
         `${prelude} function D(x: Hidden): void {} export { D } from './other'`,
       ),
     ).toEqual([])
   })
+
+  it.each(['', 'export type Public = Hidden'])(
+    'preserves nested exported names for inline and indirect namespaces: %s',
+    (publicType) => {
+      const prefix = 'interface Hidden {}'
+      const declaration =
+        'namespace N { export const value = 1; export interface Hidden {}; export type D = Hidden }'
+      const inline = diagnostics(
+        `${prefix} export ${declaration} ${publicType}`,
+      )
+      expect(inline).toEqual([])
+      for (const suffix of [
+        'export { N }',
+        'export { N as Alias }',
+        'export default N',
+      ]) {
+        expect(
+          diagnostics(`${prefix} ${declaration} ${suffix}; ${publicType}`),
+        ).toEqual(inline)
+      }
+    },
+  )
 
   it('reports once when a declaration has several exports', () => {
     expect(

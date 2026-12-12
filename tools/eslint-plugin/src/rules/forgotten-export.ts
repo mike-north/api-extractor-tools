@@ -81,18 +81,25 @@ export const forgottenExport = createRule<
       { node: TSESTree.Node; exportedName: string }
     >()
 
-    /**
-     * Collects all exported symbol names.
-     */
+    /** Preserve the baseline's name-based exported set, including nested exports. */
     function collectExportedSymbols(
       node: TSESTree.ExportNamedDeclaration | TSESTree.ExportDefaultDeclaration,
     ): void {
       if (node.type === AST_NODE_TYPES.ExportNamedDeclaration) {
         // export { foo, bar }
-        if (!node.source && node.specifiers) {
+        if (node.specifiers) {
           for (const specifier of node.specifiers) {
             if (specifier.type === AST_NODE_TYPES.ExportSpecifier) {
-              localExports.add(specifier.local.name)
+              if (specifier.exported.type === AST_NODE_TYPES.Identifier) {
+                exportedSymbols.add(specifier.exported.name)
+              }
+              if (
+                !node.source &&
+                node.parent.type === AST_NODE_TYPES.Program &&
+                specifier.local.type === AST_NODE_TYPES.Identifier
+              ) {
+                localExports.add(specifier.local.name)
+              }
             }
           }
         }
@@ -245,8 +252,7 @@ export const forgottenExport = createRule<
 
     return {
       ExportNamedDeclaration(node): void {
-        if (node.parent.type === AST_NODE_TYPES.Program)
-          collectExportedSymbols(node)
+        collectExportedSymbols(node)
 
         // If this is an export with a declaration, check for type references
         if (node.declaration) {
