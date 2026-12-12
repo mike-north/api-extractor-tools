@@ -6,14 +6,33 @@ import { describe, expect, it } from 'vitest'
 import { forgottenExport } from '../../src/rules/forgotten-export'
 
 /** Compare semantic diagnostics, since export syntax moves source locations. */
-function diagnostics(code: string): string[] {
+function diagnostics(code: string, strict = false): string[] {
   const linter = new Linter()
+  const filename = `${process.cwd()}/fixture.ts`
+  const options: ts.CompilerOptions = { strict: true, noLib: true }
+  const host = ts.createCompilerHost(options)
+  const original = host.getSourceFile.bind(host)
+  host.getSourceFile = (name, version, onError, create) =>
+    name === filename
+      ? ts.createSourceFile(name, code, version)
+      : original(name, version, onError, create)
+  const program = strict
+    ? ts.createProgram([filename], options, host)
+    : undefined
   return linter
-    .verify(code, {
-      languageOptions: { parser },
-      plugins: { test: { rules: { 'forgotten-export': forgottenExport } } },
-      rules: { 'test/forgotten-export': 'error' },
-    } as unknown as Linter.Config)
+    .verify(
+      code,
+      {
+        files: ['**/*.ts'],
+        languageOptions: {
+          parser,
+          parserOptions: program ? { programs: [program] } : {},
+        },
+        plugins: { test: { rules: { 'forgotten-export': forgottenExport } } },
+        rules: { 'test/forgotten-export': 'error' },
+      } as unknown as Linter.Config,
+      { filename },
+    )
     .map((message) => message.message)
 }
 
@@ -552,13 +571,65 @@ describe('forgotten-export export forms', () => {
     )
   })
 
-  it('keeps declaration order and the inline name when exporting multiple declarators', () => {
+  it('keeps declaration order and each inline name when exporting multiple declarators', () => {
     const prefix = 'interface First {} interface Second {} '
     const declaration = 'const A: First = {}, B: Second = {}'
     expect(diagnostics(`${prefix}${declaration}; export { B, A }`)).toEqual(
-      diagnostics(`${prefix}export ${declaration}`),
+      diagnostics(
+        `${prefix}export const A: First = {}; export const B: Second = {}`,
+      ),
     )
   })
+
+  it.each([false, true])(
+    'matches split inline declarators with strict program %s',
+    (strict) => {
+      const prefix = 'interface Hidden {} '
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "api".',
+      ]
+      const inline = `${prefix}export const first = 0; export const api: Hidden = {}`
+      expect(diagnostics(inline, strict)).toEqual(expected)
+      for (const suffix of [
+        'export { first, api }',
+        'export { api as Alias, first }',
+        'export { first }; export default api',
+      ]) {
+        expect(
+          diagnostics(
+            `${prefix}const first = 0, api: Hidden = {}; ${suffix}`,
+            strict,
+          ),
+        ).toEqual(expected)
+      }
+    },
+  )
+
+  it.each([false, true])(
+    'preserves nested export traversal order with strict program %s',
+    (strict) => {
+      const prefix = 'interface Hidden {} '
+      const first = 'const a = () => { namespace N { export type T = Hidden } }'
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "T".',
+      ]
+      expect(
+        diagnostics(`${prefix}${first}; export const api: Hidden = {}`, strict),
+      ).toEqual(expected)
+      for (const suffix of [
+        'export { api }',
+        'export { api as Alias }',
+        'export default api',
+      ]) {
+        expect(
+          diagnostics(
+            `${prefix}const a = () => { namespace N { export type T = Hidden } }, api: Hidden = {}; ${suffix}`,
+            strict,
+          ),
+        ).toEqual(expected)
+      }
+    },
+  )
 
   it.each(['export { D }', 'export { D as Alias }', 'export default D'])(
     'does not export a sibling destructured binding through %s',

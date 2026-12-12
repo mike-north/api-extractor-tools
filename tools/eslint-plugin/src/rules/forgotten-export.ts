@@ -82,8 +82,9 @@ export const forgottenExport = createRule<
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
-    // Associate each exported binding's signature with its traversal boundary.
-    const indirectSignatures = new Map<TSESTree.Node, Set<TSESTree.Node>>()
+    // Visit indirect signatures at their own traversal position, preserving
+    // the order in which split inline exports encounter nested exports.
+    const indirectSignatures = new Set<TSESTree.Node>()
     const referencedSymbols = new Map<
       string,
       { node: TSESTree.Node; exportedName: string }
@@ -293,10 +294,7 @@ export const forgottenExport = createRule<
               ? declaration.parent
               : declaration
           if (!isTopLevel(boundary)) return
-          const signatures =
-            indirectSignatures.get(boundary) ?? new Set<TSESTree.Node>()
-          signatures.add(declaration)
-          indirectSignatures.set(boundary, signatures)
+          indirectSignatures.add(declaration)
         }
         for (const name of localExports) {
           for (const declaration of dottedNamespaces.get(name) ?? [])
@@ -317,16 +315,14 @@ export const forgottenExport = createRule<
 
       '*': (node: TSESTree.Node): void => {
         // Inline named exports are already walked at their export wrapper.
-        if (node.parent?.type === AST_NODE_TYPES.ExportNamedDeclaration) return
-        // Export specifier order must not reorder declarators in a statement.
-        const declarations = [...(indirectSignatures.get(node) ?? [])].sort(
-          (a, b) => a.range[0] - b.range[0],
+        if (
+          node.parent?.type === AST_NODE_TYPES.ExportNamedDeclaration ||
+          (node.type === AST_NODE_TYPES.VariableDeclarator &&
+            node.parent.parent?.type === AST_NODE_TYPES.ExportNamedDeclaration)
         )
-        // An inline variable statement attributes every declarator to its first.
-        const name = declarations[0] && signatureName(declarations[0])
-        for (const declaration of declarations) {
-          collectTypeReferences(declaration, name ?? '<unknown>')
-        }
+          return
+        if (indirectSignatures.has(node))
+          collectTypeReferences(node, signatureName(node))
       },
 
       ExportNamedDeclaration(node): void {
