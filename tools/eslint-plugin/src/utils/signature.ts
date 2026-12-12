@@ -48,90 +48,12 @@ function literalValue(
   n: TSESTree.Node,
 ): { truthy: boolean; nullish: boolean } | undefined {
   n = transparentExpression(n)
+  if (n.type === AST_NODE_TYPES.TemplateLiteral && n.expressions.length === 0)
+    return { truthy: Boolean(n.quasis[0]?.value.cooked), nullish: false }
   if (n.type !== AST_NODE_TYPES.Literal) return undefined
   if ('regex' in n) return { truthy: true, nullish: false }
   if ('bigint' in n) return { truthy: BigInt(n.bigint) !== 0n, nullish: false }
   return { truthy: Boolean(n.value), nullish: n.value === null }
-}
-
-/** Walk visible object members in overwrite order, retaining the old treatment of opaque members. */
-function objectTypeParts(
-  object: TSESTree.ObjectExpression,
-  fromSpread = false,
-): TSESTree.Node[] {
-  const seen = new Set<string>()
-  const parts: TSESTree.Node[] = []
-  let opaque = false
-  function visit(node: TSESTree.ObjectExpression, inSpread: boolean): void {
-    for (const member of [...node.properties].reverse()) {
-      if (member.type === AST_NODE_TYPES.SpreadElement) {
-        const arg = transparentExpression(member.argument)
-        if (arg.type === AST_NODE_TYPES.ObjectExpression) visit(arg, true)
-        else {
-          // An opaque spread may create a separate intersection in emit, so
-          // later keys cannot prove earlier members were overwritten.
-          seen.clear()
-          opaque = true
-        }
-        continue
-      }
-      const key = member.key
-      const staticKey =
-        !member.computed && key.type === AST_NODE_TYPES.Identifier
-          ? key.name
-          : !member.computed &&
-              key.type === AST_NODE_TYPES.Literal &&
-              (typeof key.value === 'string' || typeof key.value === 'number')
-            ? String(key.value)
-            : undefined
-      // Spreading a setter reads its getter, or produces undefined if absent.
-      // A paired getter in this literal is visited separately.
-      if (inSpread && member.kind === 'set') {
-        const paired = node.properties.some(
-          (p) =>
-            p.type === AST_NODE_TYPES.Property &&
-            p.kind === 'get' &&
-            !p.computed &&
-            staticKey !== undefined &&
-            ((p.key.type === AST_NODE_TYPES.Identifier &&
-              p.key.name === staticKey) ||
-              (p.key.type === AST_NODE_TYPES.Literal &&
-                String(p.key.value) === staticKey)),
-        )
-        if (!paired && staticKey !== undefined) seen.add(staticKey)
-        if (staticKey === undefined) {
-          seen.clear()
-          opaque = true
-        }
-        continue
-      }
-      if (staticKey === undefined) {
-        if (!inSpread) parts.push(...getTypeDecidingParts(member.value))
-        seen.clear()
-        opaque = true
-      } else {
-        if (!seen.has(staticKey) && (!opaque || !inSpread)) {
-          if (
-            inSpread &&
-            member.kind === 'get' &&
-            member.value.type === AST_NODE_TYPES.FunctionExpression
-          ) {
-            const getter = member.value
-            parts.push(
-              ...(getter.returnType
-                ? [getter.returnType]
-                : getReturnedTypeParts(getter.body, true)),
-            )
-          } else {
-            parts.push(...getTypeDecidingParts(member.value, inSpread))
-          }
-        }
-        seen.add(staticKey)
-      }
-    }
-  }
-  visit(object, fromSpread)
-  return parts
 }
 
 /**
@@ -166,68 +88,68 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
  * arguments, callbacks passed to calls, and operands of operators whose
  * result type does not depend on them are left out.
  */
-function getTypeDecidingParts(
-  e: TSESTree.Node,
-  fromSpread = false,
-): TSESTree.Node[] {
+function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
   switch (e.type) {
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
+      const { typeAnnotation } = e
       // A bare `const` type reference preserves the operand's type dependencies.
       // When the reference has type arguments, walk the asserted type as usual.
-      if (isConstAssertion(e)) {
-        return getTypeDecidingParts(e.expression, fromSpread)
+      if (
+        typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
+        typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
+        typeAnnotation.typeName.name === 'const' &&
+        typeAnnotation.typeArguments === undefined
+      ) {
+        return getTypeDecidingParts(e.expression)
       }
-      return [e.typeAnnotation]
+      return [typeAnnotation]
     }
     case AST_NODE_TYPES.TSSatisfiesExpression:
     case AST_NODE_TYPES.TSNonNullExpression:
-      return getTypeDecidingParts(e.expression, fromSpread)
+      return getTypeDecidingParts(e.expression)
     case AST_NODE_TYPES.AwaitExpression:
-      return getTypeDecidingParts(e.argument, fromSpread)
+      return getTypeDecidingParts(e.argument)
     case AST_NODE_TYPES.SpreadElement:
       // Array spread keeps the element type.
-      return getTypeDecidingParts(e.argument, fromSpread)
+      return getTypeDecidingParts(e.argument)
     case AST_NODE_TYPES.ConditionalExpression:
       return [
-        ...getTypeDecidingParts(e.consequent, fromSpread),
-        ...getTypeDecidingParts(e.alternate, fromSpread),
+        ...getTypeDecidingParts(e.consequent),
+        ...getTypeDecidingParts(e.alternate),
       ]
     case AST_NODE_TYPES.LogicalExpression: {
       const literal = literalValue(e.left)
-      const stops =
-        literal &&
-        ((e.operator === '&&' && !literal.truthy) ||
+      if (literal) {
+        const stops =
+          (e.operator === '&&' && !literal.truthy) ||
           (e.operator === '||' && literal.truthy) ||
-          (e.operator === '??' && !literal.nullish))
-      return stops
-        ? getTypeDecidingParts(e.left, fromSpread)
-        : [
-            ...getTypeDecidingParts(e.left, fromSpread),
-            ...getTypeDecidingParts(e.right, fromSpread),
-          ]
+          (e.operator === '??' && !literal.nullish)
+        return getTypeDecidingParts(stops ? e.left : e.right)
+      }
+      return [...getTypeDecidingParts(e.left), ...getTypeDecidingParts(e.right)]
     }
     case AST_NODE_TYPES.SequenceExpression: {
       const last = e.expressions[e.expressions.length - 1]
-      return last ? getTypeDecidingParts(last, fromSpread) : []
+      return last ? getTypeDecidingParts(last) : []
     }
     case AST_NODE_TYPES.ArrayExpression:
-      return e.elements.flatMap((el) =>
-        el ? getTypeDecidingParts(el, fromSpread) : [],
-      )
+      return e.elements.flatMap((el) => (el ? getTypeDecidingParts(el) : []))
     case AST_NODE_TYPES.ObjectExpression:
-      return objectTypeParts(e, fromSpread)
+      // Object spread is flattened into the literal's members, so the
+      // spread type's name does not survive.
+      return e.properties.flatMap((p) =>
+        p.type === AST_NODE_TYPES.Property ? getTypeDecidingParts(p.value) : [],
+      )
     case AST_NODE_TYPES.NewExpression:
     case AST_NODE_TYPES.CallExpression:
       // Explicit type arguments usually flow into the result type.
-      return !fromSpread && e.typeArguments ? [e.typeArguments] : []
+      return e.typeArguments ? [e.typeArguments] : []
     case AST_NODE_TYPES.FunctionExpression:
     case AST_NODE_TYPES.ArrowFunctionExpression:
     case AST_NODE_TYPES.ClassExpression:
       // Their signatures are walked like any other declaration.
-      // In an inline spread, the ordinary signature walk can report type
-      // arguments that do not survive inference. Leave those members opaque.
-      return fromSpread ? [] : [e]
+      return [e]
     default:
       return []
   }
@@ -237,10 +159,7 @@ function getTypeDecidingParts(
  * The type-deciding parts of what a function body returns or yields, not
  * counting nested functions.
  */
-function getReturnedTypeParts(
-  body: TSESTree.Node,
-  fromSpread = false,
-): TSESTree.Node[] {
+function getReturnedTypeParts(body: TSESTree.Node): TSESTree.Node[] {
   const found: TSESTree.Node[] = []
   function visit(n: TSESTree.Node): void {
     if (isFunction(n)) return
@@ -249,7 +168,7 @@ function getReturnedTypeParts(
         n.type === AST_NODE_TYPES.YieldExpression) &&
       n.argument
     ) {
-      found.push(...getTypeDecidingParts(n.argument, fromSpread))
+      found.push(...getTypeDecidingParts(n.argument))
     }
     for (const [key, value] of Object.entries(n)) {
       if (key === 'parent') continue
@@ -264,7 +183,7 @@ function getReturnedTypeParts(
     for (const statement of body.body) visit(statement)
   } else {
     // An arrow function's expression body is its return value.
-    found.push(...getTypeDecidingParts(body, fromSpread))
+    found.push(...getTypeDecidingParts(body))
   }
   return found
 }

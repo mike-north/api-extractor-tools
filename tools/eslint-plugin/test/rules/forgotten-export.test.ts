@@ -108,23 +108,38 @@ const expressionCases: {
   diagnosticCodes?: number[]
 }[] = [
   {
-    name: 'shadowed undefined',
+    name: 'preserves origin/main: shadowed undefined',
     expression: 'undefined && (x as Hidden)',
     setup: 'const undefined = true;',
     referencesHidden: true,
   },
   {
-    name: 'generic spread interrupts overwrite',
-    expression: '{ value: x as Hidden, ...t, ...{ value: 0 } }',
-    referencesHidden: true,
-    diagnosticCodes: [2783],
-  },
-  {
-    name: 'computed key interrupts overwrite',
-    expression: '{ value: x as Hidden, [key]: 1, ...{ value: 0 } }',
+    name: 'preserves origin/main: undefined identifier',
+    expression: 'undefined && (x as Hidden)',
     referencesHidden: false,
     reportsHidden: true,
-    diagnosticCodes: [2783],
+    diagnosticCodes: [2873],
+  },
+  {
+    name: 'preserves origin/main: selected right operand',
+    expression: 'true && (x as Hidden)',
+    referencesHidden: true,
+  },
+  {
+    name: 'preserves origin/main: falsy left selects right',
+    expression: 'false || (x as Hidden)',
+    referencesHidden: true,
+  },
+  {
+    name: 'preserves origin/main: null selects right',
+    expression: 'null ?? (x as Hidden)',
+    referencesHidden: true,
+    diagnosticCodes: [2871],
+  },
+  {
+    name: 'preserves origin/main: template with substitution',
+    expression: '`${x}` || (x as Hidden)',
+    referencesHidden: true,
   },
   {
     name: 'regex short circuit',
@@ -133,95 +148,22 @@ const expressionCases: {
     diagnosticCodes: [2872],
   },
   {
-    name: 'inline spread',
-    expression: '{ ...{ value: x as Hidden } }',
-    referencesHidden: true,
-  },
-  {
-    name: 'nested inline spreads',
-    expression: '{ ...{ ...{ value: x as Hidden } } }',
-    referencesHidden: true,
-  },
-  {
-    name: 'wrapped spread',
-    expression: '{ ...(({ value: x as Hidden } as const) satisfies object)! }',
-    referencesHidden: true,
-  },
-  {
-    name: 'spread after same key',
-    expression: '{ value: 0, ...{ value: x as Hidden } }',
-    referencesHidden: true,
-    diagnosticCodes: [2783],
-  },
-  {
-    name: 'distinct keys',
-    expression: '{ ...{ value: x as Hidden }, other: 0 }',
-    referencesHidden: true,
-  },
-  {
-    name: 'getter and setter',
-    expression:
-      '{ ...{ get value() { return x as Hidden }, set value(v: Hidden) {} } }',
-    referencesHidden: true,
-  },
-  {
-    name: 'setter only',
-    expression: '{ ...{ set value(v: Hidden) {} } }',
+    name: 'empty template short circuit',
+    expression: '`` && (x as Hidden)',
     referencesHidden: false,
+    diagnosticCodes: [2873],
   },
   {
-    name: 'call type argument in spread',
-    expression: '{ ...{ value: discard<Hidden>() } }',
+    name: 'nonempty template short circuit',
+    expression: '`live` || (x as Hidden)',
     referencesHidden: false,
+    diagnosticCodes: [2872],
   },
-  {
-    name: 'call type argument in function in spread',
-    expression: '{ ...{ value: () => discard<Hidden>() } }',
-    referencesHidden: false,
-  },
-  {
-    name: 'overwritten property',
-    expression: '{ ...{ value: x as Hidden }, value: 0 }',
-    referencesHidden: false,
-  },
-  {
-    name: 'overwritten by spread',
-    expression: '{ ...{ value: x as Hidden }, ...{ value: 0 } }',
-    referencesHidden: false,
-  },
-  {
-    name: 'numeric key overwrite',
-    expression: '{ ...{ 1: x as Hidden }, "1": 0 }',
-    referencesHidden: false,
-  },
-  {
-    name: 'unknown spread',
-    expression: '{ ...{ value: x as Hidden }, ...other }',
-    referencesHidden: false,
-  },
-  {
-    name: 'computed key',
-    expression: '{ ...{ value: x as Hidden }, [key]: 0 }',
-    referencesHidden: true,
-    reportsHidden: false,
-  },
-  {
-    name: 'asserted spread',
-    expression: '{ ...({} as { value: Hidden } & object) }',
-    referencesHidden: true,
-    reportsHidden: false,
-  },
-  {
-    name: 'identifier spread',
-    expression: '{ ...other }',
-    referencesHidden: false,
-  },
-  ...['false', '0', "''", 'null', 'undefined', '0n'].map((left) => ({
+  ...['false', '0', "''", 'null', '0n'].map((left) => ({
     name: `falsy ${left}`,
     expression: `${left} && (x as Hidden)`,
     referencesHidden: false,
-    ...(left === 'undefined' ? { reportsHidden: true } : {}),
-    ...(["''", 'null', 'undefined'].includes(left)
+    ...(["''", 'null'].includes(left)
       ? { diagnosticCodes: [2873] }
       : left === '0n'
         ? { diagnosticCodes: [2872] }
@@ -243,10 +185,7 @@ const expressionCases: {
   ...fixture,
   code: `interface Hidden { x: number }
 declare const x: Hidden;
-declare const other: { value: number };
-declare const key: string;
-declare function discard<T>(): number;
-export function make<T extends object>(t: T) { ${'setup' in fixture ? fixture.setup : ''} return ${expression}; }`,
+export function make() { ${'setup' in fixture ? fixture.setup : ''} return ${expression}; }`,
 }))
 
 describe('forgotten-export', () => {
@@ -338,7 +277,7 @@ describe('forgotten-export', () => {
     }
   })
 
-  ruleTester.run('logical expressions and object spreads', forgottenExport, {
+  ruleTester.run('literal short circuits', forgottenExport, {
     valid: expressionCases
       .filter(
         ({ referencesHidden, reportsHidden }) =>
