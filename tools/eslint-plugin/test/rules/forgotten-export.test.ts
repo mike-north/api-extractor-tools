@@ -2,6 +2,7 @@
 import { RuleTester } from '@typescript-eslint/rule-tester'
 import * as tseslintParser from '@typescript-eslint/parser'
 import ts from 'typescript'
+import { Linter } from 'eslint'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 
@@ -361,7 +362,6 @@ describe('forgotten-export', () => {
   for (const [label, options] of [
     ['without a program', undefined],
     ['without strict null checks', { strict: true, strictNullChecks: false }],
-    ['with default compiler options', {}],
   ] as const) {
     const program = options && expressionProgram(options)
     ruleTester.run(`literal short circuits ${label}`, forgottenExport, {
@@ -382,6 +382,69 @@ describe('forgotten-export', () => {
       })),
     })
   }
+
+  it.each([
+    ['compiler default', {}],
+    ['strict enabled', { strict: true }],
+    ['strict disabled', { strict: false }],
+    [
+      'strict null checks override strict',
+      { strict: true, strictNullChecks: false },
+    ],
+    [
+      'strict null checks override non-strict',
+      { strict: false, strictNullChecks: true },
+    ],
+    ['strict null checks explicitly enabled', { strictNullChecks: true }],
+    ['strict null checks explicitly disabled', { strictNullChecks: false }],
+  ])('matches declaration emit with %s', (_label, flags) => {
+    const fixture = expressionCases.find(({ name }) => name === 'truthy true')!
+    const filename = path.resolve(`${fixture.name}.ts`)
+    const program = expressionProgram({
+      ...flags,
+      declaration: true,
+      emitDeclarationOnly: true,
+      skipLibCheck: true,
+    })
+    const source = program.getSourceFile(filename)
+    expect(source).toBeDefined()
+    let declaration = ''
+    const emit = program.emit(source, (_name, content) => {
+      declaration = content
+    })
+    expect(emit.emitSkipped).toBe(false)
+    const declarationFile = ts.createSourceFile(
+      'output.d.ts',
+      declaration,
+      ts.ScriptTarget.Latest,
+    )
+    const fn = declarationFile.statements
+      .filter(ts.isFunctionDeclaration)
+      .find((node) => node.name?.text === 'make')
+    expect(fn?.type).toBeDefined()
+    const referencesHidden = /\bHidden\b/.test(
+      fn?.type?.getText(declarationFile) ?? '',
+    )
+    const linter = new Linter()
+    const messages = linter.verify(
+      fixture.code,
+      // The installed ESLint type declarations predate flat configuration.
+      {
+        files: ['**/*.ts'],
+        languageOptions: {
+          parser: tseslintParser,
+          parserOptions: { programs: [program] },
+        },
+        plugins: { test: { rules: { 'forgotten-export': forgottenExport } } },
+        rules: { 'test/forgotten-export': 'error' },
+      } as unknown as Linter.Config,
+      { filename },
+    )
+    expect(
+      messages.map(({ messageId }) => messageId),
+      JSON.stringify(messages),
+    ).toEqual(referencesHidden ? ['forgottenExport'] : [])
+  })
 
   ruleTester.run('explicit strict null checks', forgottenExport, {
     valid: expressionCases

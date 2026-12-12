@@ -64,18 +64,21 @@ export const forgottenExport = createRule<
   create(context) {
     const options = context.options[0] ?? {}
     const severity = options.severity ?? 'warning'
-    // Without a program, or with strict null checks disabled, both operands
-    // can contribute to the declaration even when a literal short-circuits.
-    const compilerOptions =
-      context.sourceCode.parserServices?.program?.getCompilerOptions()
-    const pruneLiteralShortCircuits =
-      compilerOptions !== undefined &&
-      (compilerOptions.strictNullChecks ?? compilerOptions.strict ?? false)
-
     // If severity is 'none', disable the rule
     if (severity === 'none') {
       return {}
     }
+
+    // The program's checker incorporates explicit options and the compiler's
+    // version-specific defaults. With strict null checks, undefined cannot be
+    // assigned to string. Without a program, conservatively check both sides.
+    const checker = context.sourceCode.parserServices?.program?.getTypeChecker()
+    const pruneLiteralShortCircuits =
+      checker !== undefined &&
+      !checker.isTypeAssignableTo(
+        checker.getUndefinedType(),
+        checker.getStringType(),
+      )
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
