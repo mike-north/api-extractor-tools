@@ -92,7 +92,6 @@ export const forgottenExport = createRule<
         if (!node.source && node.specifiers) {
           for (const specifier of node.specifiers) {
             if (specifier.type === AST_NODE_TYPES.ExportSpecifier) {
-              exportedSymbols.add(specifier.local.name)
               localExports.add(specifier.local.name)
             }
           }
@@ -181,6 +180,13 @@ export const forgottenExport = createRule<
       }
       if (node.type === AST_NODE_TYPES.VariableDeclaration) {
         for (const declarator of node.declarations) binding(declarator.id)
+      } else if (
+        node.type === AST_NODE_TYPES.TSModuleDeclaration &&
+        node.id.type === AST_NODE_TYPES.TSQualifiedName
+      ) {
+        let name = node.id.left
+        while (name.type === AST_NODE_TYPES.TSQualifiedName) name = name.left
+        if (name.type === AST_NODE_TYPES.Identifier) remember(name.name)
       } else if ('id' in node && node.id?.type === AST_NODE_TYPES.Identifier) {
         remember(node.id.name)
       }
@@ -239,8 +245,8 @@ export const forgottenExport = createRule<
 
     return {
       ExportNamedDeclaration(node): void {
-        if (node.parent.type !== AST_NODE_TYPES.Program) return
-        collectExportedSymbols(node)
+        if (node.parent.type === AST_NODE_TYPES.Program)
+          collectExportedSymbols(node)
 
         // If this is an export with a declaration, check for type references
         if (node.declaration) {
@@ -254,7 +260,6 @@ export const forgottenExport = createRule<
         const decl = node.declaration
         if (decl.type === AST_NODE_TYPES.Identifier) {
           localExports.add(decl.name)
-          exportedSymbols.add(decl.name)
         } else if (
           decl.type === AST_NODE_TYPES.FunctionDeclaration ||
           decl.type === AST_NODE_TYPES.TSDeclareFunction ||
@@ -299,7 +304,15 @@ export const forgottenExport = createRule<
 
       'Program:exit'(): void {
         for (const name of localExports) {
-          for (const declaration of declarations.get(name) ?? []) {
+          const candidates = declarations.get(name) ?? []
+          // A value declaration is the inline comparison when a separate type
+          // shares its name; that type is not made public by exporting the value.
+          const values = candidates.filter(
+            (declaration) =>
+              declaration.type !== AST_NODE_TYPES.TSInterfaceDeclaration &&
+              declaration.type !== AST_NODE_TYPES.TSTypeAliasDeclaration,
+          )
+          for (const declaration of values.length ? values : candidates) {
             signatures.add(declaration)
             // An inline variable export exposes every identifier in the same
             // declaration, which is also the walk's unit of comparison.
@@ -308,6 +321,11 @@ export const forgottenExport = createRule<
                 if (declarator.id.type === AST_NODE_TYPES.Identifier)
                   exportedSymbols.add(declarator.id.name)
               }
+            } else if (
+              'id' in declaration &&
+              declaration.id?.type === AST_NODE_TYPES.Identifier
+            ) {
+              exportedSymbols.add(declaration.id.name)
             }
           }
         }

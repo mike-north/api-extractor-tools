@@ -17,6 +17,32 @@ function diagnostics(code: string): string[] {
     .map((message) => message.message)
 }
 
+/** Compile a fixture to verify the declarations exposed to consumers. */
+function declarationOutput(source: string): string {
+  const options: ts.CompilerOptions = {
+    declaration: true,
+    emitDeclarationOnly: true,
+    noEmitOnError: true,
+    strict: true,
+    types: [],
+    skipLibCheck: true,
+  }
+  const host = ts.createCompilerHost(options)
+  const original = host.getSourceFile.bind(host)
+  host.getSourceFile = (name, version, onError, create) =>
+    name === 'fixture.ts'
+      ? ts.createSourceFile(name, source, version)
+      : original(name, version, onError, create)
+  let emitted = ''
+  host.writeFile = (_name, content) => {
+    emitted = content
+  }
+  const program = ts.createProgram(['fixture.ts'], options, host)
+  expect(ts.getPreEmitDiagnostics(program)).toEqual([])
+  expect(program.emit().emitSkipped).toBe(false)
+  return emitted
+}
+
 /** These declarations exercise both references found by the baseline and its limits. */
 const declarations = [
   'function D(x: Hidden): void {}',
@@ -90,9 +116,64 @@ describe('forgotten-export export forms', () => {
   it('reports once when a declaration has several exports', () => {
     expect(
       diagnostics(
-        `${prelude} export function D(x: Hidden): void {} export { D as alias }; export default D`,
+        `${prelude} function D(x: Hidden): void {} export { D as alias }; export default D`,
       ),
-    ).toEqual(diagnostics(`${prelude} export function D(x: Hidden): void {}`))
+    ).toEqual([
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+    ])
+  })
+
+  it('preserves inline namespace reference ordering', () => {
+    expect(
+      diagnostics(
+        'interface Hidden {} namespace N { export type T = Hidden } export type D = Hidden',
+      ),
+    ).toEqual([
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "T".',
+    ])
+  })
+
+  it('matches inline dotted namespace exports', () => {
+    const declaration = 'namespace D.Inner { export const value: Hidden = {} }'
+    const inline = diagnostics(`interface Hidden {} export ${declaration}`)
+    expect(inline).toEqual([
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "<unknown>".',
+    ])
+    for (const suffix of ['export { D as alias }', 'export default D']) {
+      expect(
+        diagnostics(`interface Hidden {} ${declaration} ${suffix}`),
+      ).toEqual(inline)
+    }
+  })
+
+  it('matches inline destructuring when a type shares its binding name', () => {
+    const declaration = 'const { D }: { D: D } = { D: {} }'
+    const inline = diagnostics(`interface D {} export ${declaration}`)
+    expect(inline).toEqual([
+      'The symbol "D" needs to be exported because it is referenced by the exported API "<unknown>".',
+    ])
+    for (const suffix of [
+      'export { D }',
+      'export { D as Alias }',
+      'export default D',
+    ]) {
+      expect(diagnostics(`interface D {} ${declaration}; ${suffix}`)).toEqual(
+        inline,
+      )
+    }
+  })
+
+  it('emits the referenced types in dotted namespace and destructuring exports', () => {
+    const dotted = declarationOutput(
+      'interface Hidden {} namespace D.Inner { export const value: Hidden = {} } export { D as alias }',
+    )
+    expect(dotted).toContain('namespace D.Inner')
+    expect(dotted).toContain('const value: Hidden;')
+    const binding = declarationOutput(
+      'interface D {} const { D }: { D: D } = { D: {} }; export default D',
+    )
+    expect(binding).toContain('declare const D: D;')
+    expect(binding).toContain('export default D;')
   })
 
   it('resolves exports before declarations and preserves inline diagnostic order', () => {
