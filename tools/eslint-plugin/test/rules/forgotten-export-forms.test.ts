@@ -257,11 +257,41 @@ describe('forgotten-export export forms', () => {
     expect(inline).toEqual([
       'The symbol "Hidden" needs to be exported because it is referenced by the exported API "<unknown>".',
     ])
-    for (const suffix of ['export { D as alias }', 'export default D']) {
+    for (const suffix of [
+      'export { D }',
+      'export { D as alias }',
+      'export default D',
+    ]) {
       expect(
         diagnostics(`interface Hidden {} ${declaration} ${suffix}`),
       ).toEqual(inline)
     }
+  })
+
+  it('includes dotted namespaces alongside merged scope definitions', () => {
+    const prefix = 'interface Hidden {} interface Other {}'
+    const declaration =
+      'namespace D.Inner.Deep { export const value: Hidden = {} }'
+    const ordinary = 'class D { value!: Other }'
+    const inline = diagnostics(
+      `${prefix} export ${ordinary} export ${declaration}`,
+    )
+    expect(inline).toEqual([
+      'The symbol "Other" needs to be exported because it is referenced by the exported API "D".',
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "<unknown>".',
+    ])
+    for (const suffix of [
+      'export { D }',
+      'export { D as Alias }',
+      'export default D',
+    ]) {
+      expect(
+        diagnostics(`${prefix} ${ordinary} ${declaration} ${suffix}`),
+      ).toEqual(inline)
+    }
+    expect(
+      diagnostics(`${prefix} export default ${ordinary} ${declaration}`),
+    ).toEqual(inline)
   })
 
   it('matches inline destructuring when a type shares its binding name', () => {
@@ -446,13 +476,48 @@ describe('forgotten-export export forms', () => {
     }
   })
 
-  it('uses the whole variable declaration for export and signature parity', () => {
-    const declaration = 'const D: Hidden = { x: 1 }, Hidden = 1'
-    const type = 'interface Hidden { x: number }\n'
-    expect(diagnostics(`${type}${declaration}; export { D }`)).toEqual(
-      diagnostics(`${type}export ${declaration}`),
+  it.each(['export { D }', 'export { D as Alias }', 'export default D'])(
+    'does not export a sibling declarator through %s',
+    (suffix) => {
+      const source = `interface Hidden {}\nconst D = 0, Hidden = 1;\n${suffix};\nexport type API = Hidden;`
+      const inline =
+        'interface Hidden {}\nexport const D = 0;\nconst Hidden = 1;\nexport type API = Hidden;'
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "API".',
+      ]
+      expect(diagnostics(inline)).toEqual(expected)
+      expect(diagnostics(source)).toEqual(expected)
+      expect(declarationOutput(source)).toBe(
+        `interface Hidden {\n}\ndeclare const D = 0, Hidden = 1;\n${suffix};\nexport type API = Hidden;\n`,
+      )
+    },
+  )
+
+  it('checks only the selected variable declarator signature', () => {
+    const source =
+      'interface Hidden {}\nconst D = 0, sibling: Hidden = {};\nexport { D };'
+    expect(diagnostics(source)).toEqual([])
+    expect(declarationOutput(source)).toBe(
+      'declare const D = 0;\nexport { D };\n',
     )
   })
+
+  it.each(['export { D }', 'export { D as Alias }', 'export default D'])(
+    'does not export a sibling destructured binding through %s',
+    (suffix) => {
+      const source = `interface Hidden {}\nconst obj = { D: 0, Hidden: 1 };\nconst { D, Hidden } = obj;\n${suffix};\nexport type API = Hidden;`
+      const inline =
+        'interface Hidden {}\nconst obj = { D: 0, Hidden: 1 };\nexport const D = obj.D;\nconst Hidden = obj.Hidden;\nexport type API = Hidden;'
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "API".',
+      ]
+      expect(diagnostics(inline)).toEqual(expected)
+      expect(diagnostics(source)).toEqual(expected)
+      expect(declarationOutput(source)).toBe(
+        `interface Hidden {\n}\ndeclare const D: number, Hidden: number;\n${suffix};\nexport type API = Hidden;\n`,
+      )
+    },
+  )
 
   it('emits the expected full declarations for exposed signatures', () => {
     const source =
