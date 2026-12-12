@@ -46,7 +46,7 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
  * arguments, callbacks passed to calls, and operands of operators whose
  * result type does not depend on them are left out.
  */
-export function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
+function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
   switch (e.type) {
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
