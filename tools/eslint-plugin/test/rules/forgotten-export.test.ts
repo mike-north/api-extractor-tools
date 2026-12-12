@@ -93,22 +93,141 @@ export function make() {
   },
 ]
 
+/** Expected references are derived from declaration emit, not the rule's walk. */
+const expressionCases: {
+  name: string
+  code: string
+  referencesHidden: boolean
+  reportsHidden?: boolean
+}[] = [
+  {
+    name: 'inline spread',
+    expression: '{ ...{ value: x as Hidden } }',
+    referencesHidden: true,
+  },
+  {
+    name: 'nested inline spreads',
+    expression: '{ ...{ ...{ value: x as Hidden } } }',
+    referencesHidden: true,
+  },
+  {
+    name: 'wrapped spread',
+    expression: '{ ...(({ value: x as Hidden } as const) satisfies object)! }',
+    referencesHidden: true,
+  },
+  {
+    name: 'spread after same key',
+    expression: '{ value: 0, ...{ value: x as Hidden } }',
+    referencesHidden: true,
+  },
+  {
+    name: 'distinct keys',
+    expression: '{ ...{ value: x as Hidden }, other: 0 }',
+    referencesHidden: true,
+  },
+  {
+    name: 'getter and setter',
+    expression:
+      '{ ...{ get value() { return x as Hidden }, set value(v: Hidden) {} } }',
+    referencesHidden: true,
+  },
+  {
+    name: 'setter only',
+    expression: '{ ...{ set value(v: Hidden) {} } }',
+    referencesHidden: false,
+  },
+  {
+    name: 'call type argument in spread',
+    expression: '{ ...{ value: discard<Hidden>() } }',
+    referencesHidden: false,
+  },
+  {
+    name: 'call type argument in function in spread',
+    expression: '{ ...{ value: () => discard<Hidden>() } }',
+    referencesHidden: false,
+  },
+  {
+    name: 'overwritten property',
+    expression: '{ ...{ value: x as Hidden }, value: 0 }',
+    referencesHidden: false,
+  },
+  {
+    name: 'overwritten by spread',
+    expression: '{ ...{ value: x as Hidden }, ...{ value: 0 } }',
+    referencesHidden: false,
+  },
+  {
+    name: 'numeric key overwrite',
+    expression: '{ ...{ 1: x as Hidden }, "1": 0 }',
+    referencesHidden: false,
+  },
+  {
+    name: 'unknown spread',
+    expression: '{ ...{ value: x as Hidden }, ...other }',
+    referencesHidden: false,
+  },
+  {
+    name: 'computed key',
+    expression: '{ ...{ value: x as Hidden }, [key]: 0 }',
+    referencesHidden: true,
+    reportsHidden: false,
+  },
+  {
+    name: 'asserted spread',
+    expression: '{ ...({} as { value: Hidden } & object) }',
+    referencesHidden: true,
+    reportsHidden: false,
+  },
+  {
+    name: 'identifier spread',
+    expression: '{ ...other }',
+    referencesHidden: false,
+  },
+  ...['false', '0', "''", 'null', 'undefined', '0n'].map((left) => ({
+    name: `falsy ${left}`,
+    expression: `${left} && (x as Hidden)`,
+    referencesHidden: false,
+  })),
+  ...['true', '1', "'yes'", '1n', '(true as const)'].map((left) => ({
+    name: `truthy ${left}`,
+    expression: `${left} || (x as Hidden)`,
+    referencesHidden: false,
+  })),
+  ...['false', '0', "''", '1n'].map((left) => ({
+    name: `non-nullish ${left}`,
+    expression: `${left} ?? (x as Hidden)`,
+    referencesHidden: false,
+  })),
+].map(({ expression, ...fixture }) => ({
+  ...fixture,
+  code: `interface Hidden { x: number }
+declare const x: Hidden;
+declare const other: { value: number };
+declare const key: string;
+declare function discard<T>(): number;
+export function make() { return ${expression}; }`,
+}))
+
 describe('forgotten-export', () => {
   it('checks the emitted return types of const assertion fixtures', () => {
     // Each fixture is its own module in one program so the compiler loads its
     // standard library once. Both the fixture sources and declarations stay in memory.
     const sources = new Map(
-      constAssertionCases.map(({ name, code }) => [`${name}.ts`, code]),
+      [...constAssertionCases, ...expressionCases].map(({ name, code }) => [
+        `${name}.ts`,
+        code,
+      ]),
     )
     const declarations = new Map<string, string>()
     const options: ts.CompilerOptions = {
       declaration: true,
       emitDeclarationOnly: true,
-      noEmitOnError: true,
+      noEmitOnError: false,
       strict: true,
       lib: ['lib.es5.d.ts'],
       types: [],
       skipLibCheck: true,
+      target: ts.ScriptTarget.ES2020,
     }
     const host = ts.createCompilerHost(options)
     const program = ts.createProgram([...sources.keys()], options, {
@@ -141,7 +260,10 @@ describe('forgotten-export', () => {
     ).toEqual([])
     expect(result.emitSkipped).toBe(false)
 
-    for (const { name, referencesHidden } of constAssertionCases) {
+    for (const { name, referencesHidden } of [
+      ...constAssertionCases,
+      ...expressionCases,
+    ]) {
       const fileName = `${name}.d.ts`
       const declaration = declarations.get(fileName)
       expect(declaration, name).toBeDefined()
@@ -165,6 +287,30 @@ describe('forgotten-export', () => {
       expect(returnType, name).toBeDefined()
       expect(/\bHidden\b/.test(returnType ?? ''), name).toBe(referencesHidden)
     }
+  })
+
+  ruleTester.run('logical expressions and object spreads', forgottenExport, {
+    valid: expressionCases
+      .filter(
+        ({ referencesHidden, reportsHidden }) =>
+          !(reportsHidden ?? referencesHidden),
+      )
+      .map(({ name, code }) => ({ name, code })),
+    invalid: expressionCases
+      .filter(
+        ({ referencesHidden, reportsHidden }) =>
+          reportsHidden ?? referencesHidden,
+      )
+      .map(({ name, code }) => ({
+        name,
+        code,
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      })),
   })
 
   ruleTester.run('const assertions in inferred returns', forgottenExport, {
