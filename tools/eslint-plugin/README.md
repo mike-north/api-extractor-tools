@@ -162,7 +162,7 @@ Requires that types and symbols referenced by exported APIs are also exported fr
 
 This rule mirrors API Extractor's `ae-forgotten-export` message. Like API Extractor, it checks only what reaches the declaration file: function bodies, typed variable and property initializers, and private members are not checked, and only module-level declarations count as forgotten.
 
-For destructured bindings exported through a local export list or as a default identifier, the rule checks a binding only when its type can be followed through an inline object or tuple type annotation using static property keys or tuple positions. It does not infer binding types from initializers or named types, or follow computed keys, rest bindings, or defaults.
+Default exports and local export lists are checked using the same signature traversal as inline exports. Re-exports from other modules are not checked.
 
 ```ts
 // ❌ Bad - MyInterface is used but not exported

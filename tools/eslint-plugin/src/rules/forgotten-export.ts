@@ -72,6 +72,10 @@ export const forgottenExport = createRule<
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
+    // Defer signature walks until local exports and declarations are both known.
+    const localExports = new Set<string>()
+    const declarations = new Map<string, TSESTree.Node[]>()
+    const signatures = new Set<TSESTree.Node>()
     const referencedSymbols = new Map<
       string,
       { node: TSESTree.Node; exportedName: string }
@@ -85,12 +89,11 @@ export const forgottenExport = createRule<
     ): void {
       if (node.type === AST_NODE_TYPES.ExportNamedDeclaration) {
         // export { foo, bar }
-        if (node.specifiers) {
+        if (!node.source && node.specifiers) {
           for (const specifier of node.specifiers) {
             if (specifier.type === AST_NODE_TYPES.ExportSpecifier) {
-              if (specifier.exported.type === AST_NODE_TYPES.Identifier) {
-                exportedSymbols.add(specifier.exported.name)
-              }
+              exportedSymbols.add(specifier.local.name)
+              localExports.add(specifier.local.name)
             }
           }
         }
@@ -140,6 +143,7 @@ export const forgottenExport = createRule<
       if (!isTopLevel(node)) {
         return
       }
+      rememberDeclaration(node)
       if (node.type === AST_NODE_TYPES.VariableDeclaration) {
         for (const declarator of node.declarations) {
           if (declarator.id.type === AST_NODE_TYPES.Identifier) {
@@ -149,6 +153,48 @@ export const forgottenExport = createRule<
       } else if ('id' in node && node.id) {
         definedSymbols.add(node.id.name)
       }
+    }
+
+    /** Index declarations by local binding, retaining the whole variable declaration. */
+    function rememberDeclaration(node: TSESTree.Node): void {
+      function remember(name: string): void {
+        const entries = declarations.get(name) ?? []
+        entries.push(node)
+        declarations.set(name, entries)
+      }
+      function binding(pattern: TSESTree.Node): void {
+        if (pattern.type === AST_NODE_TYPES.Identifier) remember(pattern.name)
+        else if (pattern.type === AST_NODE_TYPES.RestElement)
+          binding(pattern.argument)
+        else if (pattern.type === AST_NODE_TYPES.AssignmentPattern)
+          binding(pattern.left)
+        else if (pattern.type === AST_NODE_TYPES.ArrayPattern) {
+          for (const element of pattern.elements) if (element) binding(element)
+        } else if (pattern.type === AST_NODE_TYPES.ObjectPattern) {
+          for (const property of pattern.properties)
+            binding(
+              property.type === AST_NODE_TYPES.RestElement
+                ? property.argument
+                : property.value,
+            )
+        }
+      }
+      if (node.type === AST_NODE_TYPES.VariableDeclaration) {
+        for (const declarator of node.declarations) binding(declarator.id)
+      } else if ('id' in node && node.id?.type === AST_NODE_TYPES.Identifier) {
+        remember(node.id.name)
+      }
+    }
+
+    /** Use the same name and declaration boundary as an inline export. */
+    function signatureName(decl: TSESTree.Node): string {
+      if ('id' in decl && decl.id?.type === AST_NODE_TYPES.Identifier)
+        return decl.id.name
+      if (decl.type === AST_NODE_TYPES.VariableDeclaration) {
+        const first = decl.declarations[0]
+        if (first?.id.type === AST_NODE_TYPES.Identifier) return first.id.name
+      }
+      return '<unknown>'
     }
 
     /**
@@ -193,36 +239,42 @@ export const forgottenExport = createRule<
 
     return {
       ExportNamedDeclaration(node): void {
+        if (node.parent.type !== AST_NODE_TYPES.Program) return
         collectExportedSymbols(node)
 
         // If this is an export with a declaration, check for type references
         if (node.declaration) {
           const decl = node.declaration
-          let exportedName = '<unknown>'
-
-          if (
-            'id' in decl &&
-            decl.id &&
-            decl.id.type === AST_NODE_TYPES.Identifier
-          ) {
-            exportedName = decl.id.name
-          } else if (decl.type === AST_NODE_TYPES.VariableDeclaration) {
-            const firstDeclarator = decl.declarations[0]
-            if (firstDeclarator?.id.type === AST_NODE_TYPES.Identifier) {
-              exportedName = firstDeclarator.id.name
-            }
-          }
-
-          collectTypeReferences(decl, exportedName)
+          signatures.add(decl)
         }
       },
 
       ExportDefaultDeclaration(node): void {
-        collectExportedSymbols(node)
+        if (node.parent.type !== AST_NODE_TYPES.Program) return
+        const decl = node.declaration
+        if (decl.type === AST_NODE_TYPES.Identifier) {
+          localExports.add(decl.name)
+          exportedSymbols.add(decl.name)
+        } else if (
+          decl.type === AST_NODE_TYPES.FunctionDeclaration ||
+          decl.type === AST_NODE_TYPES.TSDeclareFunction ||
+          decl.type === AST_NODE_TYPES.ClassDeclaration
+        ) {
+          if (decl.id) exportedSymbols.add(decl.id.name)
+          signatures.add(decl)
+        }
       },
 
       FunctionDeclaration(node): void {
         collectDefinedSymbol(node)
+      },
+
+      TSDeclareFunction(node): void {
+        if (isTopLevel(node)) rememberDeclaration(node)
+      },
+
+      TSModuleDeclaration(node): void {
+        if (isTopLevel(node)) rememberDeclaration(node)
       },
 
       ClassDeclaration(node): void {
@@ -246,6 +298,26 @@ export const forgottenExport = createRule<
       },
 
       'Program:exit'(): void {
+        for (const name of localExports) {
+          for (const declaration of declarations.get(name) ?? []) {
+            signatures.add(declaration)
+            // An inline variable export exposes every identifier in the same
+            // declaration, which is also the walk's unit of comparison.
+            if (declaration.type === AST_NODE_TYPES.VariableDeclaration) {
+              for (const declarator of declaration.declarations) {
+                if (declarator.id.type === AST_NODE_TYPES.Identifier)
+                  exportedSymbols.add(declarator.id.name)
+              }
+            }
+          }
+        }
+        // Inline and indirect exports must compete in source order for the same
+        // referenced symbol, just as inline declarations do on their own.
+        for (const declaration of [...signatures].sort(
+          (a, b) => a.range[0] - b.range[0],
+        )) {
+          collectTypeReferences(declaration, signatureName(declaration))
+        }
         // Check for forgotten exports
         for (const [name, { node, exportedName }] of referencedSymbols) {
           if (definedSymbols.has(name) && !exportedSymbols.has(name)) {

@@ -1,0 +1,245 @@
+/** Parity tests compare export forms using the rule's inline behavior as the oracle. */
+import * as parser from '@typescript-eslint/parser'
+import { Linter } from 'eslint'
+import ts from 'typescript'
+import { describe, expect, it } from 'vitest'
+import { forgottenExport } from '../../src/rules/forgotten-export'
+
+/** Compare semantic diagnostics, since export syntax moves source locations. */
+function diagnostics(code: string): string[] {
+  const linter = new Linter()
+  return linter
+    .verify(code, {
+      languageOptions: { parser },
+      plugins: { test: { rules: { 'forgotten-export': forgottenExport } } },
+      rules: { 'test/forgotten-export': 'error' },
+    } as unknown as Linter.Config)
+    .map((message) => message.message)
+}
+
+/** These declarations exercise both references found by the baseline and its limits. */
+const declarations = [
+  'function D(x: Hidden): void {}',
+  'class D { value!: Hidden }',
+  'const D: Hidden = { x: 1 }',
+  'type D = Hidden[]',
+  'interface D { value: Hidden }',
+  'interface D extends Hidden {}',
+  'class D extends HiddenClass {}',
+  'type D<T> = T extends Promise<infer Hidden> ? Hidden : never',
+  'type D<T> = { [Hidden in keyof T]: Hidden }',
+  'type D = Namespace.Member',
+  'type D = typeof hiddenValue',
+  'const D = { ...({} as Hidden) }',
+  'const { D, other }: { D: number; other: Hidden } = { D: 1, other: { x: 1 } }',
+  'class D { m(x: string): string; m(x: string | Hidden): string { return "" } }',
+]
+const prelude =
+  'interface Hidden { x: number } class HiddenClass {} namespace Namespace { export interface Member {} } const hiddenValue = 1;\n'
+
+describe('forgotten-export export forms', () => {
+  for (const declaration of declarations) {
+    for (const suffix of [
+      'export { D }',
+      'export { D as alias }',
+      'export default D',
+    ]) {
+      it(`matches inline for ${declaration} with ${suffix}`, () => {
+        expect(diagnostics(`${prelude}${declaration}; ${suffix}`)).toEqual(
+          diagnostics(`${prelude}export ${declaration}`),
+        )
+      })
+    }
+  }
+
+  for (const declaration of [
+    'function D(x: Hidden): void {}',
+    'class D { value!: Hidden }',
+  ]) {
+    it(`matches inline for a named default ${declaration}`, () => {
+      expect(diagnostics(`${prelude}export default ${declaration}`)).toEqual(
+        diagnostics(`${prelude}export ${declaration}`),
+      )
+    })
+  }
+
+  it('checks anonymous default function and class signatures', () => {
+    for (const [anonymous, named] of [
+      ['function (x: Hidden): void {}', 'function D(x: Hidden): void {}'],
+      ['class { value!: Hidden }', 'class D { value!: Hidden }'],
+    ]) {
+      const inline = diagnostics(`${prelude}export ${named}`).map((message) =>
+        message.replace('"D"', '"<unknown>"'),
+      )
+      expect(diagnostics(`${prelude}export default ${anonymous}`)).toEqual(
+        inline,
+      )
+    }
+  })
+
+  it('does not treat namespace exports or re-exports as module exports', () => {
+    const code = `${prelude} namespace N { export interface Hidden {} } export function D(x: Hidden): void {}`
+    expect(diagnostics(code)).toHaveLength(1)
+    expect(
+      diagnostics(
+        `${prelude} function D(x: Hidden): void {} export { D } from './other'`,
+      ),
+    ).toEqual([])
+  })
+
+  it('reports once when a declaration has several exports', () => {
+    expect(
+      diagnostics(
+        `${prelude} export function D(x: Hidden): void {} export { D as alias }; export default D`,
+      ),
+    ).toEqual(diagnostics(`${prelude} export function D(x: Hidden): void {}`))
+  })
+
+  it('resolves exports before declarations and preserves inline diagnostic order', () => {
+    expect(
+      diagnostics(
+        `${prelude} export { D as alias }; function D(x: Hidden): void {}`,
+      ),
+    ).toEqual(diagnostics(`${prelude} export function D(x: Hidden): void {}`))
+    expect(
+      diagnostics(
+        `${prelude} function D(x: Hidden): void {} export { D }; export function E(x: Hidden): void {}`,
+      ),
+    ).toEqual(
+      diagnostics(
+        `${prelude} export function D(x: Hidden): void {} export function E(x: Hidden): void {}`,
+      ),
+    )
+    expect(
+      diagnostics(
+        'interface Hidden {} export { Hidden as Alias }; export function D(x: Hidden): void {}',
+      ),
+    ).toEqual([])
+  })
+
+  it('walks overload implementations as inline exports do', () => {
+    const overload = 'function D(x: string): string;'
+    const implementation =
+      'function D(x: string | Hidden): string { return "" }'
+    for (const suffix of [
+      'export { D }',
+      'export { D as alias }',
+      'export default D',
+    ]) {
+      expect(
+        diagnostics(`${prelude}${overload} ${implementation} ${suffix}`),
+      ).toEqual(
+        diagnostics(`${prelude}export ${overload} export ${implementation}`),
+      )
+    }
+  })
+
+  it('uses the whole variable declaration for export and signature parity', () => {
+    const declaration = 'const D: Hidden = { x: 1 }, Hidden = 1'
+    const type = 'interface Hidden { x: number }\n'
+    expect(diagnostics(`${type}${declaration}; export { D }`)).toEqual(
+      diagnostics(`${type}export ${declaration}`),
+    )
+  })
+
+  it('emits the expected full declarations for exposed signatures', () => {
+    const source =
+      'interface Hidden { x: number }\nfunction f(x: Hidden): void {}\nclass C { value!: Hidden }\nconst v: Hidden = { x: 1 };\ntype T = Hidden[];\nexport { f, C, v, T };'
+    const options: ts.CompilerOptions = {
+      declaration: true,
+      emitDeclarationOnly: true,
+      noEmitOnError: true,
+      strict: true,
+      types: [],
+      skipLibCheck: true,
+    }
+    const host = ts.createCompilerHost(options)
+    const originalGetSourceFile = host.getSourceFile.bind(host)
+    host.getSourceFile = (name, version, onError, create) =>
+      name === 'fixture.ts'
+        ? ts.createSourceFile(name, source, version)
+        : originalGetSourceFile(name, version, onError, create)
+    let emitted = ''
+    host.writeFile = (_name, content) => {
+      emitted = content
+    }
+    const program = ts.createProgram(['fixture.ts'], options, host)
+    expect(ts.getPreEmitDiagnostics(program)).toEqual([])
+    expect(program.emit().emitSkipped).toBe(false)
+    expect(emitted).toBe(
+      'interface Hidden {\n    x: number;\n}\ndeclare function f(x: Hidden): void;\ndeclare class C {\n    value: Hidden;\n}\ndeclare const v: Hidden;\ntype T = Hidden[];\nexport { f, C, v, T };\n',
+    )
+    expect(diagnostics(source)).toHaveLength(1)
+  })
+
+  it.each([
+    ['function D(x: Hidden): void {}', 'declare function D(x: Hidden): void;'],
+    ['class D { value!: Hidden }', 'declare class D {\n    value: Hidden;\n}'],
+    ['const D: Hidden = { x: 1 }', 'declare const D: Hidden;'],
+    ['type D = Hidden[]', 'type D = Hidden[];'],
+  ])('reports and emits the full signature of %s', (declaration, expected) => {
+    const source = `interface Hidden { x: number }\n${declaration}; export { D };`
+    const options: ts.CompilerOptions = {
+      declaration: true,
+      emitDeclarationOnly: true,
+      noEmitOnError: true,
+      strict: true,
+      types: [],
+      skipLibCheck: true,
+    }
+    const host = ts.createCompilerHost(options)
+    const original = host.getSourceFile.bind(host)
+    host.getSourceFile = (name, version, onError, create) =>
+      name === 'fixture.ts'
+        ? ts.createSourceFile(name, source, version)
+        : original(name, version, onError, create)
+    let emitted = ''
+    host.writeFile = (_name, content) => {
+      emitted = content
+    }
+    const program = ts.createProgram(['fixture.ts'], options, host)
+    expect(ts.getPreEmitDiagnostics(program)).toEqual([])
+    expect(program.emit().emitSkipped).toBe(false)
+    expect(emitted).toBe(
+      `interface Hidden {\n    x: number;\n}\n${expected}\nexport { D };\n`,
+    )
+    expect(diagnostics(source)).toEqual([
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+    ])
+    expect(
+      diagnostics(`interface Hidden { x: number }\nexport ${declaration}`),
+    ).toEqual(diagnostics(source))
+  })
+
+  it('checks the entire emitted declaration for an inferred property access', () => {
+    const source =
+      'interface Hidden { x: number }\nconst D = ({} as Hidden).x; export { D };'
+    const options: ts.CompilerOptions = {
+      declaration: true,
+      emitDeclarationOnly: true,
+      noEmitOnError: true,
+      strict: true,
+      types: [],
+      skipLibCheck: true,
+    }
+    const host = ts.createCompilerHost(options)
+    const original = host.getSourceFile.bind(host)
+    host.getSourceFile = (name, version, onError, create) =>
+      name === 'fixture.ts'
+        ? ts.createSourceFile(name, source, version)
+        : original(name, version, onError, create)
+    let emitted = ''
+    host.writeFile = (_name, content) => {
+      emitted = content
+    }
+    const program = ts.createProgram(['fixture.ts'], options, host)
+    expect(ts.getPreEmitDiagnostics(program)).toEqual([])
+    expect(program.emit().emitSkipped).toBe(false)
+    expect(emitted).toBe('declare const D: number;\nexport { D };\n')
+    expect(diagnostics(source)).toEqual(
+      diagnostics(
+        'interface Hidden { x: number }\nexport const D = ({} as Hidden).x;',
+      ),
+    )
+  })
+})
