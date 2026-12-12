@@ -237,6 +237,45 @@ describe('forgotten-export export forms', () => {
     ])
   })
 
+  // A named default exposes each declaration merged into its local binding.
+  it.each([
+    [
+      'class D { value!: D.T }',
+      'namespace D { type U = Hidden; export interface T { value: U } }',
+      'interface Hidden {\n}\nexport default class D {\n    value: D.T;\n}\ndeclare namespace D {\n    type U = Hidden;\n    export interface T {\n        value: U;\n    }\n    export {};\n}\nexport {};\n',
+      'D',
+    ],
+    [
+      'function D(): void {}',
+      'namespace D { export type T = Hidden }',
+      'export default function D(): void;\n',
+      'D',
+    ],
+    ['class D {}', 'interface D { value: Hidden }', null, 'D'],
+    [
+      'function D(): void {}',
+      'interface D { value: Hidden }',
+      'export default function D(): void;\n',
+      'D',
+    ],
+  ])(
+    'checks named default merges: %s and %s',
+    (first, second, emitted, name) => {
+      const prefix = 'interface Hidden {}\n'
+      const expected = [
+        `The symbol "Hidden" needs to be exported because it is referenced by the exported API "${name}".`,
+      ]
+      const source = `${prefix}export default ${first}\n${second}`
+      expect(diagnostics(`${prefix}export ${first}\nexport ${second}`)).toEqual(
+        expected,
+      )
+      expect(diagnostics(source)).toEqual(expected)
+      // TypeScript rejects a default class merged with an interface, but the
+      // syntax-only rule still matches the inline form for that input.
+      if (emitted !== null) expect(declarationOutput(source)).toBe(emitted)
+    },
+  )
+
   it('emits the referenced types in dotted namespace and destructuring exports', () => {
     const dotted = declarationOutput(
       'interface Hidden {} namespace D.Inner { export const value: Hidden = {} } export { D as alias }',

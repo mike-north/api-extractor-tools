@@ -265,8 +265,10 @@ export const forgottenExport = createRule<
           decl.type === AST_NODE_TYPES.TSDeclareFunction ||
           decl.type === AST_NODE_TYPES.ClassDeclaration
         ) {
-          if (decl.id) exportedSymbols.add(decl.id.name)
-          signatures.add(decl)
+          // Named defaults expose all declarations merged with the binding;
+          // anonymous defaults have only their own signature to inspect.
+          if (decl.id) localExports.add(decl.id.name)
+          else signatures.add(decl)
         }
       },
 
