@@ -1,5 +1,11 @@
 # @api-extractor-tools/eslint-plugin
 
+## 0.3.2
+
+### Patch Changes
+
+- [#258](https://github.com/mike-north/api-extractor-tools/pull/258) [`cd9f930`](https://github.com/mike-north/api-extractor-tools/commit/cd9f930341391a2bfb695210b4e5ef2c875f2a11) Thanks [@mike-north](https://github.com/mike-north)! - Fix `forgotten-export` to check the operand of `as const` and `<const>` assertions when walking inferred return types.
+
 ## 0.3.1
 
 ### Patch Changes
