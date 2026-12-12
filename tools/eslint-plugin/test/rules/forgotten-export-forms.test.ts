@@ -64,6 +64,102 @@ const prelude =
   'interface Hidden { x: number } class HiddenClass {} namespace Namespace { export interface Member {} } const hiddenValue = 1;\n'
 
 describe('forgotten-export export forms', () => {
+  it('resolves aliases by local binding rather than public spelling', () => {
+    const expected = [
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+    ]
+    const source =
+      'interface Hidden {}\nfunction D(x: Hidden): void {}\nexport { D as Hidden };'
+    expect(diagnostics(source)).toEqual(expected)
+    expect(
+      diagnostics('interface Hidden {}\nexport function D(x: Hidden): void {}'),
+    ).toEqual(expected)
+    expect(declarationOutput(source)).toBe(
+      'interface Hidden {\n}\ndeclare function D(x: Hidden): void;\nexport { D as Hidden };\n',
+    )
+    const exportedType =
+      'interface Foo {}\nexport { Foo as Bar };\nexport function D(x: Foo): void {}'
+    expect(diagnostics(exportedType)).toEqual(
+      diagnostics(
+        'export interface Foo {}\nexport function D(x: Foo): void {}',
+      ),
+    )
+    expect(declarationOutput(exportedType)).toBe(
+      'interface Foo {\n}\nexport { Foo as Bar };\nexport declare function D(x: Foo): void;\n',
+    )
+  })
+
+  it('retains the baseline behavior for nested export aliases', () => {
+    const source =
+      'interface Hidden {} namespace N { interface D {} export { D as Hidden } } export function F(x: Hidden): void {}'
+    expect(diagnostics(source)).toEqual([])
+  })
+
+  it.each([
+    [
+      'const global = 0\nexport { global }',
+      'declare const global = 0;\nexport { global };\n',
+    ],
+    [
+      'const global = 0\nexport default global',
+      'declare const global = 0;\nexport default global;\n',
+    ],
+    [
+      'export default class global {}',
+      'export default class global {\n}\nexport {};\n',
+    ],
+  ])(
+    'does not treat global augmentation as a binding: %s',
+    (declaration, emitted) => {
+      const prefix =
+        'interface Hidden {}\ndeclare global { interface Window { extra: Hidden } }\n'
+      const source = `${prefix}${declaration}`
+      expect(diagnostics(source)).toEqual(
+        diagnostics(`${prefix}export const global = 0`),
+      )
+      expect(diagnostics(source)).toEqual([])
+      expect(declarationOutput(source)).toBe(
+        `interface Hidden {\n}\ndeclare global {\n    interface Window {\n        extra: Hidden;\n    }\n}\n${emitted}`,
+      )
+    },
+  )
+
+  it('does not treat string-named ambient modules as local bindings', () => {
+    const source =
+      'interface Hidden {} declare module "D" { interface X { x: Hidden } } const D = 0; export { D }'
+    expect(diagnostics(source)).toEqual(
+      diagnostics(
+        'interface Hidden {} declare module "D" { interface X { x: Hidden } } export const D = 0',
+      ),
+    )
+    expect(diagnostics(source)).toEqual([])
+  })
+
+  it('preserves baseline treatment of import and export assignments', () => {
+    const source =
+      'interface Hidden {} namespace N { export interface T { x: Hidden } } import D = N; export = D'
+    const expected = [
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "T".',
+    ]
+    expect(diagnostics(source)).toEqual(expected)
+    expect(declarationOutput(source)).toBe(
+      'interface Hidden {\n}\ndeclare namespace N {\n    interface T {\n        x: Hidden;\n    }\n}\nimport D = N;\nexport = D;\n',
+    )
+    expect(
+      diagnostics(
+        'interface Hidden {} namespace N { export interface T { x: Hidden } } import D = N; export { D }',
+      ),
+    ).toEqual(expected)
+  })
+
+  it('does not treat a require import alias as a local declaration to inspect', () => {
+    const source = "import D = require('typescript'); export { D };"
+    expect(diagnostics(source)).toEqual([])
+    expect(declarationOutput(source)).toBe(
+      "import D = require('typescript');\nexport { D };\n",
+    )
+  })
+
   for (const declaration of declarations) {
     for (const suffix of [
       'export { D }',

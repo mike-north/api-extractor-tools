@@ -81,7 +81,7 @@ export const forgottenExport = createRule<
       { node: TSESTree.Node; exportedName: string }
     >()
 
-    /** Preserve the baseline's name-based exported set, including nested exports. */
+    /** Preserve nested export behavior while resolving module exports by binding. */
     function collectExportedSymbols(
       node: TSESTree.ExportNamedDeclaration | TSESTree.ExportDefaultDeclaration,
     ): void {
@@ -90,7 +90,10 @@ export const forgottenExport = createRule<
         if (node.specifiers) {
           for (const specifier of node.specifiers) {
             if (specifier.type === AST_NODE_TYPES.ExportSpecifier) {
-              if (specifier.exported.type === AST_NODE_TYPES.Identifier) {
+              if (
+                (node.parent.type !== AST_NODE_TYPES.Program || node.source) &&
+                specifier.exported.type === AST_NODE_TYPES.Identifier
+              ) {
                 exportedSymbols.add(specifier.exported.name)
               }
               if (
@@ -163,6 +166,13 @@ export const forgottenExport = createRule<
 
     /** Index declarations by local binding, retaining the whole variable declaration. */
     function rememberDeclaration(node: TSESTree.Node): void {
+      // Augmentations and string-named ambient modules introduce no local
+      // binding, even when their AST id happens to be an identifier.
+      if (
+        node.type === AST_NODE_TYPES.TSModuleDeclaration &&
+        (node.kind === 'global' || node.id.type === AST_NODE_TYPES.Literal)
+      )
+        return
       function remember(name: string): void {
         const entries = declarations.get(name) ?? []
         entries.push(node)
