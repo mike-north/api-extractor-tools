@@ -162,6 +162,8 @@ Requires that types and symbols referenced by exported APIs are also exported fr
 
 This rule mirrors API Extractor's `ae-forgotten-export` message. Like API Extractor, it checks only what reaches the declaration file: function bodies, typed variable and property initializers, and private members are not checked, and only module-level declarations count as forgotten.
 
+With type information and strict null checks enabled, literal-led short-circuit return expressions are checked only for operands that can determine the emitted type. Without either, both operands are checked.
+
 ```ts
 // ❌ Bad - MyInterface is used but not exported
 interface MyInterface {

@@ -88,7 +88,10 @@ export function isPrivateMember(n: TSESTree.Node): boolean {
  * arguments, callbacks passed to calls, and operands of operators whose
  * result type does not depend on them are left out.
  */
-function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
+function getTypeDecidingParts(
+  e: TSESTree.Node,
+  options: SignatureWalkOptions,
+): TSESTree.Node[] {
   switch (e.type) {
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
@@ -101,45 +104,52 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
         typeAnnotation.typeName.name === 'const' &&
         typeAnnotation.typeArguments === undefined
       ) {
-        return getTypeDecidingParts(e.expression)
+        return getTypeDecidingParts(e.expression, options)
       }
       return [typeAnnotation]
     }
     case AST_NODE_TYPES.TSSatisfiesExpression:
     case AST_NODE_TYPES.TSNonNullExpression:
-      return getTypeDecidingParts(e.expression)
+      return getTypeDecidingParts(e.expression, options)
     case AST_NODE_TYPES.AwaitExpression:
-      return getTypeDecidingParts(e.argument)
+      return getTypeDecidingParts(e.argument, options)
     case AST_NODE_TYPES.SpreadElement:
       // Array spread keeps the element type.
-      return getTypeDecidingParts(e.argument)
+      return getTypeDecidingParts(e.argument, options)
     case AST_NODE_TYPES.ConditionalExpression:
       return [
-        ...getTypeDecidingParts(e.consequent),
-        ...getTypeDecidingParts(e.alternate),
+        ...getTypeDecidingParts(e.consequent, options),
+        ...getTypeDecidingParts(e.alternate, options),
       ]
     case AST_NODE_TYPES.LogicalExpression: {
-      const literal = literalValue(e.left)
+      const literal = options.pruneLiteralShortCircuits && literalValue(e.left)
       if (literal) {
         const stops =
           (e.operator === '&&' && !literal.truthy) ||
           (e.operator === '||' && literal.truthy) ||
           (e.operator === '??' && !literal.nullish)
-        return getTypeDecidingParts(stops ? e.left : e.right)
+        return getTypeDecidingParts(stops ? e.left : e.right, options)
       }
-      return [...getTypeDecidingParts(e.left), ...getTypeDecidingParts(e.right)]
+      return [
+        ...getTypeDecidingParts(e.left, options),
+        ...getTypeDecidingParts(e.right, options),
+      ]
     }
     case AST_NODE_TYPES.SequenceExpression: {
       const last = e.expressions[e.expressions.length - 1]
-      return last ? getTypeDecidingParts(last) : []
+      return last ? getTypeDecidingParts(last, options) : []
     }
     case AST_NODE_TYPES.ArrayExpression:
-      return e.elements.flatMap((el) => (el ? getTypeDecidingParts(el) : []))
+      return e.elements.flatMap((el) =>
+        el ? getTypeDecidingParts(el, options) : [],
+      )
     case AST_NODE_TYPES.ObjectExpression:
       // Object spread is flattened into the literal's members, so the
       // spread type's name does not survive.
       return e.properties.flatMap((p) =>
-        p.type === AST_NODE_TYPES.Property ? getTypeDecidingParts(p.value) : [],
+        p.type === AST_NODE_TYPES.Property
+          ? getTypeDecidingParts(p.value, options)
+          : [],
       )
     case AST_NODE_TYPES.NewExpression:
     case AST_NODE_TYPES.CallExpression:
@@ -159,7 +169,10 @@ function getTypeDecidingParts(e: TSESTree.Node): TSESTree.Node[] {
  * The type-deciding parts of what a function body returns or yields, not
  * counting nested functions.
  */
-function getReturnedTypeParts(body: TSESTree.Node): TSESTree.Node[] {
+function getReturnedTypeParts(
+  body: TSESTree.Node,
+  options: SignatureWalkOptions,
+): TSESTree.Node[] {
   const found: TSESTree.Node[] = []
   function visit(n: TSESTree.Node): void {
     if (isFunction(n)) return
@@ -168,7 +181,7 @@ function getReturnedTypeParts(body: TSESTree.Node): TSESTree.Node[] {
         n.type === AST_NODE_TYPES.YieldExpression) &&
       n.argument
     ) {
-      found.push(...getTypeDecidingParts(n.argument))
+      found.push(...getTypeDecidingParts(n.argument, options))
     }
     for (const [key, value] of Object.entries(n)) {
       if (key === 'parent') continue
@@ -183,7 +196,7 @@ function getReturnedTypeParts(body: TSESTree.Node): TSESTree.Node[] {
     for (const statement of body.body) visit(statement)
   } else {
     // An arrow function's expression body is its return value.
-    found.push(...getTypeDecidingParts(body))
+    found.push(...getTypeDecidingParts(body, options))
   }
   return found
 }
@@ -197,6 +210,8 @@ interface SignatureWalkOptions {
    * type annotation, which decide their inferred return type.
    */
   inferReturnTypes?: boolean
+  /** Prune literal short circuits only when strict null checks are enabled. */
+  pruneLiteralShortCircuits?: boolean
 }
 
 /**
@@ -261,7 +276,7 @@ export function getSignatureChildren(
         !('returnType' in n && n.returnType) &&
         value
       ) {
-        children.push(...getReturnedTypeParts(value as TSESTree.Node))
+        children.push(...getReturnedTypeParts(value as TSESTree.Node, options))
       }
       continue
     }

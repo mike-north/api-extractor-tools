@@ -2,6 +2,7 @@
 import { RuleTester } from '@typescript-eslint/rule-tester'
 import * as tseslintParser from '@typescript-eslint/parser'
 import ts from 'typescript'
+import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { forgottenExport } from '../../src/rules/forgotten-export'
@@ -169,7 +170,15 @@ const expressionCases: {
         ? { diagnosticCodes: [2872] }
         : {}),
   })),
-  ...['true', '1', "'yes'", '1n', '(true as const)'].map((left) => ({
+  ...[
+    'true',
+    '1',
+    "'yes'",
+    '1n',
+    '(true as const)',
+    '(true satisfies boolean)',
+    'true!',
+  ].map((left) => ({
     name: `truthy ${left}`,
     expression: `${left} || (x as Hidden)`,
     referencesHidden: false,
@@ -188,7 +197,35 @@ declare const x: Hidden;
 export function make() { ${'setup' in fixture ? fixture.setup : ''} return ${expression}; }`,
 }))
 
+/** Programs give the parser the compiler options for each in-memory fixture. */
+function expressionProgram(options: ts.CompilerOptions): ts.Program {
+  const sources = new Map(
+    expressionCases.map(({ name, code }) => [path.resolve(`${name}.ts`), code]),
+  )
+  const host = ts.createCompilerHost(options)
+  return ts.createProgram([...sources.keys()], options, {
+    ...host,
+    getSourceFile(
+      fileName,
+      languageVersion,
+      onError,
+      shouldCreateNewSourceFile,
+    ) {
+      const code = sources.get(fileName)
+      return code === undefined
+        ? host.getSourceFile(
+            fileName,
+            languageVersion,
+            onError,
+            shouldCreateNewSourceFile,
+          )
+        : ts.createSourceFile(fileName, code, languageVersion)
+    },
+  })
+}
+
 describe('forgotten-export', () => {
+  const strictProgram = expressionProgram({ strict: true })
   it('checks the emitted return types of const assertion fixtures', () => {
     // Each fixture is its own module in one program so the compiler loads its
     // standard library once. Both the fixture sources and declarations stay in memory.
@@ -283,7 +320,12 @@ describe('forgotten-export', () => {
         ({ referencesHidden, reportsHidden }) =>
           !(reportsHidden ?? referencesHidden),
       )
-      .map(({ name, code }) => ({ name, code })),
+      .map(({ name, code }) => ({
+        name,
+        code,
+        filename: path.resolve(`${name}.ts`),
+        languageOptions: { parserOptions: { programs: [strictProgram] } },
+      })),
     invalid: expressionCases
       .filter(
         ({ referencesHidden, reportsHidden }) =>
@@ -292,6 +334,8 @@ describe('forgotten-export', () => {
       .map(({ name, code }) => ({
         name,
         code,
+        filename: path.resolve(`${name}.ts`),
+        languageOptions: { parserOptions: { programs: [strictProgram] } },
         errors: [
           {
             messageId: 'forgottenExport',
@@ -299,6 +343,75 @@ describe('forgotten-export', () => {
           },
         ],
       })),
+  })
+
+  for (const [label, options] of [
+    ['without a program', undefined],
+    ['without strict null checks', { strict: true, strictNullChecks: false }],
+    ['with default compiler options', {}],
+  ] as const) {
+    const program = options && expressionProgram(options)
+    ruleTester.run(`literal short circuits ${label}`, forgottenExport, {
+      valid: [],
+      invalid: expressionCases.map(({ name, code }) => ({
+        name,
+        code,
+        filename: path.resolve(`${name}.ts`),
+        ...(program
+          ? { languageOptions: { parserOptions: { programs: [program] } } }
+          : {}),
+        errors: [
+          {
+            messageId: 'forgottenExport',
+            data: { name: 'Hidden', exportedName: 'make' },
+          },
+        ],
+      })),
+    })
+  }
+
+  ruleTester.run('explicit strict null checks', forgottenExport, {
+    valid: expressionCases
+      .filter(({ name }) => name === 'truthy true')
+      .map(({ name, code }) => ({
+        name,
+        code,
+        filename: path.resolve(`${name}.ts`),
+        languageOptions: {
+          parserOptions: {
+            programs: [
+              expressionProgram({ strict: false, strictNullChecks: true }),
+            ],
+          },
+        },
+      })),
+    invalid: [],
+  })
+
+  it('emits the hidden type for truthy literals without strict null checks', () => {
+    const fixtures = expressionCases.filter(({ name }) =>
+      [
+        'truthy true',
+        'truthy (true satisfies boolean)',
+        'truthy true!',
+      ].includes(name),
+    )
+    const program = expressionProgram({
+      declaration: true,
+      emitDeclarationOnly: true,
+      strict: true,
+      strictNullChecks: false,
+      skipLibCheck: true,
+    })
+    for (const { name } of fixtures) {
+      const file = program.getSourceFile(path.resolve(`${name}.ts`))
+      expect(file, name).toBeDefined()
+      let declaration = ''
+      program.emit(file, (_name, content) => {
+        declaration = content
+      })
+      expect(declaration, name).toMatch(/make\(\): true \| Hidden/)
+    }
   })
 
   ruleTester.run('const assertions in inferred returns', forgottenExport, {
