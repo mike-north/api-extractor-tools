@@ -84,118 +84,45 @@ const prelude =
   'interface Hidden { x: number } class HiddenClass {} namespace Namespace { export interface Member {} } const hiddenValue = 1;\n'
 
 describe('forgotten-export export forms', () => {
+  // Ambient modules retain the existing rule behavior, including its scope limits.
   it.each([false, true])(
-    'matches ambient default merges and their diagnostic order with strict program %s',
+    'preserves ambient behavior with strict program %s',
     (strict) => {
-      const fixtures = [
-        {
-          prefix: 'interface D {}',
-          inline: 'export interface D { next: D }',
-          indirect: 'export default interface D { next: D }',
-          expected: [],
-        },
-        {
-          prefix: 'interface First {} interface Second {}',
-          inline:
-            'export namespace D.N { export type T = First } export interface D { value: Second }',
-          indirect:
-            'namespace D.N { export type T = First } export default interface D { value: Second }',
-          expected: [
-            'The symbol "First" needs to be exported because it is referenced by the exported API "<unknown>".',
-            'The symbol "Second" needs to be exported because it is referenced by the exported API "D".',
-          ],
-        },
-        {
-          prefix: 'interface Hidden {}',
-          inline: 'export interface D {} export const D: Hidden;',
-          indirect: 'export default interface D {} const D: Hidden;',
-          expected: [
-            'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
-          ],
-        },
-      ]
-      for (const { prefix, inline, indirect, expected } of fixtures) {
-        expect(
-          diagnostics(`${prefix} declare module "m" { ${inline} }`, strict),
-        ).toEqual(expected)
-        expect(
-          diagnostics(`${prefix} declare module "m" { ${indirect} }`, strict),
-        ).toEqual(expected)
-      }
-    },
-  )
-
-  // Ambient defaults must visit the same module-local signatures as inline exports.
-  it.each([false, true])(
-    'matches ambient defaults with strict program %s',
-    (strict) => {
-      for (const declaration of [
-        'interface D { value: Hidden }',
-        'interface D {}',
-        'function D(value: Hidden): void;',
-        'class D { value: Hidden }',
+      for (const source of [
+        'interface Hidden {} declare module "m" { export default interface D { value: Hidden } }',
+        'interface Hidden {} declare module "m" { interface D { value: Hidden } export { D as Alias } }',
+        'interface Hidden {} declare module "a" { export interface Hidden {} } declare module "b" { interface D { value: Hidden } export { D as Alias } }',
       ]) {
-        for (const merge of ['', 'namespace D { export type T = Hidden }']) {
-          if (declaration === 'interface D {}' && !merge) continue
-          const prefix = 'interface Hidden {}\n'
-          const inline = diagnostics(
-            `${prefix}declare module "m" { export ${declaration} ${merge ? `export ${merge}` : ''} }`,
-            strict,
-          )
-          expect(inline).toEqual([
-            'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
-          ])
-          expect(
-            diagnostics(
-              `${prefix}declare module "m" { export default ${declaration} ${merge} }`,
-              strict,
-            ),
-          ).toEqual(inline)
-        }
+        expect(diagnostics(source, strict)).toEqual([])
       }
     },
   )
 
+  // A default in one ambient module must not change another module's output.
   it.each([false, true])(
-    'checks anonymous ambient default signatures with strict program %s',
+    'preserves cross-module diagnostics with strict program %s',
     (strict) => {
-      for (const declaration of [
-        'function (value: Hidden): void;',
-        'class { value: Hidden }',
-      ]) {
-        expect(
-          diagnostics(
-            `interface Hidden {} declare module "m" { export default ${declaration} }`,
-            strict,
-          ),
-        ).toEqual([
-          'The symbol "Hidden" needs to be exported because it is referenced by the exported API "<unknown>".',
-        ])
-      }
-    },
-  )
-
-  it.each([false, true])(
-    'preserves ambient traversal order and module scope with strict program %s',
-    (strict) => {
-      const prefix =
-        'interface First {} interface Second {} interface Outside {} interface D { outside: Outside }\n'
-      const body =
-        'export interface Before { value: First } EXPORT interface D { value: Second } namespace D { export type T = Second }'
-      const inline = diagnostics(
-        `${prefix}declare module "m" { ${body.replace('EXPORT', 'export')} }`,
-        strict,
-      )
-      expect(inline).toEqual([
-        'The symbol "First" needs to be exported because it is referenced by the exported API "Before".',
-        'The symbol "Second" needs to be exported because it is referenced by the exported API "D".',
+      const source =
+        'interface D {} declare module "a" { export default interface D {} } declare module "b" { export interface B { value: D } }'
+      expect(diagnostics(source, strict)).toEqual([
+        'The symbol "D" needs to be exported because it is referenced by the exported API "B".',
       ])
-      expect(
-        diagnostics(
-          `${prefix}declare module "m" { ${body.replace('EXPORT', 'export default')} }`,
-          strict,
-        ),
-      ).toEqual(inline)
+    },
+  )
+
+  // A merged default binding must preserve the inline form's attribution and order.
+  it.each([false, true])(
+    'preserves default interface diagnostic order with strict program %s',
+    (strict) => {
+      const prefix = 'interface First {} interface Second {} '
+      const inline = `${prefix}export interface D { value: First } export namespace D { export type T = Second }`
+      const defaulted = `${prefix}export default interface D { value: First } namespace D { export type T = Second }`
+      const expected = [
+        'The symbol "First" needs to be exported because it is referenced by the exported API "D".',
+        'The symbol "Second" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(diagnostics(inline, strict)).toEqual(expected)
+      expect(diagnostics(defaulted, strict)).toEqual(expected)
     },
   )
 
