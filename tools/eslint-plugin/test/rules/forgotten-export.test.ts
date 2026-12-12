@@ -111,6 +111,14 @@ const expressionCases: {
   diagnosticCodes?: number[]
   emittedType?: string
 }[] = [
+  ...['(true as (const))', '(<(const)>true)'].map((left) => ({
+    name: `preserves origin/main: parenthesized const ${left}`,
+    expression: `${left} || (x as Hidden)`,
+    setup: '// @ts-expect-error ordinary assertion references an unknown type',
+    referencesHidden: false,
+    reportsHidden: true,
+    emittedType: 'any',
+  })),
   {
     name: 'yielded truthy short circuit',
     expression: 'true || (x as Hidden)',
@@ -217,7 +225,8 @@ const expressionCases: {
   ...fixture,
   code: `interface Hidden { x: number }
 declare const x: Hidden;
-export function${'generator' in fixture ? '*' : ''} make() { ${'setup' in fixture ? fixture.setup : ''} ${'generator' in fixture ? 'yield' : 'return'} ${expression}; }`,
+export function${'generator' in fixture ? '*' : ''} make() { ${'setup' in fixture ? fixture.setup : ''}
+${'generator' in fixture ? 'yield' : 'return'} ${expression}; }`,
 }))
 
 /** Match the forward-slash paths TypeScript supplies to compiler hosts. */

@@ -4,7 +4,7 @@
  * @internal
  */
 
-import { AST_NODE_TYPES, TSESTree } from '@typescript-eslint/utils'
+import { AST_NODE_TYPES, TSESLint, TSESTree } from '@typescript-eslint/utils'
 
 function isFunction(n: TSESTree.Node): boolean {
   return (
@@ -17,34 +17,45 @@ function isFunction(n: TSESTree.Node): boolean {
 /** Const assertions preserve the expression's inferred type, unlike type assertions. */
 function isConstAssertion(
   n: TSESTree.TSAsExpression | TSESTree.TSTypeAssertion,
+  sourceCode: TSESLint.SourceCode | undefined,
 ): boolean {
   const t = n.typeAnnotation
+  // The parser discards type parentheses, but TypeScript requires the `const`
+  // keyword directly after `as` or `<` for the assertion to preserve the type.
+  const previous = sourceCode?.getTokenBefore(t)
+  const token = sourceCode?.getFirstToken(t)
   return (
     t.type === AST_NODE_TYPES.TSTypeReference &&
     t.typeName.type === AST_NODE_TYPES.Identifier &&
     t.typeName.name === 'const' &&
-    t.typeArguments === undefined
+    t.typeArguments === undefined &&
+    token?.value === 'const' &&
+    previous?.value === (n.type === AST_NODE_TYPES.TSAsExpression ? 'as' : '<')
   )
 }
 
 /** Unwrap only constructs that preserve the expression's own inferred type. */
-function transparentExpression(n: TSESTree.Node): TSESTree.Node {
+function transparentExpression(
+  n: TSESTree.Node,
+  options: SignatureWalkOptions,
+): TSESTree.Node {
   if (n.type === AST_NODE_TYPES.TSSatisfiesExpression)
-    return transparentExpression(n.expression)
+    return transparentExpression(n.expression, options)
   if (
     (n.type === AST_NODE_TYPES.TSAsExpression ||
       n.type === AST_NODE_TYPES.TSTypeAssertion) &&
-    isConstAssertion(n)
+    isConstAssertion(n, options.sourceCode)
   )
-    return transparentExpression(n.expression)
+    return transparentExpression(n.expression, options)
   return n
 }
 
 /** Classify literal operands without guessing the values of arbitrary expressions. */
 function literalValue(
   n: TSESTree.Node,
+  options: SignatureWalkOptions,
 ): { truthy: boolean; nullish: boolean } | undefined {
-  n = transparentExpression(n)
+  n = transparentExpression(n, options)
   if (n.type === AST_NODE_TYPES.TemplateLiteral && n.expressions.length === 0)
     return { truthy: Boolean(n.quasis[0]?.value.cooked), nullish: false }
   if (n.type !== AST_NODE_TYPES.Literal) return undefined
@@ -94,14 +105,7 @@ function getTypeDecidingParts(
     case AST_NODE_TYPES.TSAsExpression:
     case AST_NODE_TYPES.TSTypeAssertion: {
       const { typeAnnotation } = e
-      // A bare `const` type reference preserves the operand's type dependencies.
-      // When the reference has type arguments, walk the asserted type as usual.
-      if (
-        typeAnnotation.type === AST_NODE_TYPES.TSTypeReference &&
-        typeAnnotation.typeName.type === AST_NODE_TYPES.Identifier &&
-        typeAnnotation.typeName.name === 'const' &&
-        typeAnnotation.typeArguments === undefined
-      ) {
+      if (isConstAssertion(e, options.sourceCode)) {
         return getTypeDecidingParts(e.expression, options)
       }
       return [typeAnnotation]
@@ -120,7 +124,8 @@ function getTypeDecidingParts(
         ...getTypeDecidingParts(e.alternate, options),
       ]
     case AST_NODE_TYPES.LogicalExpression: {
-      const literal = options.pruneLiteralShortCircuits && literalValue(e.left)
+      const literal =
+        options.pruneLiteralShortCircuits && literalValue(e.left, options)
       if (literal) {
         const stops =
           (e.operator === '&&' && !literal.truthy) ||
@@ -203,6 +208,8 @@ function getReturnedTypeParts(
  * Options for {@link getSignatureChildren}.
  */
 interface SignatureWalkOptions {
+  /** Source tokens distinguish const assertions from parenthesized type references. */
+  sourceCode?: TSESLint.SourceCode
   /**
    * Whether to follow the returned values of functions without a return
    * type annotation, which decide their inferred return type.

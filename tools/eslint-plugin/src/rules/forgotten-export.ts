@@ -192,6 +192,7 @@ export const forgottenExport = createRule<
           }
         }
         for (const child of getSignatureChildren(n, {
+          sourceCode: context.sourceCode,
           inferReturnTypes: true,
           pruneLiteralShortCircuits,
         })) {
