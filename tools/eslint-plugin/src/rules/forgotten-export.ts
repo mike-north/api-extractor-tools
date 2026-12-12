@@ -72,10 +72,11 @@ export const forgottenExport = createRule<
 
     const exportedSymbols = new Set<string>()
     const definedSymbols = new Set<string>()
-    // Defer signature walks until local exports and declarations are both known.
+    // Resolve local exports after all declarations are known.
     const localExports = new Set<string>()
     // The scope manager omits the leftmost binding of a dotted namespace.
     const dottedNamespaces = new Map<string, TSESTree.TSModuleDeclaration[]>()
+    // Indirect signatures are walked after inline exports, in declaration order.
     const signatures = new Set<TSESTree.Node>()
     const referencedSymbols = new Map<
       string,
@@ -222,7 +223,7 @@ export const forgottenExport = createRule<
         // If this is an export with a declaration, check for type references
         if (node.declaration) {
           const decl = node.declaration
-          signatures.add(decl)
+          collectTypeReferences(decl, signatureName(decl))
         }
       },
 
@@ -296,12 +297,17 @@ export const forgottenExport = createRule<
           // Scope definitions preserve merged declarations and individual
           // declarators; exporting one binding does not expose its siblings.
           for (const definition of variable.defs) {
+            const statement =
+              definition.node.type === AST_NODE_TYPES.VariableDeclarator
+                ? definition.node.parent
+                : definition.node
+            if (!isTopLevel(statement)) continue
             signatures.add(definition.node)
             exportedSymbols.add(name)
           }
         }
-        // Inline and indirect exports must compete in source order for the same
-        // referenced symbol, just as inline declarations do on their own.
+        // Inline walks retain their original encounter order and attribution.
+        // Sort only indirect declarations to preserve their relative order.
         for (const declaration of [...signatures].sort(
           (a, b) => a.range[0] - b.range[0],
         )) {
