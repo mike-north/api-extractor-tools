@@ -148,10 +148,8 @@ describe('forgotten-export export forms', () => {
 
   it('matches inline destructuring when a type shares its binding name', () => {
     const declaration = 'const { D }: { D: D } = { D: {} }'
-    const inline = diagnostics(`interface D {} export ${declaration}`)
-    expect(inline).toEqual([
-      'The symbol "D" needs to be exported because it is referenced by the exported API "<unknown>".',
-    ])
+    const inline = diagnostics(`export interface D {} export ${declaration}`)
+    expect(inline).toEqual([])
     for (const suffix of [
       'export { D }',
       'export { D as Alias }',
@@ -161,6 +159,82 @@ describe('forgotten-export export forms', () => {
         inline,
       )
     }
+  })
+
+  // Each fixture puts the hidden reference in a meaning that must survive merging.
+  it.each([
+    [
+      'interface D { value: Hidden }',
+      'function D(): void {}',
+      'interface D {\n    value: Hidden;\n}',
+      'declare function D(): void;',
+    ],
+    [
+      'interface D { value: Hidden }',
+      'class D {}',
+      'interface D {\n    value: Hidden;\n}',
+      'declare class D {\n}',
+    ],
+    [
+      'function D(): void {}',
+      'namespace D { export type T = Hidden }',
+      'declare function D(): void;',
+      'declare namespace D {\n    type T = Hidden;\n}',
+    ],
+    [
+      'class D {}',
+      'namespace D { export type T = Hidden }',
+      'declare class D {\n}',
+      'declare namespace D {\n    type T = Hidden;\n}',
+    ],
+    [
+      'enum D { A }',
+      'namespace D { export type T = Hidden }',
+      'declare enum D {\n    A = 0\n}',
+      'declare namespace D {\n    type T = Hidden;\n}',
+    ],
+    [
+      'type D = Hidden',
+      'const D = 1',
+      'type D = Hidden;',
+      'declare const D = 1;',
+    ],
+    [
+      'interface D { a: number }',
+      'interface D { value: Hidden }',
+      'interface D {\n    a: number;\n}',
+      'interface D {\n    value: Hidden;\n}',
+    ],
+  ])(
+    'checks every merged declaration: %s and %s',
+    (first, second, emittedFirst, emittedSecond) => {
+      const prefix = 'interface Hidden { x: number }\n'
+      const expected = [
+        'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+      ]
+      expect(diagnostics(`${prefix}export ${first}\nexport ${second}`)).toEqual(
+        expected,
+      )
+      for (const suffix of [
+        'export { D }',
+        'export { D as Alias }',
+        'export default D',
+      ]) {
+        const source = `${prefix}${first}\n${second}\n${suffix}`
+        expect(diagnostics(source)).toEqual(expected)
+        expect(declarationOutput(source)).toBe(
+          `interface Hidden {\n    x: number;\n}\n${emittedFirst}\n${emittedSecond}\n${suffix};\n`,
+        )
+      }
+    },
+  )
+
+  it('reports a shared hidden reference only once across merged declarations and exports', () => {
+    const source =
+      'interface Hidden {} interface D { value: Hidden } function D(x: Hidden): void {} export { D, D as Alias }; export default D'
+    expect(diagnostics(source)).toEqual([
+      'The symbol "Hidden" needs to be exported because it is referenced by the exported API "D".',
+    ])
   })
 
   it('emits the referenced types in dotted namespace and destructuring exports', () => {

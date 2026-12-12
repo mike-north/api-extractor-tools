@@ -304,15 +304,9 @@ export const forgottenExport = createRule<
 
       'Program:exit'(): void {
         for (const name of localExports) {
-          const candidates = declarations.get(name) ?? []
-          // A value declaration is the inline comparison when a separate type
-          // shares its name; that type is not made public by exporting the value.
-          const values = candidates.filter(
-            (declaration) =>
-              declaration.type !== AST_NODE_TYPES.TSInterfaceDeclaration &&
-              declaration.type !== AST_NODE_TYPES.TSTypeAliasDeclaration,
-          )
-          for (const declaration of values.length ? values : candidates) {
+          // A local export exposes every merged meaning of the binding, so
+          // inspect each declaration just as separately exported declarations.
+          for (const declaration of declarations.get(name) ?? []) {
             signatures.add(declaration)
             // An inline variable export exposes every identifier in the same
             // declaration, which is also the walk's unit of comparison.
