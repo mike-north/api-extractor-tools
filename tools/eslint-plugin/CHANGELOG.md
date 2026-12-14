@@ -1,5 +1,17 @@
 # @api-extractor-tools/eslint-plugin
 
+## 0.3.3
+
+### Patch Changes
+
+- [#262](https://github.com/mike-north/api-extractor-tools/pull/262) [`88355c0`](https://github.com/mike-north/api-extractor-tools/commit/88355c055fdc43fc4ddc641d89e9d4029dafe91b) Thanks [@mike-north](https://github.com/mike-north)! - Check default exports and local export lists for forgotten exports using the same signature traversal as inline exports.
+
+- [#263](https://github.com/mike-north/api-extractor-tools/pull/263) [`be58dd1`](https://github.com/mike-north/api-extractor-tools/commit/be58dd1c0a56bd06d25999a33600272fd6415e32) Thanks [@mike-north](https://github.com/mike-north)! - Avoid forgotten export reports for unreachable operands in supported literal short-circuit return and yield expressions when type information and strict null checks are available. Regex literals and non-null assertions retain checks of both operands; const assertions and `satisfies` preserve literal classification.
+
+  Respect the program's effective strict null checks setting, including TypeScript 6's strict-by-default behavior.
+
+- [#265](https://github.com/mike-north/api-extractor-tools/pull/265) [`3231bc1`](https://github.com/mike-north/api-extractor-tools/commit/3231bc1b759886d923496c815f2cd39483c9011f) Thanks [@mike-north](https://github.com/mike-north)! - Check top-level default-exported interfaces that are not merged with other declarations for forgotten exports.
+
 ## 0.3.2
 
 ### Patch Changes
