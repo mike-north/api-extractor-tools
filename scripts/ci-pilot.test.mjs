@@ -16,9 +16,251 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import ts from 'typescript'
+import { parse } from 'yaml'
 
 // Use the real tool versions while keeping every generated file in the fixture.
 const workspace = fileURLToPath(new URL('../', import.meta.url))
+
+test('the CI contract rejects unsafe workflow mutations', () => {
+  const source = readFileSync(
+    join(workspace, '.github/workflows/ci.yml'),
+    'utf8',
+  )
+  checkCiContract(parse(source))
+  const mutations = [
+    source.replace(
+      '      - name: Require CI lanes to succeed',
+      '      - name: Require CI lanes to succeed\n        "continue-on-error": true',
+    ),
+    source.replace(
+      '      - name: Test package entry points\n        run: pnpm test:entrypoints\n',
+      '',
+    ),
+    source.replace(
+      'test "$NODE_22_RESULT" = success\n',
+      'test "$NODE_22_RESULT" = success || true\n',
+    ),
+    source.replace(
+      '    runs-on: ubuntu-latest',
+      '    continue-on-error: false\n    runs-on: ubuntu-latest',
+    ),
+    source.replace(
+      '      - name: Checkout',
+      '      - name: Checkout\n        Continue-On-Error: false',
+    ),
+    source.replace(
+      '      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --engine-strict',
+      '      - uses: actions/setup-node@v4\n        with:\n          node-version: "24"\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --engine-strict',
+    ),
+    source.replace(
+      '      - name: Build packages',
+      '      - run: nvm use 24\n      - name: Build packages',
+    ),
+    source.replace(
+      '      - name: Build packages',
+      '      - uses: example/install-node@v1\n      - name: Build packages',
+    ),
+    source
+      .replace(
+        '      - name: Require CI lanes to succeed',
+        '      - name: Require CI lanes to succeed\n        shell: bash {0}',
+      )
+      .replace(
+        'test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success && test "$NODE_22_RESULT" = success',
+        'test "$SOURCE_CHECKS_RESULT" = success\n          test "$BUILD_CHECKS_RESULT" = success\n          test "$NODE_22_RESULT" = success\n          echo done',
+      ),
+    source.replace(
+      '        run: pnpm test:workspace',
+      '        run: echo skipped',
+    ),
+  ]
+  for (const mutated of mutations) {
+    assert.notEqual(mutated, source)
+    assert.throws(() => checkCiContract(parse(mutated)))
+  }
+})
+
+// The required job must faithfully report every lane and never skip runtime steps.
+function checkCiContract(ci) {
+  const lane = ci.jobs['node-22-runtime']
+  const gate = ci.jobs['build-and-test']
+  assert.ok(lane && gate)
+  assert.equal(ci.defaults, undefined)
+  assert.equal(ci.env, undefined)
+  assert.deepEqual(Object.keys(lane).sort(), ['runs-on', 'steps'])
+  assert.equal(lane['runs-on'], 'ubuntu-latest')
+  assert.deepEqual(Object.keys(gate).sort(), [
+    'if',
+    'needs',
+    'runs-on',
+    'steps',
+  ])
+  assert.equal(gate['runs-on'], 'ubuntu-latest')
+  // GitHub treats this key case-insensitively; no job may mask a failure.
+  for (const job of Object.values(ci.jobs))
+    for (const item of [job, ...(job.steps ?? [])])
+      for (const key of Object.keys(item))
+        assert.notEqual(key.toLowerCase(), 'continue-on-error')
+  const source = ci.jobs['source-checks']
+  assert.deepEqual(Object.keys(source).sort(), ['runs-on', 'steps'])
+  assert.equal(source['runs-on'], 'ubuntu-latest')
+  assert.deepEqual(
+    source.steps.map((step) => step.name),
+    [
+      'Checkout',
+      'Install pnpm',
+      'Setup Node.js',
+      'Install dependencies',
+      'Check workspace',
+      'Test workspace scripts',
+      'Block unapproved major releases',
+    ],
+  )
+  assert.deepEqual(
+    source.steps.slice(3).map((step) => step.run),
+    [
+      'pnpm install --frozen-lockfile',
+      'pnpm check:workspace',
+      'pnpm test:workspace',
+      'pnpm check:major-releases',
+    ],
+  )
+  assert.match(source.steps[0].uses, /^actions\/checkout@/)
+  assert.match(source.steps[1].uses, /^pnpm\/action-setup@/)
+  assert.match(source.steps[2].uses, /^actions\/setup-node@/)
+  for (const step of source.steps)
+    assert.ok(
+      Object.keys(step).every((key) =>
+        (step.uses ? ['name', 'uses', 'with'] : ['name', 'run']).includes(key),
+      ),
+    )
+  assert.equal(source.steps[0].with, undefined)
+  assert.equal(source.steps[1].with, undefined)
+  assert.deepEqual(Object.keys(source.steps[2].with).sort(), [
+    'cache',
+    'cache-dependency-path',
+    'node-version',
+  ])
+  assert.equal(lane.if, undefined)
+  for (const step of lane.steps) assert.equal(step.if, undefined)
+  // The lane has a closed set of actions and commands: arbitrary steps could
+  // replace Node or alter PATH even without invoking a known version manager.
+  assert.deepEqual(
+    lane.steps.map((step) => step.name),
+    [
+      'Checkout',
+      'Install pnpm',
+      'Setup Node.js',
+      'Install dependencies',
+      'Build packages',
+      'Test package runtimes',
+      'Test package entry points',
+    ],
+  )
+  assert.match(lane.steps[0].uses, /^actions\/checkout@/)
+  assert.match(lane.steps[1].uses, /^pnpm\/action-setup@/)
+  assert.match(lane.steps[2].uses, /^actions\/setup-node@/)
+  assert.equal(String(lane.steps[2].with?.['node-version']), '22.13.0')
+  for (const step of lane.steps) {
+    const allowed = step.uses ? ['name', 'uses', 'with'] : ['name', 'run']
+    assert.ok(Object.keys(step).every((key) => allowed.includes(key)))
+  }
+  assert.deepEqual(Object.keys(lane.steps[2].with).sort(), [
+    'cache',
+    'node-version',
+  ])
+  assert.equal(lane.steps[2].with.cache, 'pnpm')
+  assert.equal(lane.steps[0].with, undefined)
+  assert.equal(lane.steps[1].with, undefined)
+  for (const [name, command] of [
+    ['Install dependencies', 'pnpm install --frozen-lockfile --engine-strict'],
+    ['Build packages', 'pnpm build'],
+    [
+      'Test package runtimes',
+      'NX_TUI=false pnpm exec nx run-many -t test --exclude api-extractor-tools --parallel',
+    ],
+    ['Test package entry points', 'pnpm test:entrypoints'],
+  ]) {
+    assert.equal(
+      lane.steps.filter((step) => step.name === name && step.run === command)
+        .length,
+      1,
+      name,
+    )
+  }
+  assert.match(gate.if, /^(?:\$\{\{\s*)?always\(\)(?:\s*\}\})?$/)
+  assert.deepEqual([...gate.needs].sort(), [
+    'build-checks',
+    'node-22-runtime',
+    'source-checks',
+  ])
+  assert.equal(gate.steps.length, 1)
+  const step = gate.steps[0]
+  assert.ok(
+    Object.keys(step).every((key) =>
+      ['name', 'env', 'run', 'shell'].includes(key),
+    ),
+  )
+  assert.equal(step.if, undefined)
+  const lanes = {
+    SOURCE_CHECKS_RESULT: 'source-checks',
+    BUILD_CHECKS_RESULT: 'build-checks',
+    NODE_22_RESULT: 'node-22-runtime',
+  }
+  assert.deepEqual(
+    Object.keys(step.env ?? {}).sort(),
+    Object.keys(lanes).sort(),
+  )
+  for (const [variable, name] of Object.entries(lanes)) {
+    assert.equal(step.env?.[variable], `\${{ needs.${name}.result }}`)
+  }
+  // Default bash enables errexit and pipefail; an explicit template controls
+  // its own flags, so run the same script file through that template.
+  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-'))
+  const script = join(dir, 'gate.sh')
+  writeFileSync(script, step.run)
+  const shell = step.shell ?? 'bash -e -o pipefail {0}'
+  const parts = shell.trim().split(/\s+/)
+  assert.equal(parts[0], 'bash')
+  assert.equal(parts.filter((part) => part === '{0}').length, 1)
+  const run = (env) => {
+    const result = spawnSync(
+      'bash',
+      parts.slice(1).map((part) => (part === '{0}' ? script : part)),
+      { env: { ...process.env, ...env } },
+    )
+    assert.ifError(result.error)
+    assert.notEqual(result.status, null)
+    return result.status
+  }
+  const success = Object.fromEntries(
+    Object.keys(lanes).map((key) => [key, 'success']),
+  )
+  try {
+    assert.equal(run(success), 0)
+    for (const a of ['success', 'failure', 'cancelled', 'skipped'])
+      for (const b of ['success', 'failure', 'cancelled', 'skipped'])
+        for (const c of ['success', 'failure', 'cancelled', 'skipped'])
+          if ([a, b, c].some((result) => result !== 'success'))
+            assert.notEqual(
+              run({
+                SOURCE_CHECKS_RESULT: a,
+                BUILD_CHECKS_RESULT: b,
+                NODE_22_RESULT: c,
+              }),
+              0,
+              `${a}, ${b}, ${c}`,
+            )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('the required CI check includes the supported Node runtime lane', () => {
+  checkCiContract(
+    parse(readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')),
+  )
+})
 
 /** Lay out only the files needed by a command so the real checkout is never modified. */
 function fixture(t) {
@@ -636,22 +878,16 @@ export interface Preview { draft: boolean }
 })
 
 test('the required CI build lane runs standalone type assertions', () => {
-  const ci = readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')
-  const buildChecks = ci
-    .split(/^  build-checks:\n/m)[1]
-    ?.split(/^  build-and-test:\n/m)[0]
-  const typeStep = buildChecks
-    ?.split(/^      - name: /m)
-    .slice(1)
-    .find((step) => /^        run: pnpm test:types$/m.test(step))
-  assert.ok(typeStep, 'expected pnpm test:types in build-checks')
-  assert.doesNotMatch(typeStep, /^        (?:if|continue-on-error):/m)
-  assert.ok(
-    /^  build-and-test:\n[\s\S]*?^    needs: \[[^\n]*\bbuild-checks\b[^\n]*\]/m.test(
-      ci,
-    ),
-    'expected build-and-test to require build-checks',
+  const jobs = parse(
+    readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8'),
+  ).jobs
+  const step = jobs['build-checks'].steps.find(
+    (item) => item.run === 'pnpm test:types',
   )
+  assert.ok(step)
+  assert.equal(step.if, undefined)
+  assert.ok(!step['continue-on-error'])
+  assert.ok(jobs['build-and-test'].needs.includes('build-checks'))
 })
 
 test('extractor-lib typechecks its compiler tests and package type assertions', () => {

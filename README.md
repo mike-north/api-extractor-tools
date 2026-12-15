@@ -4,6 +4,8 @@
 
 A collection of tools that extend [@microsoft/api-extractor](https://api-extractor.com/) for TypeScript library authors. These packages help with declaration file management and semantic versioning analysis.
 
+All packages support Node.js `^22.13.0 || >=24`.
+
 ## Packages
 
 ### [@api-extractor-tools/module-declaration-merger](./tools/module-declaration-merger)

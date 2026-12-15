@@ -73,5 +73,8 @@
   "files": [
     "dist"
   ],
-  "sideEffects": false
+  "sideEffects": false,
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  }
 }

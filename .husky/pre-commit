@@ -4,6 +4,10 @@ set -e
 # Lint and format staged files
 pnpm lint:staged
 
+# Keep Git's commit index for lint-staged, then isolate repositories created by tests.
+vars=$(git rev-parse --local-env-vars)
+unset ${vars:?Git returned no local environment variables}
+
 # Run workspace-wide checks (knip)
 pnpm run check:workspace
 
