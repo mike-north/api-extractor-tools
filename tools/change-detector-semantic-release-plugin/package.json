@@ -42,6 +42,9 @@
     "directory": "tools/change-detector-semantic-release-plugin"
   },
   "packageManager": "pnpm@10.24.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "dependencies": {
     "@api-extractor-tools/change-detector": "workspace:*",
     "@api-extractor-tools/changeset-change-detector": "workspace:*"

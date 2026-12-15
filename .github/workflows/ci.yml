@@ -143,7 +143,7 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
-  node-20-runtime:
+  node-22-runtime:
     runs-on: ubuntu-latest
 
     steps:
@@ -156,7 +156,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22.12.0"
           cache: "pnpm"
 
       - name: Install dependencies
@@ -241,7 +241,7 @@ jobs:
   # GitHub would normally skip jobs that depend on it.
   build-and-test:
     runs-on: ubuntu-latest
-    needs: [source-checks, build-checks, node-20-runtime]
+    needs: [source-checks, build-checks, node-22-runtime]
     if: ${{ always() }}
 
     steps:
@@ -249,9 +249,9 @@ jobs:
         env:
           SOURCE_CHECKS_RESULT: ${{ needs.source-checks.result }}
           BUILD_CHECKS_RESULT: ${{ needs.build-checks.result }}
-          NODE_20_RESULT: ${{ needs.node-20-runtime.result }}
+          NODE_22_RESULT: ${{ needs.node-22-runtime.result }}
         run: |
           echo "Source checks: $SOURCE_CHECKS_RESULT"
           echo "Build and coverage checks: $BUILD_CHECKS_RESULT"
-          echo "Node 20 runtime tests: $NODE_20_RESULT"
-          test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success && test "$NODE_20_RESULT" = success
+          echo "Node 22 runtime tests: $NODE_22_RESULT"
+          test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success && test "$NODE_22_RESULT" = success

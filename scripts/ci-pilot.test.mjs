@@ -20,6 +20,35 @@ import ts from 'typescript'
 // Use the real tool versions while keeping every generated file in the fixture.
 const workspace = fileURLToPath(new URL('../', import.meta.url))
 
+test('the required CI check includes the supported Node runtime lane', () => {
+  const ci = readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')
+  const lane = ci.split(/^  node-22-runtime:\n/m)[1]?.split(/^  [\w-]+:\n/m)[0]
+  const required = ci.split(/^  build-and-test:\n/m)[1]
+  assert.ok(lane)
+  assert.match(lane, /node-version: ["']22\.12\.0["']/)
+  assert.match(lane, /run: NX_TUI=false pnpm exec nx run-many -t test/)
+  assert.match(
+    required,
+    /needs: \[source-checks, build-checks, node-22-runtime\]/,
+  )
+  assert.match(
+    required,
+    /NODE_22_RESULT: \$\{\{ needs\.node-22-runtime\.result \}\}/,
+  )
+  assert.match(required, /test "\$NODE_22_RESULT" = success/)
+  const root = JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
+  assert.equal(root.engines.node, '>=22.12.0')
+  for (const name of [
+    'extractor-lib',
+    'change-detector-semantic-release-plugin',
+  ]) {
+    const manifest = JSON.parse(
+      readFileSync(join(workspace, 'tools', name, 'package.json'), 'utf8'),
+    )
+    assert.equal(manifest.engines?.node, '>=22.12.0', name)
+  }
+})
+
 /** Lay out only the files needed by a command so the real checkout is never modified. */
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'ci-pilot-'))

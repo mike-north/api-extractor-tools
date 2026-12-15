@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 
-it('advertises the ESLint utility dependency’s supported runtime versions', () => {
+it('advertises the supported Node runtime floor', () => {
   const manifest = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as unknown
 
   expect(manifest).toMatchObject({
-    engines: { node: '^18.18.0 || ^20.9.0 || >=21.1.0' },
+    engines: { node: '>=22.12.0' },
     peerDependencies: {
       eslint: '^8.57.0 || ^9.0.0',
       typescript: '>=5.5.0 <6.1.0',
