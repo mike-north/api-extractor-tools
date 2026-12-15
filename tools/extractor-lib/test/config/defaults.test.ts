@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- JSON round-trip copies of the config are typed any */
 import { describe, it, expect } from 'vitest'
 import {
   getDefaultApiReportConfig,

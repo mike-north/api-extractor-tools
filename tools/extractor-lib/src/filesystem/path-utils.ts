@@ -25,7 +25,7 @@ export function isAbsolute(path: string): boolean {
   }
 
   // Unix-style absolute path
-  if (path[0] === '/') {
+  if (path.startsWith('/')) {
     return true
   }
 

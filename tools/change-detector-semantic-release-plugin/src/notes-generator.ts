@@ -280,7 +280,7 @@ function formatScannedCodeSpan(
   runs: BacktickRuns,
   rangeStart: number,
   rangeEnd: number,
-  escapeLineEndings: boolean = false,
+  escapeLineEndings = false,
 ): string {
   // cmark-gfm accepts at most 80 backticks in a code span delimiter.
   const maxDelimiterLength = 80
@@ -325,7 +325,7 @@ function formatScannedCodeSpan(
 
 function escapeMarkdownPunctuation(
   value: string,
-  escapeLeadingMarker: boolean = true,
+  escapeLeadingMarker = true,
 ): string {
   const punctuation = /[&<[\]\\_*~]/g
   const leadingMarker = escapeLeadingMarker
@@ -428,7 +428,7 @@ function getNodeKindBadge(kind: ClassifiedChange['nodeKind']): string {
 /**
  * Truncates a long signature to a reasonable length.
  */
-function truncateSignature(signature: string, maxLength: number = 80): string {
+function truncateSignature(signature: string, maxLength = 80): string {
   // Remove newlines and extra whitespace
   const normalized = signature.replace(/\s+/g, ' ').trim()
 

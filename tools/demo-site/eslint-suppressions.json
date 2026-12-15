@@ -1,0 +1,22 @@
+{
+  "src/themes/gruvbox.ts": {
+    "@typescript-eslint/array-type": {
+      "count": 1
+    }
+  },
+  "src/utils/encoding.ts": {
+    "@typescript-eslint/prefer-for-of": {
+      "count": 1
+    }
+  },
+  "src/utils/policySerializer.ts": {
+    "@typescript-eslint/restrict-template-expressions": {
+      "count": 1
+    }
+  },
+  "test/policySerializer.test.ts": {
+    "@typescript-eslint/array-type": {
+      "count": 1
+    }
+  }
+}

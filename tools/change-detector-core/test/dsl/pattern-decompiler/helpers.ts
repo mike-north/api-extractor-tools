@@ -42,11 +42,11 @@ export function createDimensionalRule(
  */
 export function createPatternRule(
   template: PatternTemplate,
-  variables: Array<{
+  variables: {
     name: string
     value: ChangeTarget | NodeKind
     type: 'target' | 'nodeKind' | 'condition' | 'pattern'
-  }>,
+  }[],
   returns: 'major' | 'minor' | 'patch' | 'none' = 'major',
   description?: string,
 ): PatternRule {

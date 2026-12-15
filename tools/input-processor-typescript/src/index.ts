@@ -49,7 +49,7 @@ export class TypeScriptProcessor implements InputProcessor {
    * @param filename - Optional filename for context (defaults to 'input.d.ts')
    * @returns Process result with symbols, errors, and source mapping
    */
-  process(content: string, filename: string = 'input.d.ts'): ProcessResult {
+  process(content: string, filename = 'input.d.ts'): ProcessResult {
     const result = parseDeclarationString(content, this.tsModule, filename)
 
     // Build source mapping from symbols that have source locations

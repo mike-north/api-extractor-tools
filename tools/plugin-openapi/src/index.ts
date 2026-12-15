@@ -452,7 +452,7 @@ function generateOperationSignature(
   const successResponse =
     operation.responses['200'] ||
     operation.responses['201'] ||
-    operation.responses['default']
+    operation.responses.default
   if (successResponse && !isReference(successResponse)) {
     if (!isOpenAPIv2(document)) {
       const response = successResponse as ResponseObjectV3
@@ -495,7 +495,7 @@ export class OpenAPIv2Processor implements InputProcessor {
    * @param filename - Optional filename for context
    * @returns Process result with symbols and any errors
    */
-  process(content: string, filename: string = 'openapi.yaml'): ProcessResult {
+  process(content: string, filename = 'openapi.yaml'): ProcessResult {
     const symbols = new Map<string, ExportedSymbol>()
     const errors: string[] = []
 
@@ -599,7 +599,7 @@ export class OpenAPIv3Processor implements InputProcessor {
    * @param filename - Optional filename for context
    * @returns Process result with symbols and any errors
    */
-  process(content: string, filename: string = 'openapi.yaml'): ProcessResult {
+  process(content: string, filename = 'openapi.yaml'): ProcessResult {
     const symbols = new Map<string, ExportedSymbol>()
     const errors: string[] = []
 

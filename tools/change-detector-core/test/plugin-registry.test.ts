@@ -10,13 +10,13 @@ import type { ChangeDetectorPlugin } from '../src/plugin-types'
 function createTestPlugin(
   id: string,
   options: {
-    inputProcessors?: Array<{
+    inputProcessors?: {
       id: string
       extensions: string[]
-    }>
-    policies?: Array<{ id: string }>
-    reporters?: Array<{ id: string; format: 'text' | 'markdown' | 'json' }>
-    validators?: Array<{ id: string }>
+    }[]
+    policies?: { id: string }[]
+    reporters?: { id: string; format: 'text' | 'markdown' | 'json' }[]
+    validators?: { id: string }[]
   } = {},
 ): ChangeDetectorPlugin {
   return {
@@ -213,7 +213,9 @@ describe('createPluginRegistry', () => {
           ...replacement,
           validators: {},
         } as ChangeDetectorPlugin
-        expect(() => registry.register(invalid, { force })).toThrow()
+        expect(() => {
+          registry.register(invalid, { force })
+        }).toThrow()
         expect(lookupState()).toEqual(before)
       },
     )
@@ -234,7 +236,9 @@ describe('createPluginRegistry', () => {
         reporters: [{ ...replacement.reporters![0]!, format: 42 }],
       } as unknown as ChangeDetectorPlugin
 
-      expect(() => registry.register(invalid, { force: true })).toThrow()
+      expect(() => {
+        registry.register(invalid, { force: true })
+      }).toThrow()
       expect(registry.plugins.get(id)).toBe(original)
       expect(registry.findReportersForFormat('json')).toHaveLength(1)
       expect(registry.findInputProcessorsForExtension('.old')).toHaveLength(1)
@@ -288,16 +292,18 @@ describe('createPluginRegistry', () => {
         ...plugin,
         metadata: { ...plugin.metadata, id: Symbol('invalid') },
       } as unknown as ChangeDetectorPlugin
-      expect(() => registry.register(invalidId)).toThrow('metadata.id')
+      expect(() => {
+        registry.register(invalidId)
+      }).toThrow('metadata.id')
 
       const invalidExtension = createTestPlugin('test-plugin', {
         inputProcessors: [
           { id: 'invalid', extensions: [42n as unknown as string] },
         ],
       })
-      expect(() => registry.register(invalidExtension)).toThrow(
-        'inputProcessors[0].extensions[0]',
-      )
+      expect(() => {
+        registry.register(invalidExtension)
+      }).toThrow('inputProcessors[0].extensions[0]')
       expect(registry.plugins.size).toBe(0)
     })
 

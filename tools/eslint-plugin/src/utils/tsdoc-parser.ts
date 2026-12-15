@@ -159,7 +159,7 @@ export function extractEnumType(commentText: string): EnumTypeExtraction {
  */
 function isBlockComment(comment: TSESTree.Comment): boolean {
   // TSESTree.Comment.type is 'Line' | 'Block' - comparing to string literal
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison -- comment types are string enum members, and 'Block' is the value ESLint reports
   return comment.type === 'Block'
 }
 

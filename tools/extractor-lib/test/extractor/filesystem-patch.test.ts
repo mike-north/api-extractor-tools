@@ -27,7 +27,7 @@ describe('patchFileSystem', () => {
   it('should patch FileSystem.exists to use virtual filesystem', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { exists: (path: string) => boolean }
     }
@@ -43,7 +43,7 @@ describe('patchFileSystem', () => {
   it('should patch FileSystem.readFile to use virtual filesystem', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { readFile: (path: string) => string }
     }
@@ -59,7 +59,7 @@ describe('patchFileSystem', () => {
   it('should patch FileSystem.writeFile to capture writes', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { writeFile: (path: string, contents: string) => void }
     }
@@ -77,7 +77,7 @@ describe('patchFileSystem', () => {
   it('should handle Buffer in writeFile', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { writeFile: (path: string, contents: Buffer) => void }
     }
@@ -101,7 +101,7 @@ describe('patchFileSystem', () => {
 
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { readFolderItemNames: (path: string) => string[] }
     }
@@ -115,7 +115,7 @@ describe('patchFileSystem', () => {
 
   it('should restore FileSystem methods after calling restore', () => {
     // Get original methods
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: {
         exists: (path: string) => boolean
@@ -145,7 +145,7 @@ describe('patchFileSystem', () => {
   it('should handle multiple writes to the same file', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { writeFile: (path: string, contents: string) => void }
     }
@@ -162,28 +162,36 @@ describe('patchFileSystem', () => {
   it('should handle FileSystem.ensureFolder without errors', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { ensureFolder: (path: string) => void }
     }
 
     // Should not throw
-    expect(() => FileSystem.ensureFolder('/project/output')).not.toThrow()
-    expect(() => FileSystem.ensureFolder('/project/nested/dir')).not.toThrow()
+    expect(() => {
+      FileSystem.ensureFolder('/project/output')
+    }).not.toThrow()
+    expect(() => {
+      FileSystem.ensureFolder('/project/nested/dir')
+    }).not.toThrow()
   })
 
   // Negative test: invalid folder path
   it('should throw error for invalid folder path in ensureFolder', () => {
     restore = patchFileSystem(fs, writtenFiles)
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads the same CommonJS FileSystem class that patchFileSystem mutates
     const { FileSystem } = require('@rushstack/node-core-library') as {
       FileSystem: { ensureFolder: (path: string) => void }
     }
 
     // Should throw for invalid paths
-    expect(() => FileSystem.ensureFolder('')).toThrow('Invalid folder path')
-    // @ts-expect-error - Testing invalid input
-    expect(() => FileSystem.ensureFolder(null)).toThrow('Invalid folder path')
+    expect(() => {
+      FileSystem.ensureFolder('')
+    }).toThrow('Invalid folder path')
+    expect(() => {
+      // @ts-expect-error - Testing invalid input
+      FileSystem.ensureFolder(null)
+    }).toThrow('Invalid folder path')
   })
 })

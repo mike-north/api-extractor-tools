@@ -1,4 +1,4 @@
-/* eslint-disable tsdoc/syntax */
+/* eslint-disable tsdoc/syntax -- JSDoc type annotations in this script are not TSDoc */
 import * as ts from 'typescript'
 import {
   analyzeChanges,

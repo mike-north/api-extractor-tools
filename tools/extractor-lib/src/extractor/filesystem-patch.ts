@@ -44,7 +44,7 @@ export function patchFileSystem(
   writtenFiles: Map<string, string>,
 ): () => void {
   // Dynamically import FileSystem to avoid issues if the module isn't available
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- the patch must mutate the CommonJS FileSystem class that API Extractor itself requires
   const { FileSystem } = require('@rushstack/node-core-library') as {
     FileSystem: {
       exists: (path: string) => boolean

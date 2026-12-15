@@ -98,7 +98,13 @@
     },
     "check:eslint": {
       "cache": true,
-      "inputs": ["source", "tests", "eslintConfig", "ciCacheVersion"],
+      "inputs": [
+        "source",
+        "tests",
+        "eslintConfig",
+        "ciCacheVersion",
+        "{projectRoot}/eslint-suppressions.json"
+      ],
       "outputs": []
     },
     "check:typecheck-tests": {

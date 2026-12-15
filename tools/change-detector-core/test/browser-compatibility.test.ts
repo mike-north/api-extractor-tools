@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- the assertions read package.json, which is imported as untyped JSON */
 import { describe, it, expect } from 'vitest'
 import * as fs from 'fs/promises'
 import * as path from 'path'
@@ -54,7 +54,7 @@ describe('Browser Compatibility', { timeout: 30000 }, () => {
       throw new Error('Could not find package.json')
     }
     // Verify the package.json exports are correctly configured
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- package.json is imported as untyped JSON
     const packageJson: any = await import(packageJsonPath)
 
     // Should have proper exports configuration

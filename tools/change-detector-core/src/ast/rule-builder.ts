@@ -207,7 +207,7 @@ export class RuleBuilder {
   /**
    * Matches only nested changes (changes within other constructs).
    */
-  nested(isNested: boolean = true): this {
+  nested(isNested = true): this {
     this.nestedCondition = isNested
     return this
   }

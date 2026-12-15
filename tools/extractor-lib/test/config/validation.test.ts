@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- asymmetric matchers such as expect.objectContaining return any */
 import { describe, it, expect } from 'vitest'
 import {
   validateConfig,
@@ -757,14 +757,18 @@ describe('validateConfig', () => {
 describe('assertValidConfig', () => {
   it('should not throw for valid config', () => {
     const config = createValidConfig()
-    expect(() => assertValidConfig(config)).not.toThrow()
+    expect(() => {
+      assertValidConfig(config)
+    }).not.toThrow()
   })
 
   it('should throw for invalid config', () => {
     const config = createValidConfig()
     config.mainEntryPointFilePath = ''
 
-    expect(() => assertValidConfig(config)).toThrow(/Invalid configuration/)
+    expect(() => {
+      assertValidConfig(config)
+    }).toThrow(/Invalid configuration/)
   })
 
   it('should include all errors in thrown message', () => {
@@ -774,8 +778,14 @@ describe('assertValidConfig', () => {
       compilerOptions: null,
     } as unknown as IExtractorLibConfig
 
-    expect(() => assertValidConfig(config)).toThrow(/mainEntryPointFilePath/)
-    expect(() => assertValidConfig(config)).toThrow(/packageName/)
-    expect(() => assertValidConfig(config)).toThrow(/compilerOptions/)
+    expect(() => {
+      assertValidConfig(config)
+    }).toThrow(/mainEntryPointFilePath/)
+    expect(() => {
+      assertValidConfig(config)
+    }).toThrow(/packageName/)
+    expect(() => {
+      assertValidConfig(config)
+    }).toThrow(/compilerOptions/)
   })
 })

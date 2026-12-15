@@ -79,7 +79,7 @@ export function decompileToPattern(
   dimensional: DimensionalRule,
 ): PatternDecompileResult {
   // Validate input
-  if (!dimensional || dimensional.type !== 'dimensional') {
+  if (dimensional?.type !== 'dimensional') {
     return {
       success: false,
       confidence: 0,
@@ -263,7 +263,7 @@ function createFallbackPattern(
  */
 export function findBestPattern(dimensional: DimensionalRule): string | null {
   // Validate input
-  if (!dimensional || dimensional.type !== 'dimensional') {
+  if (dimensional?.type !== 'dimensional') {
     return null
   }
 

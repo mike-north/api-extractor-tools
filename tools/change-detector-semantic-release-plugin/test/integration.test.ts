@@ -196,14 +196,18 @@ describe('Integration: Complete Plugin Lifecycle', () => {
       })
 
       // Verify conditions
-      expect(() => verifyConditions({}, context)).not.toThrow()
+      expect(() => {
+        verifyConditions({}, context)
+      }).not.toThrow()
 
       // Analyze commits
       const bump = analyzeCommits({}, context)
       expect(bump).toBeNull() // validate mode returns null
 
       // Verify release
-      expect(() => verifyRelease({}, context)).not.toThrow()
+      expect(() => {
+        verifyRelease({}, context)
+      }).not.toThrow()
 
       // Generate notes
       const notes = generateNotes({}, context)
@@ -254,9 +258,9 @@ describe('Integration: Complete Plugin Lifecycle', () => {
       analyzeCommits({}, context)
 
       // Should fail in verifyRelease
-      expect(() => verifyRelease({}, context)).toThrow(
-        /API CHANGE VALIDATION FAILED/,
-      )
+      expect(() => {
+        verifyRelease({}, context)
+      }).toThrow(/API CHANGE VALIDATION FAILED/)
     })
 
     it('warns but allows over-bumping', async () => {
@@ -301,7 +305,9 @@ describe('Integration: Complete Plugin Lifecycle', () => {
       analyzeCommits({}, context)
 
       // Should succeed with warning
-      expect(() => verifyRelease({}, context)).not.toThrow()
+      expect(() => {
+        verifyRelease({}, context)
+      }).not.toThrow()
     })
 
     it('handles failOnMismatch=false in validate mode', async () => {
@@ -345,9 +351,9 @@ describe('Integration: Complete Plugin Lifecycle', () => {
       analyzeCommits({ failOnMismatch: false }, context)
 
       // Should not throw with failOnMismatch=false
-      expect(() =>
-        verifyRelease({ failOnMismatch: false }, context),
-      ).not.toThrow()
+      expect(() => {
+        verifyRelease({ failOnMismatch: false }, context)
+      }).not.toThrow()
     })
   })
 
@@ -527,7 +533,9 @@ describe('Integration: Complete Plugin Lifecycle', () => {
       analyzeCommits({ mode: 'advisory' }, context)
 
       // Should not throw in advisory mode
-      expect(() => verifyRelease({ mode: 'advisory' }, context)).not.toThrow()
+      expect(() => {
+        verifyRelease({ mode: 'advisory' }, context)
+      }).not.toThrow()
     })
 
     it('proceeds when declaration file is missing', async () => {
@@ -542,9 +550,9 @@ describe('Integration: Complete Plugin Lifecycle', () => {
       const context = createMockContext(project.baseDir)
 
       // Should not throw in advisory mode
-      expect(() =>
-        verifyConditions({ mode: 'advisory' }, context),
-      ).not.toThrow()
+      expect(() => {
+        verifyConditions({ mode: 'advisory' }, context)
+      }).not.toThrow()
     })
   })
 

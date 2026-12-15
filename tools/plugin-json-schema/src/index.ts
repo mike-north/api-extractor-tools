@@ -268,7 +268,7 @@ function getArrayTypeString(items: JSONSchema['items']): string {
  */
 function extractRefName(ref: string): string {
   // Handle local refs like "#/$defs/Name" or "#/definitions/Name"
-  const match = ref.match(/^#\/(?:\$defs|definitions)\/(.+)$/)
+  const match = /^#\/(?:\$defs|definitions)\/(.+)$/.exec(ref)
   if (match?.[1]) {
     return match[1]
   }
@@ -283,7 +283,7 @@ function extractRefName(ref: string): string {
 function extractDefinitions(
   defs: Record<string, JSONSchema>,
   symbols: Map<string, ExportedSymbol>,
-  prefix: string = '',
+  prefix = '',
 ): void {
   for (const [name, schema] of Object.entries(defs)) {
     const fullName = prefix ? `${prefix}.${name}` : name
@@ -322,7 +322,7 @@ export class JsonSchemaProcessor implements InputProcessor {
    * @param filename - Optional filename for context (defaults to 'schema.json')
    * @returns Process result with symbols and any errors
    */
-  process(content: string, filename: string = 'schema.json'): ProcessResult {
+  process(content: string, filename = 'schema.json'): ProcessResult {
     const symbols = new Map<string, ExportedSymbol>()
     const errors: string[] = []
 

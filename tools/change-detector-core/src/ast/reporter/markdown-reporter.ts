@@ -139,7 +139,7 @@ function formatScannedCodeSpan(
   runs: BacktickRuns,
   rangeStart: number,
   rangeEnd: number,
-  escapeLineEndings: boolean = false,
+  escapeLineEndings = false,
 ): string {
   // cmark-gfm accepts at most 80 backticks in a code span delimiter.
   const maxDelimiterLength = 80
@@ -184,7 +184,7 @@ function formatScannedCodeSpan(
 
 function escapeMarkdownPunctuation(
   value: string,
-  escapeLeadingMarker: boolean = true,
+  escapeLeadingMarker = true,
 ): string {
   const punctuation = /[&<[\]\\_*~]/g
   const leadingMarker = escapeLeadingMarker
@@ -240,7 +240,7 @@ function getMarkdownEmoji(releaseType: ReleaseType): string {
 function formatChangeAsMarkdown(
   change: DisplayChange,
   options: ASTReporterOptions,
-  depth: number = 0,
+  depth = 0,
 ): string {
   const lines: string[] = []
   const indent = '  '.repeat(depth)

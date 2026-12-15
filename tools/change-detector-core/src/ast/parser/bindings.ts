@@ -402,9 +402,9 @@ export function bindDeclarations(
         }
       }
     }
-    tsModule.forEachChild(declaration, (child) =>
-      visit(child, modulePath ?? namespacePath),
-    )
+    tsModule.forEachChild(declaration, (child) => {
+      visit(child, modulePath ?? namespacePath)
+    })
   }
   visit(sourceFile)
 
@@ -476,9 +476,9 @@ export function bindDeclarations(
         markAllPrivateMembers()
       }
     }
-    tsModule.forEachChild(current, (child) =>
-      recordReferences(child, insideType, containingClass),
-    )
+    tsModule.forEachChild(current, (child) => {
+      recordReferences(child, insideType, containingClass)
+    })
   }
   recordReferences(sourceFile)
 

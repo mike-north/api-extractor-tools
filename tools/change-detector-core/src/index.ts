@@ -555,7 +555,7 @@ function nodeToExportedSymbol(node: AnalyzableNode): ExportedSymbol {
 export function parseDeclarationString(
   content: string,
   _tsModule: typeof ts,
-  _filename: string = 'input.d.ts',
+  _filename = 'input.d.ts',
 ): ParseDeclarationResult {
   const analysis = parseASTModuleSimple(content, { extractMetadata: true })
 
