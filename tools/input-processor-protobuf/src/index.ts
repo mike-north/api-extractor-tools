@@ -106,7 +106,7 @@ function extractSymbols(
   ns: protobuf.NamespaceBase,
   symbols: Map<string, ExportedSymbol>,
   options: ProtobufProcessorOptions,
-  prefix: string = '',
+  prefix = '',
 ): void {
   const includeNested = options.includeNested !== false
   const includeServices = options.includeServices !== false
@@ -171,7 +171,7 @@ export class ProtoFileProcessor implements InputProcessor {
    * @param filename - Optional filename for context (defaults to 'input.proto')
    * @returns Process result with symbols and any errors
    */
-  process(content: string, filename: string = 'input.proto'): ProcessResult {
+  process(content: string, filename = 'input.proto'): ProcessResult {
     const symbols = new Map<string, ExportedSymbol>()
     const errors: string[] = []
 
@@ -215,7 +215,7 @@ export class JsonDescriptorProcessor implements InputProcessor {
    * @param filename - Optional filename for context (defaults to 'input.json')
    * @returns Process result with symbols and any errors
    */
-  process(content: string, filename: string = 'input.json'): ProcessResult {
+  process(content: string, filename = 'input.json'): ProcessResult {
     const symbols = new Map<string, ExportedSymbol>()
     const errors: string[] = []
 

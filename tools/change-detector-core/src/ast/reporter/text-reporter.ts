@@ -24,7 +24,7 @@ import {
 function formatChangeAsText(
   change: DisplayChange,
   options: ASTReporterOptions,
-  indent: string = '',
+  indent = '',
 ): string {
   const lines: string[] = []
 

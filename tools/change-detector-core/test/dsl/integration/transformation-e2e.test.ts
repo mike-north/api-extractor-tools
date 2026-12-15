@@ -1,6 +1,6 @@
 /**
  * End-to-End Transformation Tests for the Progressive DSL System
- * 
+ *
  * This test suite provides comprehensive coverage for all transformation permutations
  * between Intent ↔ Pattern ↔ Dimensional rule types, verifying confidence scores,
  * semantic preservation, and error handling throughout the complete pipeline.
@@ -40,7 +40,7 @@ describe('Transformation End-to-End Tests', () => {
       expect(patternRule.type).toBe('pattern')
       expect(patternRule.returns).toBe('major')
 
-      // Forward transformation: Pattern → Dimensional  
+      // Forward transformation: Pattern → Dimensional
       const compileResult = compilePattern(patternRule)
       expect(compileResult.success).toBe(true)
       expect(compileResult.dimensional).toBeDefined()
@@ -72,7 +72,7 @@ describe('Transformation End-to-End Tests', () => {
 
       // Verify semantic preservation
       expect(reconstructedIntent.returns).toBe(originalIntent.returns)
-      
+
       // High-level semantic equivalence (may not be exact string match)
       expect([
         'breaking removal',
@@ -90,7 +90,7 @@ describe('Transformation End-to-End Tests', () => {
       }
 
       const parseResult = parseIntent(complexIntent)
-      
+
       if (!parseResult.success) {
         // Should provide helpful error information
         expect(parseResult.errors).toBeDefined()
@@ -100,14 +100,14 @@ describe('Transformation End-to-End Tests', () => {
         // If parsing succeeds, continue the transformation
         const patternRule = parseResult.pattern!
         const compileResult = compilePattern(patternRule)
-        
+
         expect(compileResult.success || compileResult.warnings).toBeDefined()
-        
+
         if (compileResult.dimensional) {
           // Verify the dimensional rule captures type narrowing semantics
           expect(
             compileResult.dimensional.aspect?.includes('type') ||
-            compileResult.dimensional.impact?.includes('narrowing')
+              compileResult.dimensional.impact?.includes('narrowing'),
           ).toBe(true)
         }
       }
@@ -115,29 +115,35 @@ describe('Transformation End-to-End Tests', () => {
 
     it('should maintain confidence tracking throughout transformations', () => {
       const testCases: IntentRule[] = [
-        { type: 'intent', expression: 'deprecation is patch', returns: 'patch' },
+        {
+          type: 'intent',
+          expression: 'deprecation is patch',
+          returns: 'patch',
+        },
         { type: 'intent', expression: 'safe addition', returns: 'none' },
         { type: 'intent', expression: 'rename is breaking', returns: 'major' },
       ]
 
       for (const intentRule of testCases) {
         const parseResult = parseIntent(intentRule)
-        
+
         if (parseResult.success && parseResult.pattern) {
           const compileResult = compilePattern(parseResult.pattern)
-          
+
           if (compileResult.success && compileResult.dimensional) {
-            const decompileResult = decompileToPattern(compileResult.dimensional)
-            
+            const decompileResult = decompileToPattern(
+              compileResult.dimensional,
+            )
+
             expect(decompileResult.confidence).toBeGreaterThanOrEqual(0)
             expect(decompileResult.confidence).toBeLessThanOrEqual(1)
-            
+
             if (decompileResult.success && decompileResult.pattern) {
               const synthesisResult = synthesizeIntent(decompileResult.pattern)
-              
+
               expect(synthesisResult.confidence).toBeGreaterThanOrEqual(0)
               expect(synthesisResult.confidence).toBeLessThanOrEqual(1)
-              
+
               // High confidence should be maintained for well-known patterns
               if (intentRule.expression === 'deprecation is patch') {
                 expect(synthesisResult.confidence).toBeGreaterThan(0.8)
@@ -156,14 +162,14 @@ describe('Transformation End-to-End Tests', () => {
         expression: 'breaking removal',
         returns: 'major',
       } as IntentRule,
-      
+
       pattern: {
-        type: 'pattern', 
+        type: 'pattern',
         template: 'removed {target}',
         variables: [{ name: 'target', value: 'export', type: 'target' }],
         returns: 'major',
       } as PatternRule,
-      
+
       dimensional: {
         type: 'dimensional',
         action: ['removed'],
@@ -182,7 +188,7 @@ describe('Transformation End-to-End Tests', () => {
     it('should transform Intent → Dimensional (via Pattern)', () => {
       const parseResult = parseIntent(testRules.intent)
       expect(parseResult.success).toBe(true)
-      
+
       if (parseResult.pattern) {
         const compileResult = compilePattern(parseResult.pattern)
         expect(compileResult.success).toBe(true)
@@ -217,7 +223,7 @@ describe('Transformation End-to-End Tests', () => {
     it('should transform Dimensional → Intent (via Pattern)', () => {
       const decompileResult = decompileToPattern(testRules.dimensional)
       expect(decompileResult.success).toBe(true)
-      
+
       if (decompileResult.pattern) {
         const synthesisResult = synthesizeIntent(decompileResult.pattern)
         expect(synthesisResult.success).toBe(true)
@@ -245,7 +251,7 @@ describe('Transformation End-to-End Tests', () => {
         const parseResult = parseIntent(intent)
         if (parseResult.success && parseResult.pattern) {
           const compileResult = compilePattern(parseResult.pattern)
-          
+
           if (compileResult.success && compileResult.dimensional) {
             expect(compileResult.dimensional.action).toContain(expectedAction)
           }
@@ -254,7 +260,7 @@ describe('Transformation End-to-End Tests', () => {
     })
 
     it('should preserve release type through all transformations', () => {
-      const releaseTypes: Array<{ releaseType: ReleaseType, expected: string }> = [
+      const releaseTypes: { releaseType: ReleaseType; expected: string }[] = [
         { releaseType: 'major', expected: 'major' },
         { releaseType: 'minor', expected: 'minor' },
         { releaseType: 'patch', expected: 'patch' },
@@ -265,14 +271,14 @@ describe('Transformation End-to-End Tests', () => {
         const intent: IntentRule = {
           type: 'intent',
           expression: 'deprecation is patch',
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- ReleaseType is not exported from the DSL barrel, so this import resolves to any
           returns: releaseType,
         }
 
         const parseResult = parseIntent(intent)
         if (parseResult.success && parseResult.pattern) {
           expect(parseResult.pattern.returns).toBe(expected)
-          
+
           const compileResult = compilePattern(parseResult.pattern)
           if (compileResult.success && compileResult.dimensional) {
             expect(compileResult.dimensional.returns).toBe(expected)
@@ -317,15 +323,15 @@ describe('Transformation End-to-End Tests', () => {
 
       for (const expression of malformedIntents) {
         if (expression === null || expression === undefined) continue // Skip null/undefined
-        
+
         const intent: IntentRule = {
           type: 'intent',
           expression: expression as IntentExpression,
           returns: 'major',
         }
-        
+
         const result = parseIntent(intent)
-        
+
         if (!result.success) {
           expect(result.errors).toBeDefined()
           expect(result.errors!.length).toBeGreaterThan(0)
@@ -344,11 +350,11 @@ describe('Transformation End-to-End Tests', () => {
       }
 
       const result = compilePattern(invalidPattern)
-      
+
       if (!result.success) {
         expect(result.errors).toBeDefined()
         if (result.errors) {
-          expect(result.errors.some(e => e.includes('target'))).toBe(true)
+          expect(result.errors.some((e) => e.includes('target'))).toBe(true)
         }
       }
       // Don't require warnings for successful compilation
@@ -375,7 +381,7 @@ describe('Transformation End-to-End Tests', () => {
 
       const result = decompileToPattern(emptyDimensional)
       expect(result.confidence).toBeLessThan(0.8) // Lower confidence for empty rules
-      
+
       if (!result.success) {
         expect(result.alternatives).toBeDefined()
       }
@@ -390,7 +396,7 @@ describe('Transformation End-to-End Tests', () => {
       }
 
       const result = decompileToPattern(conflictingDimensional)
-      
+
       if (result.success) {
         expect(result.confidence).toBeLessThan(0.9) // Lower confidence for conflicts
         expect(result.alternatives).toBeDefined()
@@ -405,12 +411,17 @@ describe('Transformation End-to-End Tests', () => {
       }
 
       const result = parseIntent(intent)
-      
+
       if (!result.success) {
         expect(result.errors).toBeDefined()
-        expect(result.errors!.some(e => 
-          e.includes('invalid') || e.includes('type') || e.includes('returns')
-        )).toBe(true)
+        expect(
+          result.errors!.some(
+            (e) =>
+              e.includes('invalid') ||
+              e.includes('type') ||
+              e.includes('returns'),
+          ),
+        ).toBe(true)
       }
     })
   })
@@ -424,14 +435,14 @@ describe('Transformation End-to-End Tests', () => {
       }
 
       const parseResult = parseIntent(conditionalIntent)
-      
+
       if (parseResult.success && parseResult.pattern) {
         const compileResult = compilePattern(parseResult.pattern)
-        
+
         if (compileResult.success && compileResult.dimensional) {
           // Should capture the conditional nature
           expect(compileResult.dimensional.nested).toBe(true)
-          
+
           const roundTripResult = decompileToPattern(compileResult.dimensional)
           expect(roundTripResult.success).toBe(true)
           expect(roundTripResult.confidence).toBeGreaterThan(0.2) // Relaxed for complex transformations
@@ -448,12 +459,12 @@ describe('Transformation End-to-End Tests', () => {
       }
 
       const parseResult = parseIntent(intentWithMetadata)
-      
+
       if (parseResult.success && parseResult.pattern) {
         expect(parseResult.pattern.description).toBeDefined()
-        
+
         const compileResult = compilePattern(parseResult.pattern)
-        
+
         if (compileResult.success && compileResult.dimensional) {
           expect(compileResult.dimensional.description).toBeDefined()
         }
@@ -474,7 +485,7 @@ describe('Transformation End-to-End Tests', () => {
 
       const result = compilePattern(nestedPattern)
       expect(result.success || result.warnings).toBeDefined()
-      
+
       if (result.dimensional) {
         expect(result.dimensional.nested).toBe(true)
         if (result.dimensional.action) {
@@ -491,7 +502,7 @@ describe('Transformation End-to-End Tests', () => {
     it('should build complete transformation chains with confidence tracking', () => {
       // We would need to implement a transformation chain builder
       // This is a placeholder test for future enhancement
-      
+
       // const originalRule: IntentRule = {
       //   type: 'intent',
       //   expression: 'safe addition',
@@ -503,7 +514,7 @@ describe('Transformation End-to-End Tests', () => {
       // expect(chain.intermediates.length).toBeGreaterThan(0)
       // expect(chain.confidence).toBeGreaterThan(0.5)
       // expect(chain.lossyTransformations).toBeDefined()
-      
+
       expect(true).toBe(true) // Placeholder assertion
     })
   })
@@ -511,7 +522,7 @@ describe('Transformation End-to-End Tests', () => {
   describe('Confidence Score Validation', () => {
     it('should provide consistent confidence scores across transformations', () => {
       const testRule: IntentRule = {
-        type: 'intent', 
+        type: 'intent',
         expression: 'breaking removal',
         returns: 'major',
       }
@@ -519,15 +530,15 @@ describe('Transformation End-to-End Tests', () => {
       const parseResult = parseIntent(testRule)
       if (parseResult.success && parseResult.pattern) {
         const compileResult = compilePattern(parseResult.pattern)
-        
+
         if (compileResult.success && compileResult.dimensional) {
           const decompileResult = decompileToPattern(compileResult.dimensional)
           expect(decompileResult.confidence).toBeGreaterThan(0.2) // Relaxed for complex transformations
-          
+
           if (decompileResult.pattern) {
             const synthesisResult = synthesizeIntent(decompileResult.pattern)
             expect(synthesisResult.confidence).toBeGreaterThan(0.5)
-            
+
             // Confidence can vary based on transformation complexity
             // Allow for reasonable variance in confidence scores
             expect(synthesisResult.confidence).toBeGreaterThanOrEqual(0)
@@ -554,7 +565,7 @@ describe('Transformation End-to-End Tests', () => {
         const parseResult = parseIntent(intent)
         if (parseResult.success && parseResult.pattern) {
           const synthesisResult = synthesizeIntent(parseResult.pattern)
-          
+
           if (synthesisResult.success) {
             expect(synthesisResult.confidence).toBeGreaterThan(0.5)
           }

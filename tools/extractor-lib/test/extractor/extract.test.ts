@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- asymmetric matchers such as expect.objectContaining return any */
 import { describe, it, expect, beforeEach } from 'vitest'
 import * as ts from 'typescript'
 import { InMemoryFileSystem } from '../../src/filesystem/in-memory.js'
@@ -404,7 +404,7 @@ export declare function noTag(): string;
 `.trim(),
       )
 
-      const messages: Array<{ messageId: string; text: string }> = []
+      const messages: { messageId: string; text: string }[] = []
 
       const config: IExtractorLibConfig = {
         mainEntryPointFilePath: entryPoint,

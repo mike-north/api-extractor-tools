@@ -1,4 +1,4 @@
-/* eslint-disable tsdoc/syntax */
+/* eslint-disable tsdoc/syntax -- JSDoc type annotations in this script are not TSDoc */
 import { createRequire } from 'node:module'
 import {
   analyzeChanges,
@@ -7,7 +7,7 @@ import {
 import * as ts from '../../../change-detector-core/node_modules/typescript/lib/typescript.js'
 
 const require = createRequire(import.meta.url)
-// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- require returns an untyped module; the JSDoc cast below names its type
 const { formatAPIChangesAsMarkdown } =
   /** @type {typeof import('../../src/notes-generator.js')} */ (
     require('../../dist/notes-generator.js')

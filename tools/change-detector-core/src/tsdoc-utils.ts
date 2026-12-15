@@ -101,7 +101,7 @@ function extractDeprecatedMessage(docComment: DocComment): string | undefined {
 
   // Extract content from the block
   const content = deprecatedBlock.content
-  if (!content || !content.nodes || content.nodes.length === 0) {
+  if (!content?.nodes || content.nodes.length === 0) {
     return undefined
   }
 
@@ -181,7 +181,7 @@ export function extractTSDocMetadata(commentText: string): TSDocMetadata {
     isDeprecated: false,
   }
 
-  if (!commentText || !commentText.trim()) {
+  if (!commentText?.trim()) {
     return result
   }
 

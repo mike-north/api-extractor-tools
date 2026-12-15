@@ -13,7 +13,7 @@ import {
   isValidIntentExpression,
   suggestIntentCorrections,
 } from '../../src/dsl/intent-parser'
-import type { IntentRule, PatternRule } from '../../src/dsl/dsl-types'
+import type { IntentRule } from '../../src/dsl/dsl-types'
 
 // =============================================================================
 // Test Helpers
@@ -815,7 +815,7 @@ describe('intent parser integration', () => {
       const result = parseIntent(createIntentRule('breaking removal', 'major'))
       expect(result.success).toBe(true)
 
-      const pattern = result.pattern as PatternRule
+      const pattern = result.pattern!
       expect(pattern.type).toBe('pattern')
       expect(typeof pattern.template).toBe('string')
       expect(Array.isArray(pattern.variables)).toBe(true)
@@ -826,7 +826,7 @@ describe('intent parser integration', () => {
       const result = parseIntent(createIntentRule('breaking removal', 'major'))
       expect(result.success).toBe(true)
 
-      const pattern = result.pattern as PatternRule
+      const pattern = result.pattern!
       for (const variable of pattern.variables) {
         expect(variable.name).toBeDefined()
         expect(typeof variable.name).toBe('string')

@@ -68,7 +68,7 @@ import {
  */
 export class ProgressiveRuleBuilder implements ProgressiveRuleBuilderInterface {
   private rules: DSLRule[] = []
-  private pendingDimensionalRules: Map<string, DimensionalRule> = new Map()
+  private pendingDimensionalRules = new Map<string, DimensionalRule>()
 
   /**
    * Add a rule using natural language intent.

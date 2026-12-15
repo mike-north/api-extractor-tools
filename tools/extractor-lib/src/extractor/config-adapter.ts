@@ -253,30 +253,30 @@ function convertCompilerOptionsToStrings(
   const result: Record<string, unknown> = { ...options }
 
   // Convert target using TypeScript's ScriptTarget enum
-  if (typeof result['target'] === 'number') {
-    const targetValue = result['target'] as ts.ScriptTarget
+  if (typeof result.target === 'number') {
+    const targetValue = result.target as ts.ScriptTarget
     const targetName = typescript.ScriptTarget[targetValue]
     // TypeScript enum names are uppercase (e.g., ES2020, ESNext)
-    result['target'] = targetName ?? 'ES2020'
+    result.target = targetName ?? 'ES2020'
   }
 
   // Convert module using TypeScript's ModuleKind enum
-  if (typeof result['module'] === 'number') {
-    const moduleValue = result['module'] as ts.ModuleKind
+  if (typeof result.module === 'number') {
+    const moduleValue = result.module as ts.ModuleKind
     const moduleName = typescript.ModuleKind[moduleValue]
-    result['module'] = moduleName ?? 'CommonJS'
+    result.module = moduleName ?? 'CommonJS'
   }
 
   // Convert moduleResolution using TypeScript's ModuleResolutionKind enum
-  if (typeof result['moduleResolution'] === 'number') {
-    const moduleResValue = result['moduleResolution'] as ts.ModuleResolutionKind
+  if (typeof result.moduleResolution === 'number') {
+    const moduleResValue = result.moduleResolution as ts.ModuleResolutionKind
     const moduleResName = typescript.ModuleResolutionKind[moduleResValue]
     // Map TypeScript names to api-extractor expected names
     // TypeScript uses 'Node10' but api-extractor expects 'NodeJs'
     if (moduleResName === 'Node10') {
-      result['moduleResolution'] = 'NodeJs'
+      result.moduleResolution = 'NodeJs'
     } else {
-      result['moduleResolution'] = moduleResName ?? 'NodeJs'
+      result.moduleResolution = moduleResName ?? 'NodeJs'
     }
   }
 

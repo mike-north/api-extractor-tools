@@ -200,11 +200,7 @@ export interface PluginDiscoveryResult {
  * Checks if we're running in a Node.js environment with required APIs.
  */
 function isNodeEnvironment(): boolean {
-  return (
-    typeof process !== 'undefined' &&
-    process.versions != null &&
-    process.versions.node != null
-  )
+  return typeof process !== 'undefined' && process.versions?.node != null
 }
 
 // ============================================================================
@@ -511,7 +507,7 @@ async function loadPlugin(
   let loadedModule: unknown
   try {
     if (typeof require === 'function') {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- CommonJS builds load plugins synchronously; ESM builds take the dynamic import branch below
       loadedModule = require(entryPoint)
     } else {
       const { pathToFileURL } = await import('node:url')

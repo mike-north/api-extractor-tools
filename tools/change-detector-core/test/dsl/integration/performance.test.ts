@@ -731,7 +731,7 @@ describe('DSL Performance Tests', () => {
     // TODO: Re-enable when dedicated benchmarking is set up.
     it.skip('should scale linearly with rule count', () => {
       const ruleCounts = [100, 200, 500, 1000]
-      const results: Array<{ count: number; duration: number }> = []
+      const results: { count: number; duration: number }[] = []
 
       for (const count of ruleCounts) {
         const rules = Array.from(

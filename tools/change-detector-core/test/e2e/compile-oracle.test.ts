@@ -2438,9 +2438,11 @@ const nestedRemovalFixtures: Fixture[] = [
   ],
 ]
 
-const unchangedFixtures: Array<
-  [name: string, declarations: string, consumer: string]
-> = [
+const unchangedFixtures: [
+  name: string,
+  declarations: string,
+  consumer: string,
+][] = [
   ...genericDeclarationKinds.map((kind): [string, string, string] => [
     `unchanged generic ${kind}`,
     genericDeclaration(kind, 'T = string'),
@@ -3227,9 +3229,12 @@ const compatibleFixtures: Fixture[] = [
   ],
 ]
 
-const preservedRatingFixtures: Array<
-  [name: string, declarations: string[], consumer: string, releaseType: string]
-> = [
+const preservedRatingFixtures: [
+  name: string,
+  declarations: string[],
+  consumer: string,
+  releaseType: string,
+][] = [
   [
     'an equivalent default retires its old private namespace',
     [
@@ -4274,8 +4279,8 @@ it('prints the removed quoted alias as a copyable public path', () => {
     formatASTReportAsJSON(report).changes.major.map(({ path }) => path),
   ).toEqual([removed])
   const markdown = formatASTReportAsMarkdown(report)
-  const path = markdown.match(
-    /\*\*\[MAJOR\]\*\* (`{1,80})(.+?)\1 \(variable\)/,
+  const path = /\*\*\[MAJOR\]\*\* (`{1,80})(.+?)\1 \(variable\)/.exec(
+    markdown,
   )?.[2]
   const consumer = take(`const value: "line break" = ${path}`)
   expect(path).toBe(removed)

@@ -38,7 +38,7 @@ export class InMemoryFileSystem implements IVirtualFileSystem {
    * If relative paths are provided in the files record, they will be resolved
    * relative to the cwd parameter.
    */
-  constructor(files?: Record<string, string>, cwd: string = '/') {
+  constructor(files?: Record<string, string>, cwd = '/') {
     this.files = new Map()
     this.directories = new Set()
     this.cwd = normalizePath(cwd)

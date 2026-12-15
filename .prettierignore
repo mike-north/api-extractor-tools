@@ -17,3 +17,6 @@ node_modules/
 # Mutation sandboxes and machine-readable reports
 .stryker-tmp/
 **/reports/mutation/
+
+# ESLint bulk suppressions, written by `eslint --suppress-all` and `--prune-suppressions`
+**/eslint-suppressions.json

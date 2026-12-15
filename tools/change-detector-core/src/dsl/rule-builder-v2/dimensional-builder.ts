@@ -151,7 +151,7 @@ export class DimensionalRuleBuilder<T extends ProgressiveRuleBuilderInterface> {
    * .nested(true)
    * ```
    */
-  nested(value: boolean = true): this {
+  nested(value = true): this {
     this.currentRule.nested = value
     return this
   }

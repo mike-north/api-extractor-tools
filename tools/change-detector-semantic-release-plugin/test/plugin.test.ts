@@ -113,7 +113,9 @@ describe('verifyConditions', () => {
 
     const context = createMockContext(project.baseDir)
 
-    expect(() => verifyConditions({}, context)).not.toThrow()
+    expect(() => {
+      verifyConditions({}, context)
+    }).not.toThrow()
   })
 
   it('throws in validate mode when declaration file is missing', async () => {
@@ -128,9 +130,9 @@ describe('verifyConditions', () => {
 
     const context = createMockContext(project.baseDir)
 
-    expect(() =>
-      verifyConditions({ mode: 'validate', failOnMismatch: true }, context),
-    ).toThrow(/Could not find declaration file/)
+    expect(() => {
+      verifyConditions({ mode: 'validate', failOnMismatch: true }, context)
+    }).toThrow(/Could not find declaration file/)
   })
 
   it('warns in advisory mode when declaration file is missing', async () => {
@@ -144,7 +146,9 @@ describe('verifyConditions', () => {
 
     const context = createMockContext(project.baseDir)
 
-    expect(() => verifyConditions({ mode: 'advisory' }, context)).not.toThrow()
+    expect(() => {
+      verifyConditions({ mode: 'advisory' }, context)
+    }).not.toThrow()
   })
 
   it('finds declaration file from explicit path', async () => {
@@ -161,9 +165,9 @@ describe('verifyConditions', () => {
 
     const context = createMockContext(project.baseDir)
 
-    expect(() =>
-      verifyConditions({ declarationPath: 'lib/types.d.ts' }, context),
-    ).not.toThrow()
+    expect(() => {
+      verifyConditions({ declarationPath: 'lib/types.d.ts' }, context)
+    }).not.toThrow()
   })
 })
 

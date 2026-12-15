@@ -4,7 +4,7 @@ import { TypeScriptProcessor, typescriptPlugin } from '../src/index'
 
 // Test type exports
 expectAssignable<TypeScriptProcessorOptions>({})
-// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- checks that the typescript option accepts an untyped compiler module
 expectAssignable<TypeScriptProcessorOptions>({ typescript: undefined as any })
 
 // Test class instantiation

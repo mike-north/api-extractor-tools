@@ -1,0 +1,18 @@
+{
+  "src/index.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
+    "@typescript-eslint/restrict-template-expressions": {
+      "count": 5
+    }
+  },
+  "test/plugin.test.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 10
+    },
+    "@typescript-eslint/no-non-null-assertion": {
+      "count": 18
+    }
+  }
+}

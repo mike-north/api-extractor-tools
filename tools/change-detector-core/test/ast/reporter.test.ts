@@ -403,12 +403,10 @@ export interface Product { sku: string; }`,
     ],
     ['text', formatASTReportAsText],
     ['Markdown', formatASTReportAsMarkdown],
-  ] satisfies Array<
-    [
-      string,
-      (report: ASTComparisonReport, options: ASTReporterOptions) => string,
-    ]
-  >)('%s reporter', (_, format) => {
+  ] satisfies [
+    string,
+    (report: ASTComparisonReport, options: ASTReporterOptions) => string,
+  ][])('%s reporter', (_, format) => {
     const createReport = () =>
       createASTComparisonReport(
         createClassifiedChanges(

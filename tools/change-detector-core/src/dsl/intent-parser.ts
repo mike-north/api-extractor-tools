@@ -155,7 +155,7 @@ function parseConditionalIntent(
   returns: ReleaseType,
 ): PatternRule | null {
   // Handle "X when Y" pattern
-  const whenMatch = expression.match(/^(.+?)\s+when\s+(.+)$/)
+  const whenMatch = /^(.+?)\s+when\s+(.+)$/.exec(expression)
   if (whenMatch) {
     const [, baseIntent, condition] = whenMatch
     const basePattern = INTENT_TO_PATTERN_MAP[baseIntent?.trim() || '']
@@ -183,7 +183,7 @@ function parseConditionalIntent(
   }
 
   // Handle "X unless Y" pattern
-  const unlessMatch = expression.match(/^(.+?)\s+unless\s+(.+)$/)
+  const unlessMatch = /^(.+?)\s+unless\s+(.+)$/.exec(expression)
   if (unlessMatch) {
     const [, baseIntent, condition] = unlessMatch
     const basePattern = INTENT_TO_PATTERN_MAP[baseIntent?.trim() || '']

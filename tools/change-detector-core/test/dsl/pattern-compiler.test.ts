@@ -829,11 +829,11 @@ describe('inferConstraints', () => {
 
 describe('pattern compiler integration', () => {
   describe('all common patterns compile successfully', () => {
-    const commonPatterns: Array<{
+    const commonPatterns: {
       template: PatternTemplate
       variables: PatternVariable[]
       returns: 'major' | 'minor' | 'patch' | 'none'
-    }> = [
+    }[] = [
       {
         template: 'added {target}',
         variables: [targetVar('export')],

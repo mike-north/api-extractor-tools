@@ -87,7 +87,7 @@ describe('parameter-analysis', () => {
   describe('detectParameterReordering', () => {
     // Helper to create parameter info
     function makeParams(
-      ...params: Array<{ name: string; type: string }>
+      ...params: { name: string; type: string }[]
     ): ParameterInfo[] {
       return params.map((p, i) => ({
         name: p.name,
