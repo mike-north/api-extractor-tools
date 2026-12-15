@@ -24,7 +24,7 @@ test('workspace discovery checks packages under newly added globs', (t) => {
   mkdirSync(join(fixture, 'other', 'nested', 'package'), { recursive: true })
   writeFileSync(
     join(fixture, 'package.json'),
-    JSON.stringify({ private: true }),
+    JSON.stringify({ private: true, engines: { node: policy } }),
   )
   writeFileSync(
     join(fixture, 'pnpm-workspace.yaml'),
@@ -39,6 +39,34 @@ test('workspace discovery checks packages under newly added globs', (t) => {
     /other\/nested\/package: missing engines.node/,
   )
 })
+
+test('workspace discovery rejects alternative manifests and requires the root policy', (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'node-floor-'))
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  writeFileSync(
+    join(fixture, 'pnpm-workspace.yaml'),
+    'packages:\n  - tools/*\n',
+  )
+  writeFileSync(
+    join(fixture, 'package.json'),
+    JSON.stringify({ private: true }),
+  )
+  assert.throws(
+    () => workspaceManifests(fixture).forEach(checkManifest),
+    /missing engines.node/,
+  )
+  writeFileSync(
+    join(fixture, 'package.json'),
+    JSON.stringify({ private: true, engines: { node: policy } }),
+  )
+  mkdirSync(join(fixture, 'tools/example'), { recursive: true })
+  for (const name of ['package.yaml', 'package.json5']) {
+    const path = join(fixture, 'tools/example', name)
+    writeFileSync(path, 'name: example')
+    assert.throws(() => workspaceManifests(fixture), /unsupported manifest/)
+    rmSync(path)
+  }
+})
 const lock = parse(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'))
 // Resolve workspace patterns independently of lockfile importers, including exclusions.
 function workspaceManifests(directory) {
@@ -46,10 +74,25 @@ function workspaceManifests(directory) {
     readFileSync(join(directory, 'pnpm-workspace.yaml'), 'utf8'),
   )
   const paths = new Set(['.'])
-  const expand = (pattern) =>
-    globSync(`${pattern.replace(/\/$/, '')}/package.json`, {
+  const expand = (pattern, filename = 'package.json') =>
+    globSync(`${pattern.replace(/\/$/, '')}/${filename}`, {
       cwd: directory,
-    }).map((path) => path.slice(0, -'/package.json'.length))
+    }).map((path) => path.slice(0, -`/${filename}`.length))
+  for (const filename of ['package.yaml', 'package.json5']) {
+    const alternatives = new Set([
+      ...(globSync(filename, { cwd: directory }).length ? ['.'] : []),
+    ])
+    for (const pattern of packages.filter((item) => !item.startsWith('!')))
+      for (const path of expand(pattern, filename)) alternatives.add(path)
+    for (const pattern of packages.filter((item) => item.startsWith('!')))
+      for (const path of expand(pattern.slice(1), filename))
+        alternatives.delete(path)
+    assert.equal(
+      alternatives.size,
+      0,
+      `unsupported manifest ${filename}: ${[...alternatives].join(', ')}`,
+    )
+  }
   for (const pattern of packages.filter((item) => !item.startsWith('!'))) {
     for (const path of expand(pattern)) paths.add(path)
   }
@@ -76,7 +119,7 @@ function acceptsPolicy(name, range) {
 function checkManifest(pkg) {
   const range = pkg.engines?.node
   assert.ok(
-    pkg.private || range !== undefined,
+    (pkg.private && pkg.path !== '.') || range !== undefined,
     `${pkg.path}: missing engines.node`,
   )
   acceptsPolicy(pkg.path, range)
