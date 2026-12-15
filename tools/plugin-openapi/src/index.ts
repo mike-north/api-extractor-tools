@@ -773,6 +773,8 @@ export { plugin as openapiPlugin }
  *
  * @deprecated Use the default export (ChangeDetectorPlugin) instead.
  * This export will be removed in a future major version.
+ *
+ * @alpha
  */
 export const legacyOpenAPIv2Plugin: InputProcessorPlugin = {
   id: 'openapi-v2',
@@ -789,6 +791,8 @@ export const legacyOpenAPIv2Plugin: InputProcessorPlugin = {
  *
  * @deprecated Use the default export (ChangeDetectorPlugin) instead.
  * This export will be removed in a future major version.
+ *
+ * @alpha
  */
 export const legacyOpenAPIv3Plugin: InputProcessorPlugin = {
   id: 'openapi-v3',

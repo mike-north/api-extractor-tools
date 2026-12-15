@@ -423,6 +423,8 @@ export { plugin as jsonSchemaPlugin }
  *
  * @deprecated Use the default export (ChangeDetectorPlugin) instead.
  * This export will be removed in a future major version.
+ *
+ * @alpha
  */
 export const legacyJsonSchemaPlugin: InputProcessorPlugin = {
   id: 'json-schema',

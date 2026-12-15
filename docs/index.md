@@ -94,12 +94,56 @@ ESLint plugin providing authoring-time feedback for API Extractor.
 </td></tr>
 <tr><td>
 
+[@api-extractor-tools/input-processor-protobuf](./input-processor-protobuf.md)
+
+
+</td><td>
+
+Protocol Buffer input processor plugin for change-detector.
+
+
+</td></tr>
+<tr><td>
+
+[@api-extractor-tools/input-processor-typescript](./input-processor-typescript.md)
+
+
+</td><td>
+
+TypeScript input processor plugin for change-detector.
+
+
+</td></tr>
+<tr><td>
+
 [@api-extractor-tools/module-declaration-merger](./module-declaration-merger.md)
 
 
 </td><td>
 
 A library for merging ambient module declarations into API Extractor rollup files.
+
+
+</td></tr>
+<tr><td>
+
+[@api-extractor-tools/plugin-json-schema](./plugin-json-schema.md)
+
+
+</td><td>
+
+JSON Schema input processor plugin for change-detector.
+
+
+</td></tr>
+<tr><td>
+
+[@api-extractor-tools/plugin-openapi](./plugin-openapi.md)
+
+
+</td><td>
+
+OpenAPI v2/v3 input processor plugin for change-detector.
 
 
 </td></tr>
