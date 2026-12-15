@@ -1,6 +1,11 @@
 import * as nodePath from 'node:path'
 import type * as ts from 'typescript'
 
+/**
+ * Resolves a triple-slash path reference to a file path, assuming a declaration
+ * file when the reference has no extension.
+ * @internal
+ */
 export function resolveDeclarationPathReference(
   compiler: typeof ts,
   file: ts.SourceFile,
@@ -15,6 +20,11 @@ export function resolveDeclarationPathReference(
   return nodePath.basename(path).includes('.') ? path : `${path}.d.ts`
 }
 
+/**
+ * Calls `callback` for every module specifier in a source file: import, export
+ * and external module references, and ambient module names in modules.
+ * @internal
+ */
 export function forEachModuleSpecifier(
   compiler: typeof ts,
   file: ts.SourceFile,

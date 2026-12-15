@@ -39,6 +39,7 @@ export const recommendedRules: TSESLint.Linter.RulesRecord = {
  *   apiExtractorPlugin.configs.recommended,
  * ];
  * ```
+ * @internal
  */
 export function createFlatRecommendedConfig(
   plugin: Record<string, unknown>,

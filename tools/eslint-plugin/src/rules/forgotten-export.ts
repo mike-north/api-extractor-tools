@@ -31,6 +31,11 @@ export interface ForgottenExportRuleOptions {
   severity?: ApiExtractorLogLevel
 }
 
+/**
+ * ESLint rule that reports types and symbols referenced by exported APIs but
+ * not exported themselves.
+ * @internal
+ */
 export const forgottenExport = createRule<
   [ForgottenExportRuleOptions],
   MessageIds

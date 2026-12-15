@@ -20,7 +20,11 @@
       "{workspaceRoot}/tsconfig.json"
     ],
 
-    "eslintConfig": ["{workspaceRoot}/eslint.config.mts"],
+    // The lint configuration loads the workspace ESLint plugin from its source.
+    "eslintConfig": [
+      "{workspaceRoot}/eslint.config.mts",
+      "{workspaceRoot}/tools/eslint-plugin/src/**/*"
+    ],
     "apiExtractorConfig": [
       "{projectRoot}/api-extractor.json",
       "{workspaceRoot}/api-extractor-base.json"

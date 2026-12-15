@@ -199,6 +199,11 @@ function isTopLevel(node: TSESTree.Node): boolean {
   )
 }
 
+/**
+ * ESLint rule that reports exported APIs referencing symbols with a less
+ * visible release tag.
+ * @internal
+ */
 export const incompatibleReleaseTags = createRule<
   [IncompatibleReleaseTagsRuleOptions],
   MessageIds

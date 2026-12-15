@@ -29,6 +29,11 @@ const declarationImports = new WeakMap<
   { text: string; references: ImportReference[] }
 >()
 
+/**
+ * Creates a function that records, for each extracted declaration, the import
+ * references it needs once it is moved into a rollup file.
+ * @internal
+ */
 export function createImportCollector(
   program: ts.Program,
   config: ts.ParsedCommandLine | undefined,
@@ -235,6 +240,11 @@ export function createImportCollector(
   }
 }
 
+/**
+ * Builds the import statements that a rollup needs for merged declarations, and
+ * rewrites each declaration to use the imported aliases.
+ * @internal
+ */
 export function prepareRollupImports(
   rollupPath: string,
   readExistingContent: () => string,

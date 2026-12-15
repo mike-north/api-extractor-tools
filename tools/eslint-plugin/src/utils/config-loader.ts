@@ -31,6 +31,7 @@ const configCache = new Map<string, ApiExtractorConfig | null>()
  *
  * @param startDir - Directory to start searching from
  * @returns Path to api-extractor.json if found, undefined otherwise
+ * @internal
  */
 export function findApiExtractorConfig(startDir: string): string | undefined {
   let currentDir = path.resolve(startDir)
@@ -52,6 +53,7 @@ export function findApiExtractorConfig(startDir: string): string | undefined {
  *
  * @param configPath - Path to the api-extractor.json file
  * @returns Parsed configuration or null if file cannot be read
+ * @internal
  */
 export function loadApiExtractorConfig(
   configPath: string,
@@ -124,6 +126,7 @@ function mergeConfigs(
  * @param config - API Extractor configuration
  * @param messageId - The message ID (e.g., 'ae-missing-release-tag')
  * @returns The configured log level, or 'warning' as default
+ * @internal
  */
 export function getMessageLogLevel(
   config: ApiExtractorConfig | null,
@@ -152,6 +155,7 @@ export function getMessageLogLevel(
  * @param filePath - Path to the file being linted
  * @param explicitConfigPath - Optional explicit path to api-extractor.json
  * @returns The resolved configuration or null
+ * @internal
  */
 export function resolveConfig(
   filePath: string,
@@ -174,6 +178,7 @@ export function resolveConfig(
  *
  * @param logLevel - API Extractor log level
  * @returns ESLint severity (0 = off, 1 = warn, 2 = error)
+ * @internal
  */
 export function logLevelToSeverity(logLevel: ApiExtractorLogLevel): 0 | 1 | 2 {
   switch (logLevel) {
@@ -188,8 +193,8 @@ export function logLevelToSeverity(logLevel: ApiExtractorLogLevel): 0 | 1 | 2 {
 
 /**
  * Clears the configuration cache. Useful for testing.
+ * @internal
  */
 export function clearConfigCache(): void {
   configCache.clear()
 }
-

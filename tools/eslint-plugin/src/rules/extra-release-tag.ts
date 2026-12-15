@@ -34,6 +34,10 @@ export interface ExtraReleaseTagRuleOptions {
   severity?: ApiExtractorLogLevel
 }
 
+/**
+ * ESLint rule that reports declarations with more than one release tag.
+ * @internal
+ */
 export const extraReleaseTag = createRule<
   [ExtraReleaseTagRuleOptions],
   MessageIds

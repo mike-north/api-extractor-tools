@@ -326,7 +326,10 @@ function renderingComparator(tsModule: typeof ts) {
   }
 }
 
-/** Prepares semantic default comparisons using at most one additional program. */
+/**
+ * Prepares semantic default comparisons using at most one additional program.
+ * @internal
+ */
 export function prepareTypeParameterDefaultComparisons(
   oldAnalysis: ModuleAnalysisWithTypes,
   newAnalysis: ModuleAnalysisWithTypes,
@@ -592,14 +595,20 @@ export function prepareTypeParameterDefaultComparisons(
   }
 }
 
-/** Returns a prepared semantic comparison for a type parameter default. */
+/**
+ * Returns a prepared semantic comparison for a type parameter default.
+ * @internal
+ */
 export function typeParameterDefaultsEquivalent(
   typeParameter: TypeParameterInfo,
 ): boolean | undefined {
   return defaultComparisonResults.get(typeParameter)
 }
 
-/** Returns whether a prepared type parameter default is rendering-identical. */
+/**
+ * Returns whether a prepared type parameter default is rendering-identical.
+ * @internal
+ */
 export function typeParameterDefaultsIdentical(
   typeParameter: TypeParameterInfo,
 ): boolean | undefined {
@@ -708,7 +717,10 @@ function prepareEffectiveVariances(
   }
 }
 
-/** Prepares variance comparisons only where an annotation changed. */
+/**
+ * Prepares variance comparisons only where an annotation changed.
+ * @internal
+ */
 export function prepareTypeParameterVarianceComparisons(
   oldAnalysis: ModuleAnalysisWithTypes,
   newAnalysis: ModuleAnalysisWithTypes,

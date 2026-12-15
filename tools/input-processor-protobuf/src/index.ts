@@ -407,6 +407,8 @@ export { plugin as protobufPlugin }
  *
  * @deprecated Use the default export (ChangeDetectorPlugin) instead.
  * This export will be removed in a future major version.
+ *
+ * @alpha
  */
 export const legacyProtoPlugin: InputProcessorPlugin = {
   id: 'protobuf-proto',
@@ -423,6 +425,8 @@ export const legacyProtoPlugin: InputProcessorPlugin = {
  *
  * @deprecated Use the default export (ChangeDetectorPlugin) instead.
  * This export will be removed in a future major version.
+ *
+ * @alpha
  */
 export const legacyJsonDescriptorPlugin: InputProcessorPlugin = {
   id: 'protobuf-json',

@@ -550,7 +550,10 @@ function* walkClassifiedDescendants(
   }
 }
 
-/** Iterates over classified roots and descendants in tree order. */
+/**
+ * Iterates over classified roots and descendants in tree order.
+ * @internal
+ */
 export function* walkClassifiedChanges<T extends ReleaseResult>(
   changes: readonly T[],
 ): Generator<T | ClassifiedChange> {
