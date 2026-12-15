@@ -27,6 +27,7 @@ function toParamAnalysisInfo(
 /**
  * Detects parameter reordering between two signatures.
  * Returns the analysis if reordering is detected, null otherwise.
+ * @internal
  */
 export function detectParameterReordering(
   oldSig: SignatureInfo | undefined,

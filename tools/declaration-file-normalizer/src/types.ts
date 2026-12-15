@@ -17,6 +17,7 @@ import type * as ts from 'typescript'
  * 1. Parser extracts type nodes from various declaration contexts
  * 2. Normalizer recursively processes the type node to produce normalized text
  * 3. Writer uses positions to replace text if `originalText !== normalizedText`
+ * @internal
  */
 export interface TypeAliasInfo {
   /** Absolute path to the file containing this type */
@@ -38,6 +39,7 @@ export interface TypeAliasInfo {
  *
  * Contains all information needed to normalize and write back the file,
  * including the parsed AST, discovered type aliases, and import dependencies.
+ * @internal
  */
 export interface AnalyzedFile {
   /** Absolute file path */

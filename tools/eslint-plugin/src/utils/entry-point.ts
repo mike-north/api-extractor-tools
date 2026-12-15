@@ -52,6 +52,7 @@ const declarationExtension = /\.d\.[cm]?ts$/
  *
  * @param startDir - Directory to start searching from
  * @returns Path to package.json if found, undefined otherwise
+ * @internal
  */
 export function findPackageJson(startDir: string): string | undefined {
   let currentDir = path.resolve(startDir)
@@ -73,6 +74,7 @@ export function findPackageJson(startDir: string): string | undefined {
  *
  * @param pkgPath - Path to the package.json file
  * @returns Parsed package.json or null if file cannot be read
+ * @internal
  */
 export function loadPackageJson(pkgPath: string): PackageJson | null {
   const cached = packageJsonCache.get(pkgPath)
@@ -117,6 +119,7 @@ function extractExportPaths(exports: PackageExports, results: string[]): void {
  *
  * @param pkgPath - Path to the package.json file
  * @returns Resolved entry points with absolute paths
+ * @internal
  */
 export function resolveEntryPoints(pkgPath: string): ResolvedEntryPoints {
   const pkg = loadPackageJson(pkgPath)
@@ -155,6 +158,7 @@ export function resolveEntryPoints(pkgPath: string): ResolvedEntryPoints {
  * @param filePath - Absolute path to the file being checked
  * @param pkgPath - Path to the package.json
  * @returns True if the file is an entry point
+ * @internal
  */
 export function isEntryPoint(filePath: string, pkgPath: string): boolean {
   const { main, types, exports } = resolveEntryPoints(pkgPath)
@@ -453,6 +457,7 @@ function getSourcePaths(
 
 /**
  * Clears the package.json cache. Useful for testing.
+ * @internal
  */
 export function clearPackageJsonCache(): void {
   packageJsonCache.clear()

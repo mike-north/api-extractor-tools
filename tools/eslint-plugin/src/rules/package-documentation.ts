@@ -22,6 +22,11 @@ type MessageIds =
   | 'missingPackageDocumentation'
   | 'unexpectedPackageDocumentation'
 
+/**
+ * ESLint rule that requires package documentation in package barrel files and
+ * disallows it elsewhere.
+ * @internal
+ */
 export const packageDocumentation = createRule<
   [PackageDocumentationRuleOptions],
   MessageIds

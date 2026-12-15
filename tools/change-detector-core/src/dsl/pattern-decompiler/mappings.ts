@@ -240,6 +240,7 @@ function matchesDimensions(
 
 /**
  * Extract variables from dimensional rule for a given template
+ * @internal
  */
 export function extractVariables(
   dimensional: DimensionalRule,
@@ -283,6 +284,7 @@ export function extractVariables(
 
 /**
  * Find all matching patterns for a dimensional rule
+ * @internal
  */
 export function findMatchingPatterns(
   dimensional: DimensionalRule,

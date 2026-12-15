@@ -35,6 +35,11 @@ export interface PublicOnNonExportedRuleOptions {
   severity?: ApiExtractorLogLevel
 }
 
+/**
+ * ESLint rule that reports the `public` release tag on symbols that are not
+ * exported.
+ * @internal
+ */
 export const publicOnNonExported = createRule<
   [PublicOnNonExportedRuleOptions],
   MessageIds
@@ -83,7 +88,7 @@ export const publicOnNonExported = createRule<
     >()
 
     /**
-     * Checks if a node has the @public release tag.
+     * Checks if a node has the `@public` release tag.
      */
     function hasPublicTag(node: TSESTree.Node): boolean {
       const commentText = getLeadingTSDocComment(sourceCode, node)
@@ -181,7 +186,7 @@ export const publicOnNonExported = createRule<
     }
 
     /**
-     * Collects symbols with @public tag.
+     * Collects symbols with the `@public` tag.
      */
     function collectSymbolWithPublicTag(
       node:

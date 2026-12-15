@@ -35,6 +35,10 @@ function getRepositoryRoot(cwd: string): string {
   return git(cwd, 'rev-parse', '--show-toplevel').replace(/\r?\n$/, '')
 }
 
+/**
+ * Returns whether `ref` names a commit in the repository at `cwd`.
+ * @internal
+ */
 export function hasCommit(cwd: string, ref: string): boolean {
   try {
     git(
@@ -54,6 +58,11 @@ export function hasCommit(cwd: string, ref: string): boolean {
   }
 }
 
+/**
+ * Finds the release tag with the highest semantic version among the tags merged
+ * into HEAD that start with `prefix`.
+ * @internal
+ */
 export function findReleaseTag(
   cwd: string,
   prefix: string,
@@ -106,6 +115,11 @@ function readBlob(
   return git(root, 'cat-file', 'blob', blob)
 }
 
+/**
+ * Reads a file at a Git ref, returning `null` when the file does not exist
+ * there.
+ * @internal
+ */
 export function readFileAtRef(
   filePath: string,
   ref: string,
@@ -122,6 +136,11 @@ interface BaselineManifest {
   main?: string
 }
 
+/**
+ * Derives the declaration file path that corresponds to a JavaScript `main`
+ * entry, if it names one.
+ * @internal
+ */
 export function declarationPathFromMain(main?: string): string | undefined {
   if (main && /\.(c|m)?js$/.test(main))
     return main.replace(/\.(c|m)?js$/, '.d.$1ts')
@@ -182,6 +201,11 @@ type PackageBaseline =
   | { kind: 'absent' }
   | { kind: 'declaration'; content: string }
 
+/**
+ * Reads a package's declaration baseline at a Git ref, locating the declaration
+ * file through the package manifest as it was at that ref.
+ * @internal
+ */
 export function readPackageBaseline(
   packageDir: string,
   declarationFile: string,

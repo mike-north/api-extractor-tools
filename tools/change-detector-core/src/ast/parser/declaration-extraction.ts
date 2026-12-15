@@ -22,6 +22,11 @@ const lastCallable = Symbol('last callable declaration')
 const memberSpelling = Symbol('member key spelling')
 const computedSymbol = Symbol('computed member symbol identity')
 
+/**
+ * The name of a computed member, with the identity of the symbol it uses as its
+ * key, if any.
+ * @internal
+ */
 export interface ResolvedComputedName {
   name: string
   symbol?: string
@@ -39,30 +44,52 @@ type CallableNode = AnalyzableNode & {
   [computedSymbol]?: string | null
 }
 
+/**
+ * Returns the implementation recorded for an overloaded callable declaration,
+ * if any.
+ * @internal
+ */
 export function overloadImplementation(
   node: CallableNode,
 ): AnalyzableNode | undefined {
   return node[implementation]
 }
 
+/**
+ * Returns the spellings recorded for a member's key, if any.
+ * @internal
+ */
 export function memberSpellings(
   node: CallableNode,
 ): ReadonlySet<string> | undefined {
   return node[memberSpelling]
 }
 
+/**
+ * Returns the symbol identity recorded for a computed member key; `null` or
+ * `undefined` when it has none.
+ * @internal
+ */
 export function computedSymbolIdentity(
   node: CallableNode,
 ): string | null | undefined {
   return node[computedSymbol]
 }
 
+/**
+ * Returns the name used to match a member across versions. Symbol-keyed members
+ * are matched by their symbol identity.
+ * @internal
+ */
 export function memberLookupName(node: CallableNode): string {
   const symbol = computedSymbolIdentity(node)
   return typeof symbol === 'string' ? `\0${symbol}` : node.name
 }
 
-/** Provides the callable declaration used by the ordinary declaration comparison. */
+/**
+ * Provides the callable declaration used by the ordinary declaration comparison.
+ * @internal
+ */
 export function declarationForComparison(
   node: CallableNode,
   resolvedExport: boolean,
@@ -100,6 +127,11 @@ export function declarationForComparison(
   }
 }
 
+/**
+ * Joins the normalized call or construct signatures of an overloaded
+ * declaration into its comparison signature.
+ * @internal
+ */
 export function finalizeOverloads(node: CallableNode): void {
   if (!node[lastCallable]) return
   const signatures =
@@ -111,11 +143,20 @@ export function finalizeOverloads(node: CallableNode): void {
   }
 }
 
+/**
+ * Inserts an analyzed declaration into a map of declarations keyed by name.
+ * @internal
+ */
 export type InsertDeclaration = (
   output: Map<string, AnalyzableNode>,
   node: AnalyzableNode,
 ) => void
 
+/**
+ * Returns the identifier that names a declaration, taking the leftmost name of
+ * a qualified name.
+ * @internal
+ */
 export function getDeclarationIdentifier(node: TSESTree.Node) {
   if (!('id' in node)) return undefined
   let id: TSESTree.Node | null = node.id
@@ -582,6 +623,7 @@ function processDeclaration(
 
 /**
  * Processes a statement (export, declaration, etc.).
+ * @internal
  */
 export function processStatement(
   source: string,
@@ -668,6 +710,11 @@ export function processStatement(
   }
 }
 
+/**
+ * Adds a declaration to a map keyed by name, merging it with an earlier
+ * declaration of the same name such as an overload or a namespace.
+ * @internal
+ */
 export function addDeclaration(
   outputMap: Map<string, AnalyzableNode>,
   node: AnalyzableNode,

@@ -15,7 +15,10 @@ function isPublic(
   )
 }
 
-/** Prefer public paths when the same edit was also found through a local declaration. */
+/**
+ * Prefer public paths when the same edit was also found through a local declaration.
+ * @internal
+ */
 export function preferPublicPaths(changes: ApiChange[]): ApiChange[] {
   const publicEdits = new Map<Declaration, ApiChange[]>()
   const localPaths = new Set<ApiChange>()

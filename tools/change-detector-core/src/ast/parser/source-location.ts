@@ -11,10 +11,20 @@ const hasStaticCounterpart = Symbol(
 )
 type MemberNode = AnalyzableNode & { [hasStaticCounterpart]?: true }
 
+/**
+ * Marks an instance member that shares its name with a static member of the
+ * same class.
+ * @internal
+ */
 export function markStaticCounterpart(instance: MemberNode): void {
   instance[hasStaticCounterpart] = true
 }
 
+/**
+ * Returns a member's display path, adding `.prototype` for an instance member
+ * that shares its name with a static member.
+ * @internal
+ */
 export function memberDisplayPath(node: MemberNode): string {
   const { parent, path } = node
   return node[hasStaticCounterpart] && parent
@@ -29,6 +39,10 @@ interface SourceTokens {
 
 const tokensByContainer = new WeakMap<TSESTree.Node, SourceTokens>()
 
+/**
+ * Records the source text and tokens of a container node for later lookup.
+ * @internal
+ */
 export function rememberSourceTokens(
   container: TSESTree.Node,
   sourceTokens: SourceTokens,
@@ -36,6 +50,10 @@ export function rememberSourceTokens(
   tokensByContainer.set(container, sourceTokens)
 }
 
+/**
+ * Returns the source text and tokens recorded for a container node, if any.
+ * @internal
+ */
 export function sourceTokensFor(
   container: TSESTree.Node,
 ): SourceTokens | undefined {
@@ -58,6 +76,7 @@ function toSourcePosition(
 
 /**
  * Converts a typescript-estree location to our SourceRange.
+ * @internal
  */
 export function toSourceRange(node: TSESTree.Node): SourceRange {
   return {
@@ -68,11 +87,17 @@ export function toSourceRange(node: TSESTree.Node): SourceRange {
 
 /**
  * Extracts the source text for a node.
+ * @internal
  */
 export function getNodeText(source: string, node: TSESTree.Node): string {
   return source.slice(node.range[0], node.range[1])
 }
 
+/**
+ * Builds the dotted path of an export, using bracket notation for a name that
+ * is not an identifier.
+ * @internal
+ */
 export function exportPath(name: string, parent?: string): string {
   if (/^[$_\p{ID_Start}][$\p{ID_Continue}\u200c\u200d]*$/u.test(name)) {
     return parent ? `${parent}.${name}` : name

@@ -14,6 +14,7 @@ import type {
 /**
  * Inverse mapping from pattern templates to intent expressions.
  * This is derived from the INTENT_TO_PATTERN_MAP in intent-parser.ts.
+ * @internal
  */
 export const PATTERN_TO_INTENT_MAP: Record<
   string,
@@ -217,6 +218,7 @@ export const PATTERN_TO_INTENT_MAP: Record<
 
 /**
  * Check if variable constraints match the pattern variables
+ * @internal
  */
 export function matchesConstraints(
   variables: PatternVariable[],
@@ -241,6 +243,7 @@ export function matchesConstraints(
 
 /**
  * Handle conditional patterns (when/unless)
+ * @internal
  */
 export function synthesizeConditionalIntent(
   template: PatternTemplate,

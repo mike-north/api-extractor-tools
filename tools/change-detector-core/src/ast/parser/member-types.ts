@@ -1,6 +1,9 @@
 import type * as ts from 'typescript'
 
-/** Resolves the signatures and named type references of an entire declaration. */
+/**
+ * Resolves the signatures and named type references of an entire declaration.
+ * @internal
+ */
 export function createDeclarationTypeResolver(
   checker: ts.TypeChecker,
   tsModule: typeof ts,

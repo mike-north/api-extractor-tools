@@ -35,6 +35,11 @@ export interface PublicOnPrivateMemberRuleOptions {
   severity?: ApiExtractorLogLevel
 }
 
+/**
+ * ESLint rule that reports the `public` release tag on private or protected
+ * class members.
+ * @internal
+ */
 export const publicOnPrivateMember = createRule<
   [PublicOnPrivateMemberRuleOptions],
   MessageIds
@@ -78,7 +83,7 @@ export const publicOnPrivateMember = createRule<
     const sourceCode = context.sourceCode
 
     /**
-     * Checks if a node has the @public release tag.
+     * Checks if a node has the `@public` release tag.
      */
     function hasPublicTag(node: TSESTree.Node): boolean {
       const commentText = getLeadingTSDocComment(sourceCode, node)
@@ -114,7 +119,7 @@ export const publicOnPrivateMember = createRule<
     }
 
     /**
-     * Checks a class member for @public tag on private/protected members.
+     * Checks a class member for the `@public` tag on private/protected members.
      */
     function checkClassMember(
       node: TSESTree.PropertyDefinition | TSESTree.MethodDefinition,

@@ -3,7 +3,10 @@ import { SyntaxKind } from 'typescript'
 import { declarationIdentity, declarationSymbol } from '../parser/bindings.js'
 import type { AnalyzableNode, ModuleAnalysisWithTypes } from '../types.js'
 
-/** Returns true when the only source changes rename stable exported bindings. */
+/**
+ * Returns true when the only source changes rename stable exported bindings.
+ * @internal
+ */
 export function onlyPrivateBindingRenames(
   before: ModuleAnalysisWithTypes,
   after: ModuleAnalysisWithTypes,
@@ -96,6 +99,11 @@ function exportMarkers(
   )
 }
 
+/**
+ * Finds the node and symbol bound by the module's `export =` assignment, if it
+ * has one.
+ * @internal
+ */
 export function exportAssignmentBinding(analysis: ModuleAnalysisWithTypes) {
   if (typeof analysis.program?.getSourceFile !== 'function') return undefined
   const sourceFile = analysis.program.getSourceFile(analysis.filename)
