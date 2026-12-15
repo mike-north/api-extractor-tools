@@ -73,6 +73,10 @@ test('the CI contract rejects unsafe workflow mutations', () => {
       '        run: pnpm test:workspace',
       '        run: echo skipped',
     ),
+    source.replace(
+      'test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success && test "$NODE_22_RESULT" = success',
+      '(test "$SOURCE_CHECKS_RESULT" = success && test "$BUILD_CHECKS_RESULT" = success && test "$NODE_22_RESULT" = success) | tee /dev/null',
+    ),
   ]
   for (const mutated of mutations) {
     assert.notEqual(mutated, source)
@@ -85,16 +89,15 @@ function checkCiContract(ci) {
   const lane = ci.jobs['node-22-runtime']
   const gate = ci.jobs['build-and-test']
   assert.ok(lane && gate)
-  assert.equal(ci.defaults, undefined)
   assert.equal(ci.env, undefined)
   assert.deepEqual(Object.keys(lane).sort(), ['runs-on', 'steps'])
   assert.equal(lane['runs-on'], 'ubuntu-latest')
-  assert.deepEqual(Object.keys(gate).sort(), [
-    'if',
-    'needs',
-    'runs-on',
-    'steps',
-  ])
+  assert.deepEqual(
+    Object.keys(gate)
+      .filter((key) => key !== 'defaults')
+      .sort(),
+    ['if', 'needs', 'runs-on', 'steps'],
+  )
   assert.equal(gate['runs-on'], 'ubuntu-latest')
   // GitHub treats this key case-insensitively; no job may mask a failure.
   for (const job of Object.values(ci.jobs))
@@ -214,18 +217,26 @@ function checkCiContract(ci) {
   for (const [variable, name] of Object.entries(lanes)) {
     assert.equal(step.env?.[variable], `\${{ needs.${name}.result }}`)
   }
-  // Default bash enables errexit and pipefail; an explicit template controls
-  // its own flags, so run the same script file through that template.
+  // GitHub's unspecified Linux shell differs from explicit bash: only the
+  // latter enables pipefail. Step defaults override job and workflow defaults.
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-'))
   const script = join(dir, 'gate.sh')
   writeFileSync(script, step.run)
-  const shell = step.shell ?? 'bash -e -o pipefail {0}'
-  const parts = shell.trim().split(/\s+/)
-  assert.equal(parts[0], 'bash')
+  const shell =
+    step.shell ?? gate.defaults?.run?.shell ?? ci.defaults?.run?.shell
+  const template =
+    shell === undefined
+      ? 'bash -e {0}'
+      : shell === 'bash'
+        ? 'bash --noprofile --norc -eo pipefail {0}'
+        : shell === 'sh'
+          ? 'sh -e {0}'
+          : shell
+  const parts = template.trim().split(/\s+/)
   assert.equal(parts.filter((part) => part === '{0}').length, 1)
   const run = (env) => {
     const result = spawnSync(
-      'bash',
+      parts[0],
       parts.slice(1).map((part) => (part === '{0}' ? script : part)),
       { env: { ...process.env, ...env } },
     )
@@ -260,6 +271,23 @@ test('the required CI check includes the supported Node runtime lane', () => {
   checkCiContract(
     parse(readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')),
   )
+})
+
+test('gate shell selection follows GitHub defaults and step precedence', () => {
+  const original = parse(
+    readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8'),
+  )
+  const gate = original.jobs['build-and-test']
+  gate.steps[0].run = `(${gate.steps[0].run.trim()}) | tee /dev/null`
+  assert.throws(() => checkCiContract(original))
+  original.defaults = { run: { shell: 'bash' } }
+  checkCiContract(original)
+  gate.defaults = { run: { shell: 'sh' } }
+  assert.throws(() => checkCiContract(original))
+  gate.steps[0].shell = 'bash'
+  checkCiContract(original)
+  gate.steps[0].shell = 'bash -e {0}'
+  assert.throws(() => checkCiContract(original))
 })
 
 /** Lay out only the files needed by a command so the real checkout is never modified. */
