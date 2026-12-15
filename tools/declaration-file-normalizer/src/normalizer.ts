@@ -30,6 +30,7 @@ type TypeNormalizer = (node: ts.TypeNode) => string
  * @param node - The type node to normalize
  * @param getChecker - Supplies the checker for resolving intersection operands
  * @returns The normalized type string
+ * @internal
  */
 export function normalizeType(
   node: ts.TypeNode,

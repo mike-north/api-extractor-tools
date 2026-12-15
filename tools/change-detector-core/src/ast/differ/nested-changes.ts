@@ -42,6 +42,7 @@ const resolvedHeritage = new WeakMap<ts.Symbol, boolean>()
  * @param depth - Current nesting depth
  * @param ancestors - Path of ancestor nodes
  * @param context - Optional diff context with TypeChecker
+ * @internal
  */
 export function detectNestedChanges(
   oldNode: AnalyzableNode,

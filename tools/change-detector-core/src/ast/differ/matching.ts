@@ -15,6 +15,10 @@ interface MatchResult {
   added: AnalyzableNode[]
 }
 
+/**
+ * Indexes class members by their lookup name and whether they are static.
+ * @internal
+ */
 export function indexClassMembers(nodes: Map<string, AnalyzableNode>) {
   return new Map(
     Array.from(nodes.values(), (node) => [
@@ -24,6 +28,11 @@ export function indexClassMembers(nodes: Map<string, AnalyzableNode>) {
   )
 }
 
+/**
+ * Builds the key that tells a static class member apart from an instance member
+ * of the same name.
+ * @internal
+ */
 export function classMemberKey(name: string, isStatic: boolean): string {
   return `${isStatic ? 'static' : 'instance'} ${name}`
 }
@@ -71,6 +80,7 @@ function matchUnresolvedSymbols(
 
 /**
  * Matches nodes between two analyses by name/path.
+ * @internal
  */
 export function matchNodes(
   oldNodes: Map<string, AnalyzableNode>,

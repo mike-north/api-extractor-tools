@@ -639,6 +639,7 @@ export interface DiffOptions {
 /**
  * Internal context passed through diff operations.
  * Contains TypeChecker and other state needed for semantic analysis.
+ * @internal
  */
 export interface DiffContext {
   /** TypeScript type checkers for semantic analysis */

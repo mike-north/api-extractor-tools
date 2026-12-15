@@ -8,6 +8,7 @@ import type { NodeKind } from '../types.js'
 
 /**
  * Determines the NodeKind for an AST node.
+ * @internal
  */
 export function getNodeKind(node: TSESTree.Node): NodeKind {
   switch (node.type) {

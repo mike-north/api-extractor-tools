@@ -13,6 +13,7 @@ interface RenameCandidate {
 
 /**
  * Detects probable renames among removed and added nodes.
+ * @internal
  */
 export function detectRenames(
   removed: AnalyzableNode[],

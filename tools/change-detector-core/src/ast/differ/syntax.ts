@@ -5,6 +5,12 @@ import {
   type TSESTree,
 } from '@typescript-eslint/typescript-estree'
 
+/**
+ * Builds a comparison key from the tokens of a source text, optionally ignoring
+ * the order of union members. Text that cannot be tokenized is keyed by its raw
+ * source.
+ * @internal
+ */
 export function tokenKey(
   text: string,
   wrap: (text: string) => string,
@@ -77,7 +83,10 @@ function unionTokenTexts(
   return render(tokens[0]?.range[0] ?? 0, source.length)
 }
 
-/** Ignores trivia while preserving the source text of literals and other tokens. */
+/**
+ * Ignores trivia while preserving the source text of literals and other tokens.
+ * @internal
+ */
 export function sameTokens(
   before: string,
   after: string,

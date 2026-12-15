@@ -15,8 +15,12 @@ import type {
   ChangeTag,
 } from '../../ast/types.js'
 
-// Forward declaration to avoid circular dependency
-// The actual type is imported at runtime in the constructor
+/**
+ * The part of the progressive rule builder that receives a finished dimensional
+ * rule. It is declared here to avoid a circular import; the builder itself is
+ * supplied at runtime.
+ * @alpha
+ */
 export interface ProgressiveRuleBuilderInterface {
   addDimensionalRule(rule: DimensionalRule): void
 }
@@ -41,6 +45,7 @@ export interface ProgressiveRuleBuilderInterface {
  *   .nested(true)
  *   .returns('major')
  * ```
+ * @alpha
  */
 export class DimensionalRuleBuilder<T extends ProgressiveRuleBuilderInterface> {
   private progressiveBuilder: T

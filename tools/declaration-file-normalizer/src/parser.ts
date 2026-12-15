@@ -20,6 +20,7 @@ import type { AnalyzedFile, TypeAliasInfo } from './types.js'
  * @param filePath - Path to the .d.ts file to parse (relative or absolute)
  * @param verbose - Whether to output verbose logging
  * @returns Analyzed file containing source AST, type nodes, and import dependencies
+ * @internal
  */
 export function parseDeclarationFile(
   filePath: string,
@@ -224,6 +225,7 @@ function resolveImportPath(
  * @param entryPoint - Path to the entry point declaration file
  * @param verbose - Whether to output verbose logging
  * @returns Map of absolute file paths to their analyzed content
+ * @internal
  */
 export function buildFileGraph(
   entryPoint: string,

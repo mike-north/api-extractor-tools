@@ -15,10 +15,18 @@ const declarationTypes = new WeakMap<
 >()
 const declarationSymbols = new WeakMap<DeclarationNode, ts.Symbol>()
 
+/**
+ * Returns the resolved type text recorded for a declaration node, if any.
+ * @internal
+ */
 export function declarationType(node: DeclarationNode): string | undefined {
   return declarationTypes.get(node)?.()
 }
 
+/**
+ * Returns the TypeScript symbol recorded for a declaration node, if any.
+ * @internal
+ */
 export function declarationSymbol(
   node: DeclarationNode,
 ): ts.Symbol | undefined {
@@ -44,16 +52,30 @@ type BoundNode = AnalyzableNode & {
   [referencedOutsideDeclaration]?: true
 }
 
+/**
+ * Returns whether a namespace node also has a runtime value, or `undefined`
+ * when that was not determined.
+ * @internal
+ */
 export function hasNamespaceValue(node: BoundNode): boolean | undefined {
   return node[namespaceValue]
 }
 
+/**
+ * Returns the identity recorded for a class or variable declaration, if any.
+ * @internal
+ */
 export function declarationIdentity(
   node: BoundNode,
 ): DeclarationIdentity | undefined {
   return node[identity]
 }
 
+/**
+ * Returns the display suffix that tells a shadowed local declaration apart from
+ * the exported one, or an empty string.
+ * @internal
+ */
 export function localPathSuffix(node: BoundNode): string {
   const count = node[shadowedLocal]
   return count === undefined
@@ -63,14 +85,30 @@ export function localPathSuffix(node: BoundNode): string {
       : ` (local ${count})`
 }
 
+/**
+ * Returns whether the declaration was flagged as previously omitted from the
+ * analyzed exports, such as an anonymous default-exported class.
+ * @internal
+ */
 export function wasPreviouslyOmitted(node: BoundNode): boolean {
   return node[previouslyOmitted] === true
 }
 
+/**
+ * Returns whether the declaration is referenced from outside its own
+ * declaration.
+ * @internal
+ */
 export function isReferencedOutsideDeclaration(node: BoundNode): boolean {
   return node[referencedOutsideDeclaration] === true
 }
 
+/**
+ * Records the export path of a class or variable declaration and whether its
+ * type is nominal: a unique symbol, or a class with private or protected
+ * members.
+ * @internal
+ */
 export function bindDeclarationIdentity(
   node: BoundNode,
   path: string,
@@ -140,6 +178,11 @@ function rebaseNamespaceExport(
   return { ...node, name, path, parent, children }
 }
 
+/**
+ * Lists the exports of a module symbol. A module with an `export =` assignment
+ * lists only that assignment.
+ * @internal
+ */
 export function getModuleExports(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,
@@ -152,6 +195,11 @@ export function getModuleExports(
   return assignment ? [assignment] : checker.getExportsOfModule(symbol)
 }
 
+/**
+ * Follows an exported symbol through its aliases to the symbol it names, and
+ * reports whether it was exported as an alias and only as a type.
+ * @internal
+ */
 export function resolveExport(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,
@@ -262,7 +310,10 @@ function referencedSymbols(
   return symbols
 }
 
-/** Resolves inferred signatures and enum values directly from their declarations. */
+/**
+ * Resolves inferred signatures and enum values directly from their declarations.
+ * @internal
+ */
 export function bindDeclarations(
   roots: Map<string, AnalyzableNode>,
   sourceFile: ts.SourceFile,

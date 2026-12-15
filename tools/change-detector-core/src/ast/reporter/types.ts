@@ -119,6 +119,11 @@ function groupChangesByReleaseType<T extends ClassifiedChange>(
   return groups
 }
 
+/**
+ * A classified change prepared for display, with its nested changes also in
+ * display form.
+ * @internal
+ */
 export interface DisplayChange extends ClassifiedChange {
   nestedChanges: DisplayChange[]
 }
@@ -158,7 +163,10 @@ function getReportRoots(report: ASTComparisonReport): ClassifiedChange[] {
   return grouped.filter((change) => !descendantKeys.has(changeKey(change)))
 }
 
-/** Selects and groups the changes to render in every output format. */
+/**
+ * Selects and groups the changes to render in every output format.
+ * @internal
+ */
 export function groupChangesForDisplay(
   report: ASTComparisonReport,
   options: ASTReporterOptions,
@@ -233,6 +241,7 @@ export function groupChangesForDisplay(
 
 /**
  * Formats release type as a label.
+ * @internal
  */
 export function formatReleaseType(releaseType: ReleaseType): string {
   return releaseType.toUpperCase()
@@ -257,6 +266,7 @@ export function formatSourceLocation(
 
 /**
  * Formats a source location range for display.
+ * @internal
  */
 export function formatLocationRange(
   location: SourceRange | undefined,
@@ -276,6 +286,7 @@ export function formatLocationRange(
 
 /**
  * Gets a color code for terminal output based on release type.
+ * @internal
  */
 export function getColorCode(releaseType: ReleaseType): string {
   switch (releaseType) {
@@ -292,5 +303,8 @@ export function getColorCode(releaseType: ReleaseType): string {
   }
 }
 
-/** ANSI reset code */
+/**
+ * ANSI reset code
+ * @internal
+ */
 export const RESET = '\x1b[0m'
