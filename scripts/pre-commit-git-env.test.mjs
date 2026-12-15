@@ -16,7 +16,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 // Each case gets its own linked worktree and observes the real hook's subprocesses.
-function fixture(t, { failRevParse = false } = {}) {
+function fixture(t, { discovery = 'normal' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hook-fixture-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const main = join(root, 'main')
@@ -44,7 +44,8 @@ function fixture(t, { failRevParse = false } = {}) {
     FIXTURE_BIN: bin,
     FIXTURE_FILES: join(root, 'files-seen'),
     FIXTURE_LATER: join(root, 'later-step'),
-    FIXTURE_FAIL_REV_PARSE: failRevParse ? '1' : '0',
+    FIXTURE_ENV: join(root, 'later-env'),
+    FIXTURE_DISCOVERY: discovery,
     FIXTURE_REAL_GIT: execFileSync('which', ['git'], {
       encoding: 'utf8',
     }).trim(),
@@ -68,12 +69,15 @@ function fixture(t, { failRevParse = false } = {}) {
     '#!/bin/sh\nPATH="$FIXTURE_BIN:$PATH"\nexport PATH\nexec "$(dirname "$0")/hook-body"\n',
     { mode: 0o755 },
   )
-  // Fail only the hook's discovery command, leaving fixture inspection usable.
+  // Control only the hook's discovery command, leaving fixture inspection usable.
   writeFileSync(
     join(bin, 'git'),
     `#!/bin/sh
-if [ "$FIXTURE_FAIL_REV_PARSE" = 1 ] && [ "$1" = rev-parse ] && [ "$2" = --local-env-vars ]; then
-  exit 1
+if [ "$1" = rev-parse ] && [ "$2" = --local-env-vars ]; then
+  case "$FIXTURE_DISCOVERY" in
+    fail) exit 1 ;;
+    empty) exit 0 ;;
+  esac
 fi
 exec "$FIXTURE_REAL_GIT" "$@"
 `,
@@ -92,7 +96,7 @@ case "$1" in
     git init --quiet
     git -c core.hooksPath=/dev/null commit --quiet --allow-empty --no-gpg-sign -m temporary
     ;;
-  *) touch "$FIXTURE_LATER" ;;
+  *) touch "$FIXTURE_LATER"; env > "$FIXTURE_ENV" ;;
 esac
 `,
     { mode: 0o755 },
@@ -151,26 +155,54 @@ for (const partial of [false, true]) {
   })
 }
 
-test('a failure to discover Git variables rejects the commit before later steps', (t) => {
-  const { main, linked, env, git, mainHead, refsBefore } = fixture(t, {
-    failRevParse: true,
+for (const discovery of ['fail', 'empty']) {
+  test(`${discovery} Git variable discovery rejects the commit before later steps`, (t) => {
+    const { main, linked, env, git, mainHead, refsBefore } = fixture(t, {
+      discovery,
+    })
+    writeFileSync(join(linked, 'change.txt'), 'intended change\n')
+    git(linked, 'add', 'change.txt')
+    const result = spawnSync(
+      'git',
+      ['commit', '--no-gpg-sign', '-m', 'intended'],
+      {
+        cwd: linked,
+        env,
+        encoding: 'utf8',
+      },
+    )
+    assert.ifError(result.error)
+    assert.notEqual(result.status, 0, 'the hook must reject the commit')
+    assert.equal(readFileSync(env.FIXTURE_FILES, 'utf8'), 'change.txt\n')
+    assert.equal(existsSync(env.FIXTURE_LATER), false)
+    assert.equal(git(main, 'config', '--get', 'core.bare'), 'false')
+    assert.equal(git(main, 'rev-parse', 'HEAD'), mainHead)
+    assert.equal(git(main, 'show-ref'), refsBefore)
   })
+}
+
+test('namespace and attribute source do not reach later steps', (t) => {
+  const { linked, env, git, mainHead } = fixture(t)
   writeFileSync(join(linked, 'change.txt'), 'intended change\n')
   git(linked, 'add', 'change.txt')
   const result = spawnSync(
     'git',
-    ['commit', '--no-gpg-sign', '-m', 'intended'],
-    {
-      cwd: linked,
-      env,
-      encoding: 'utf8',
-    },
+    [
+      '--namespace=fixture',
+      `--attr-source=${mainHead}`,
+      'commit',
+      '--no-gpg-sign',
+      '-m',
+      'intended',
+    ],
+    { cwd: linked, env, encoding: 'utf8' },
   )
   assert.ifError(result.error)
-  assert.notEqual(result.status, 0, 'the hook must reject the commit')
-  assert.equal(readFileSync(env.FIXTURE_FILES, 'utf8'), 'change.txt\n')
-  assert.equal(existsSync(env.FIXTURE_LATER), false)
-  assert.equal(git(main, 'config', '--get', 'core.bare'), 'false')
-  assert.equal(git(main, 'rev-parse', 'HEAD'), mainHead)
-  assert.equal(git(main, 'show-ref'), refsBefore)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const laterEnv = readFileSync(env.FIXTURE_ENV, 'utf8')
+    .split('\n')
+    .filter((line) => /^GIT_(NAMESPACE|ATTR_SOURCE)=/.test(line))
+    .join('\n')
+  assert.doesNotMatch(laterEnv, /^GIT_NAMESPACE=/m)
+  assert.doesNotMatch(laterEnv, /^GIT_ATTR_SOURCE=/m)
 })
