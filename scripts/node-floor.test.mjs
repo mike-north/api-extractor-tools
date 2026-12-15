@@ -45,7 +45,16 @@ test('workspace discovery follows pnpm into symlinked packages', (t) => {
 })
 
 test('locked ranges may express the policy in equivalent pieces', () => {
-  acceptsPolicy('equivalent', '^22.13.0 || >=24 <25 || >=25')
+  acceptsPolicy('equivalent', '^22.13.0 || >=24 <26 || >=26')
+  acceptsPolicy('equivalent', '^22.13.0 || ^24.0.0 || >=25')
+  assert.throws(
+    () => acceptsPolicy('bounded', '^22.13.0 || >=24 <26'),
+    /bounded: \^22\.13\.0 \|\| >=24 <26.*26\.0\.0/,
+  )
+  assert.throws(
+    () => acceptsPolicy('raised-floor', '>=22.14.0'),
+    /raised-floor: >=22\.14\.0.*22\.13\.0/,
+  )
 })
 
 test('workspace discovery checks packages under newly added globs', (t) => {
@@ -123,15 +132,27 @@ const manifests = workspaceManifests(root)
 
 // A declared range must admit the entire policy, including future majors.
 function acceptsPolicy(name, range) {
-  if (range !== undefined)
-    assert.ok(
-      // Split the unbounded policy at major boundaries: semver.subset does not
-      // combine adjacent alternatives in the containing range.
-      ['^22.13.0', '>=24 <25', '>=25'].every((part) =>
-        semver.subset(part, range),
+  if (range === undefined) return
+  // Membership can change only at comparator boundaries; the next patch also
+  // represents the interval immediately following each boundary.
+  const boundaries = [
+    '0.0.0',
+    ...[policy, range].flatMap((value) =>
+      new semver.Range(value).set.flatMap((set) =>
+        set.map((comparator) => comparator.semver.version).filter(Boolean),
       ),
-      `${name}: ${range} excludes supported Node versions`,
-    )
+    ),
+  ]
+  const points = boundaries
+    .flatMap((boundary) => [boundary, semver.inc(boundary, 'patch')])
+    .filter(Boolean)
+    .sort(semver.compare)
+  for (const version of points)
+    if (semver.satisfies(version, policy, { includePrerelease: false }))
+      assert.ok(
+        semver.satisfies(version, range, { includePrerelease: false }),
+        `${name}: ${range} excludes supported Node version ${version}`,
+      )
 }
 
 // Public packages promise the policy; private packages must agree when declaring it.

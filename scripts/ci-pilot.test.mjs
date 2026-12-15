@@ -27,7 +27,16 @@ test('the CI contract rejects unsafe workflow mutations', () => {
     'utf8',
   )
   checkCiContract(parse(source))
+  const optionalUpload = parse(source)
+  optionalUpload.jobs['build-checks'].steps.find((step) =>
+    step.uses?.startsWith('actions/upload-artifact@'),
+  )['continue-on-error'] = true
+  checkCiContract(optionalUpload)
   const mutations = [
+    source.replace(
+      '      - name: Test workspace scripts',
+      '      - name: Test workspace scripts\n        continue-on-error: true',
+    ),
     source.replace(
       '      - name: Require CI lanes to succeed',
       '      - name: Require CI lanes to succeed\n        "continue-on-error": true',
@@ -99,11 +108,22 @@ function checkCiContract(ci) {
     ['if', 'needs', 'runs-on', 'steps'],
   )
   assert.equal(gate['runs-on'], 'ubuntu-latest')
-  // GitHub treats this key case-insensitively; no job may mask a failure.
-  for (const job of Object.values(ci.jobs))
-    for (const item of [job, ...(job.steps ?? [])])
-      for (const key of Object.keys(item))
-        assert.notEqual(key.toLowerCase(), 'continue-on-error')
+  // Required jobs cannot mask failure; only reporting uploads in build/source
+  // lanes may do so at step level. Match action identity, not a mutable name.
+  const forbidden = (item) =>
+    Object.keys(item).every((key) => key.toLowerCase() !== 'continue-on-error')
+  for (const name of ['build-and-test', ...gate.needs]) {
+    const job = ci.jobs[name]
+    assert.ok(job && forbidden(job), name)
+    for (const step of job.steps ?? []) {
+      const upload =
+        ['source-checks', 'build-checks'].includes(name) &&
+        /^(?:actions\/upload-artifact|github\/codeql-action\/upload-sarif)@[^\s]+$/i.test(
+          step.uses ?? '',
+        )
+      assert.ok(upload || forbidden(step), `${name}: ${step.name}`)
+    }
+  }
   const source = ci.jobs['source-checks']
   assert.deepEqual(Object.keys(source).sort(), ['runs-on', 'steps'])
   assert.equal(source['runs-on'], 'ubuntu-latest')

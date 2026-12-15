@@ -110,6 +110,7 @@ jobs:
         id: eslint-artifact
         if: ${{ !cancelled() && (steps.eslint.outcome == 'success' || steps.eslint.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        continue-on-error: true
         with:
           name: eslint-sarif-${{ github.run_attempt }}
           path: .nx/eslint.sarif
