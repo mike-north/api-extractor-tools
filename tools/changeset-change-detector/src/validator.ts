@@ -77,6 +77,11 @@ export function aggregateChangesetBumps(
   return bumps
 }
 
+/**
+ * Returns the packages that the Changesets configuration ignores, or an empty
+ * set when the repository has no configuration.
+ * @internal
+ */
 export async function getIgnoredPackages(cwd: string): Promise<Set<string>> {
   if (!fs.existsSync(path.join(cwd, '.changeset', 'config.json')))
     return new Set()

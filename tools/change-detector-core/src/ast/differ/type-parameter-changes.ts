@@ -191,6 +191,11 @@ function createModifiedDescriptor(
   }
 }
 
+/**
+ * Yields a change detail for each type parameter change between two versions of
+ * a declaration.
+ * @internal
+ */
 export function* classifyTypeParameterChanges(
   oldNode: AnalyzableNode,
   newNode: AnalyzableNode,

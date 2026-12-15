@@ -53,6 +53,7 @@ function extractLeadingComments(
 
 /**
  * Extracts metadata from TSDoc comments.
+ * @internal
  */
 export function extractNodeMetadata(
   source: string,

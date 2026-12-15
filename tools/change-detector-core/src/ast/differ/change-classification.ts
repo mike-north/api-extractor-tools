@@ -106,6 +106,7 @@ function findOverloadParameterReordering(
 
 /**
  * Maps NodeKind to ChangeTarget for top-level exports.
+ * @internal
  */
 export function nodeKindToTarget(kind: NodeKind): ChangeTarget {
   switch (kind) {
@@ -133,6 +134,7 @@ export function nodeKindToTarget(kind: NodeKind): ChangeTarget {
 
 /**
  * Creates a ChangeDescriptor for non-modified actions.
+ * @internal
  */
 export function createSimpleDescriptor(
   target: ChangeTarget,
@@ -171,6 +173,7 @@ function createModifiedDescriptor(
  * @param oldNode - The old node
  * @param newNode - The new node
  * @param context - Optional diff context with TypeChecker for semantic analysis
+ * @internal
  */
 export function* describeChanges(
   oldNode: AnalyzableNode,
@@ -740,6 +743,11 @@ function breaksOutputAssignment(
   )
 }
 
+/**
+ * Describes a declaration whose type did not change as an equivalent type
+ * modification of its kind.
+ * @internal
+ */
 export function describeUnchanged(kind: NodeKind): ChangeDetail {
   return {
     descriptor: createModifiedDescriptor(

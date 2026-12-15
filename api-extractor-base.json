@@ -36,6 +36,10 @@
       },
       "ae-missing-release-tag": {
         "logLevel": "error"
+      },
+      // @internal exports that reach an entry point must carry a leading underscore.
+      "ae-internal-missing-underscore": {
+        "logLevel": "error"
       }
     },
     "tsdocMessageReporting": {

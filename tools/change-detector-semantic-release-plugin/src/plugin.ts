@@ -39,6 +39,11 @@ function analysisKey(
   ])
 }
 
+/**
+ * Returns the API change analysis for a release, reusing the cached result
+ * while the configuration and the last release are unchanged.
+ * @internal
+ */
 export function getAnalysisForRelease(
   config: PluginConfig,
   context: SemanticReleaseContext,

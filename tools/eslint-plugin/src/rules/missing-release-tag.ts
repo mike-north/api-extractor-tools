@@ -22,6 +22,10 @@ const createRule = ESLintUtils.RuleCreator(
 
 type MessageIds = 'missingReleaseTag'
 
+/**
+ * ESLint rule that reports exported declarations without a release tag.
+ * @internal
+ */
 export const missingReleaseTag = createRule<
   [MissingReleaseTagRuleOptions],
   MessageIds

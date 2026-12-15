@@ -22,6 +22,11 @@ const createRule = ESLintUtils.RuleCreator(
 
 type MessageIds = 'missingOverrideKeyword'
 
+/**
+ * ESLint rule that requires the TypeScript `override` keyword on members
+ * documented with the `override` TSDoc tag.
+ * @internal
+ */
 export const overrideKeyword = createRule<
   [OverrideKeywordRuleOptions],
   MessageIds

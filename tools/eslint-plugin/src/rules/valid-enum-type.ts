@@ -26,6 +26,11 @@ type MessageIds =
   | 'invalidConstruct'
   | 'missingEnumType'
 
+/**
+ * ESLint rule that validates the `enumType` TSDoc tag on enums and string
+ * literal unions.
+ * @internal
+ */
 export const validEnumType = createRule<[ValidEnumTypeRuleOptions], MessageIds>(
   {
     name: 'valid-enum-type',

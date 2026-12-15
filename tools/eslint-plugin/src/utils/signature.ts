@@ -47,6 +47,7 @@ function literalValue(
 
 /**
  * Whether a class member is left out of the declaration file's types.
+ * @internal
  */
 export function isPrivateMember(n: TSESTree.Node): boolean {
   switch (n.type) {
@@ -210,6 +211,7 @@ interface SignatureWalkOptions {
 
 /**
  * The child nodes that can reach the declaration file.
+ * @internal
  */
 export function getSignatureChildren(
   n: TSESTree.Node,

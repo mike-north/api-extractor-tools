@@ -23,6 +23,7 @@ import type { AnalyzedFile } from './types.js'
  *
  * The function uses atomic writes (write to temp file, then rename) to ensure
  * file integrity even if the process is interrupted.
+ * @internal
  */
 export function writeNormalizedFile(analyzed: AnalyzedFile): boolean {
   // Filter to only type aliases that changed

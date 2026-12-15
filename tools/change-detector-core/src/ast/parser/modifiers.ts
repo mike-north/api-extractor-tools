@@ -10,6 +10,7 @@ import type { Modifier } from '../types.js'
 
 /**
  * Extracts modifiers from an AST node.
+ * @internal
  */
 export function extractModifiers(
   node: TSESTree.Node,

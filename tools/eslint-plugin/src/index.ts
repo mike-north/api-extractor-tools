@@ -103,6 +103,7 @@ export interface ApiExtractorEslintPlugin {
   configs: PluginConfigs
 }
 
+/* eslint-disable @api-extractor-tools/public-on-non-exported -- `plugin` is the package's default export (`export default plugin` below); the rule does not yet follow a default export of an identifier */
 /**
  * The ESLint plugin object.
  * @public
@@ -122,6 +123,7 @@ const plugin: ApiExtractorEslintPlugin = {
     },
   },
 }
+/* eslint-enable @api-extractor-tools/public-on-non-exported */
 
 // Add flat config after plugin is defined (needed for self-reference)
 // typescript-eslint's config type describes the same object as ESLint's.

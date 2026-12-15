@@ -142,6 +142,8 @@ export { plugin as typescriptPlugin }
  * import typescriptPlugin from '@api-extractor-tools/input-processor-typescript';
  * // Register with plugin registry
  * ```
+ *
+ * @alpha
  */
 export const legacyPlugin: InputProcessorPlugin = {
   id: 'typescript',

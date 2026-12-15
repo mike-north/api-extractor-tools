@@ -7,7 +7,7 @@
   "module": "dist/esm/index.js",
   "types": "dist/cjs/index.d.ts",
   "scripts": {
-    "clean": "rm -rf dist",
+    "clean": "rm -rf dist && node ../../scripts/clean-api-scratch.mjs plugin-openapi",
     "build": "pnpm build:esm && pnpm build:cjs",
     "inject-version": "node scripts/inject-version.mjs",
     "build:esm": "node scripts/inject-version.mjs && tsc -p tsconfig.esm.json",
@@ -15,9 +15,12 @@
     "test": "vitest run && pnpm test:types",
     "test:types": "tsd --files 'test/**/*.test-d.ts'",
     "test:coverage": "vitest run --coverage",
-    "check": "pnpm check:eslint && pnpm check:typecheck-tests",
+    "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
     "check:eslint": "eslint src test",
-    "check:typecheck-tests": "tsc -p test/tsconfig.json"
+    "check:typecheck-tests": "tsc -p test/tsconfig.json",
+    "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
+    "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
+    "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
   },
   "nx": {
     "targets": {
@@ -55,6 +58,7 @@
     "js-yaml": "^4.1.0"
   },
   "devDependencies": {
+    "@microsoft/api-extractor": "^7.55.2",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.10.2",
     "@vitest/coverage-v8": "^4.0.15",

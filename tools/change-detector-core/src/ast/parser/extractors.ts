@@ -85,6 +85,7 @@ function extractTypeParameterInfo(
 
 /**
  * Extracts signature information from a function-like node.
+ * @internal
  */
 export function extractSignatureInfo(
   source: string,
@@ -171,6 +172,7 @@ export function extractSignatureInfo(
 
 /**
  * Extracts basic type information from an AST node (without TypeChecker).
+ * @internal
  */
 export function extractBasicTypeInfo(
   source: string,

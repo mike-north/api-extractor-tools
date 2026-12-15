@@ -140,7 +140,10 @@ function declarationSpelling(node: AnalyzableNode) {
   return spelling
 }
 
-/** Accepts spelling equivalence only for an entire matched declaration. */
+/**
+ * Accepts spelling equivalence only for an entire matched declaration.
+ * @internal
+ */
 export function sameDeclarationSpelling(
   before: AnalyzableNode,
   after: AnalyzableNode,
