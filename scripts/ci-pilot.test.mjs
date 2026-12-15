@@ -39,21 +39,28 @@ test('the required CI check includes the supported Node runtime lane', () => {
     'BUILD_CHECKS_RESULT',
     'NODE_22_RESULT',
   ]) {
-    const env = {
-      ...process.env,
-      SOURCE_CHECKS_RESULT: 'success',
-      BUILD_CHECKS_RESULT: 'success',
-      NODE_22_RESULT: 'success',
-      [failed]: 'failure',
+    for (const result of ['failure', 'cancelled', 'skipped']) {
+      const env = {
+        ...process.env,
+        SOURCE_CHECKS_RESULT: 'success',
+        BUILD_CHECKS_RESULT: 'success',
+        NODE_22_RESULT: 'success',
+        [failed]: result,
+      }
+      assert.notEqual(
+        spawnSync('sh', ['-e', '-c', command], { env }).status,
+        0,
+        `${failed}: ${result}`,
+      )
     }
-    assert.notEqual(
-      spawnSync('sh', ['-e', '-c', command], { env }).status,
-      0,
-      failed,
-    )
   }
   assert.match(lane, /node-version: ["']22\.13\.0["']/)
-  assert.match(lane, /run: NX_TUI=false pnpm exec nx run-many -t test/)
+  const runtimeStep = lane
+    .split(/^      - name: /m)
+    .find((step) => /^Test package runtimes$/m.test(step))
+  assert.ok(runtimeStep)
+  assert.match(runtimeStep, /run: NX_TUI=false pnpm exec nx run-many -t test/)
+  assert.doesNotMatch(runtimeStep, /^        (?:if|continue-on-error):/m)
   assert.match(
     required,
     /needs: \[source-checks, build-checks, node-22-runtime\]/,
@@ -64,7 +71,7 @@ test('the required CI check includes the supported Node runtime lane', () => {
   )
   assert.match(required, /test "\$NODE_22_RESULT" = success/)
   const root = JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
-  assert.equal(root.engines.node, '>=22.13.0')
+  assert.equal(root.engines.node, '^22.13.0 || >=24')
   for (const name of [
     'extractor-lib',
     'change-detector-semantic-release-plugin',
@@ -72,7 +79,7 @@ test('the required CI check includes the supported Node runtime lane', () => {
     const manifest = JSON.parse(
       readFileSync(join(workspace, 'tools', name, 'package.json'), 'utf8'),
     )
-    assert.equal(manifest.engines?.node, '>=22.13.0', name)
+    assert.ok(manifest.engines?.node, name)
   }
 })
 

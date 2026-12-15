@@ -55,5 +55,8 @@
     "fixturify-project": "^7.1.3",
     "tsd": "^0.33.0",
     "vitest": "^4.0.15"
+  },
+  "engines": {
+    "node": ">=22.13.0"
   }
 }

@@ -471,7 +471,7 @@ The `recommended` configuration enables all rules with these defaults:
 
 ## Requirements
 
-- Node.js `>=22.13.0`
+- Node.js `^22.13.0 || >=24`
 - ESLint `^8.57.0 || ^9.0.0`
 - TypeScript `>=5.5.0 <6.1.0`
 
