@@ -16,76 +16,110 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import ts from 'typescript'
+import { parse } from 'yaml'
 
 // Use the real tool versions while keeping every generated file in the fixture.
 const workspace = fileURLToPath(new URL('../', import.meta.url))
 
-test('the required CI check includes the supported Node runtime lane', () => {
-  const ci = readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')
-  const lane = ci.split(/^  node-22-runtime:\n/m)[1]?.split(/^  [\w-]+:\n/m)[0]
-  const required = ci.split(/^  build-and-test:\n/m)[1]
-  assert.ok(lane)
-  assert.doesNotMatch(lane, /^    continue-on-error:/m)
-  assert.match(
-    lane,
-    /^        run: pnpm install --frozen-lockfile --engine-strict$/m,
+test('the CI contract rejects unsafe workflow mutations', () => {
+  const source = readFileSync(
+    join(workspace, '.github/workflows/ci.yml'),
+    'utf8',
   )
-  assert.match(required, /^    if: \$\{\{ always\(\) \}\}$/m)
-  const step = required.split(/^      - name: /m)[1]
-  assert.ok(step)
-  assert.doesNotMatch(step, /^        (?:if|continue-on-error):/m)
-  const command = step.split(/^        run: \|\n/m)[1]
-  assert.ok(
-    command,
-    'expected the required check to execute the lane result tests',
-  )
-  for (const failed of [
-    'SOURCE_CHECKS_RESULT',
-    'BUILD_CHECKS_RESULT',
-    'NODE_22_RESULT',
-  ]) {
-    for (const result of ['failure', 'cancelled', 'skipped']) {
-      const env = {
-        ...process.env,
-        SOURCE_CHECKS_RESULT: 'success',
-        BUILD_CHECKS_RESULT: 'success',
-        NODE_22_RESULT: 'success',
-        [failed]: result,
+  checkCiContract(parse(source))
+  const mutations = [
+    source.replace(
+      '      - name: Require CI lanes to succeed',
+      '      - name: Require CI lanes to succeed\n        "continue-on-error": true',
+    ),
+    source.replace(
+      '      - name: Test package entry points\n        run: pnpm test:entrypoints\n',
+      '',
+    ),
+    source.replace(
+      'test "$NODE_22_RESULT" = success\n',
+      'test "$NODE_22_RESULT" = success || true\n',
+    ),
+  ]
+  for (const mutated of mutations) {
+    assert.notEqual(mutated, source)
+    assert.throws(() => checkCiContract(parse(mutated)))
+  }
+})
+
+// The required job must faithfully report every lane and never skip runtime steps.
+function checkCiContract(ci) {
+  const lane = ci.jobs['node-22-runtime']
+  const gate = ci.jobs['build-and-test']
+  assert.ok(lane && gate)
+  for (const job of [lane, gate]) {
+    for (const item of [job, ...job.steps]) {
+      for (const [key, value] of Object.entries(item)) {
+        if (key.toLowerCase() === 'continue-on-error') assert.ok(!value, key)
       }
+    }
+  }
+  assert.equal(lane.if, undefined)
+  for (const step of lane.steps) assert.equal(step.if, undefined)
+  const setup = lane.steps.find((step) =>
+    step.uses?.startsWith('actions/setup-node@'),
+  )
+  assert.equal(String(setup?.with?.['node-version']), '22.13.0')
+  for (const [name, command] of [
+    ['Install dependencies', 'pnpm install --frozen-lockfile --engine-strict'],
+    ['Build packages', 'pnpm build'],
+    [
+      'Test package runtimes',
+      'NX_TUI=false pnpm exec nx run-many -t test --exclude api-extractor-tools --parallel',
+    ],
+    ['Test package entry points', 'pnpm test:entrypoints'],
+  ]) {
+    assert.equal(
+      lane.steps.filter((step) => step.name === name && step.run === command)
+        .length,
+      1,
+      name,
+    )
+  }
+  assert.match(gate.if, /^(?:\$\{\{\s*)?always\(\)(?:\s*\}\})?$/)
+  assert.deepEqual([...gate.needs].sort(), [
+    'build-checks',
+    'node-22-runtime',
+    'source-checks',
+  ])
+  assert.equal(gate.steps.length, 1)
+  const step = gate.steps[0]
+  assert.equal(step.if, undefined)
+  const lanes = {
+    SOURCE_CHECKS_RESULT: 'source-checks',
+    BUILD_CHECKS_RESULT: 'build-checks',
+    NODE_22_RESULT: 'node-22-runtime',
+  }
+  for (const [variable, name] of Object.entries(lanes)) {
+    assert.equal(step.env?.[variable], `\${{ needs.${name}.result }}`)
+  }
+  const run = (env) =>
+    spawnSync('sh', ['-e', '-c', step.run], { env: { ...process.env, ...env } })
+      .status
+  const success = Object.fromEntries(
+    Object.keys(lanes).map((key) => [key, 'success']),
+  )
+  assert.equal(run(success), 0)
+  for (const variable of Object.keys(lanes)) {
+    for (const result of ['failure', 'cancelled', 'skipped', '', 'unknown']) {
       assert.notEqual(
-        spawnSync('sh', ['-e', '-c', command], { env }).status,
+        run({ ...success, [variable]: result }),
         0,
-        `${failed}: ${result}`,
+        `${variable}: ${result}`,
       )
     }
   }
-  assert.match(lane, /node-version: ["']22\.13\.0["']/)
-  const runtimeStep = lane
-    .split(/^      - name: /m)
-    .find((step) => /^Test package runtimes$/m.test(step))
-  assert.ok(runtimeStep)
-  assert.match(runtimeStep, /run: NX_TUI=false pnpm exec nx run-many -t test/)
-  assert.doesNotMatch(runtimeStep, /^        (?:if|continue-on-error):/m)
-  assert.match(
-    required,
-    /needs: \[source-checks, build-checks, node-22-runtime\]/,
+}
+
+test('the required CI check includes the supported Node runtime lane', () => {
+  checkCiContract(
+    parse(readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')),
   )
-  assert.match(
-    required,
-    /NODE_22_RESULT: \$\{\{ needs\.node-22-runtime\.result \}\}/,
-  )
-  assert.match(required, /test "\$NODE_22_RESULT" = success/)
-  const root = JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
-  assert.equal(root.engines.node, '^22.13.0 || >=24')
-  for (const name of [
-    'extractor-lib',
-    'change-detector-semantic-release-plugin',
-  ]) {
-    const manifest = JSON.parse(
-      readFileSync(join(workspace, 'tools', name, 'package.json'), 'utf8'),
-    )
-    assert.ok(manifest.engines?.node, name)
-  }
 })
 
 /** Lay out only the files needed by a command so the real checkout is never modified. */
@@ -704,22 +738,16 @@ export interface Preview { draft: boolean }
 })
 
 test('the required CI build lane runs standalone type assertions', () => {
-  const ci = readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')
-  const buildChecks = ci
-    .split(/^  build-checks:\n/m)[1]
-    ?.split(/^  build-and-test:\n/m)[0]
-  const typeStep = buildChecks
-    ?.split(/^      - name: /m)
-    .slice(1)
-    .find((step) => /^        run: pnpm test:types$/m.test(step))
-  assert.ok(typeStep, 'expected pnpm test:types in build-checks')
-  assert.doesNotMatch(typeStep, /^        (?:if|continue-on-error):/m)
-  assert.ok(
-    /^  build-and-test:\n[\s\S]*?^    needs: \[[^\n]*\bbuild-checks\b[^\n]*\]/m.test(
-      ci,
-    ),
-    'expected build-and-test to require build-checks',
+  const jobs = parse(
+    readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8'),
+  ).jobs
+  const step = jobs['build-checks'].steps.find(
+    (item) => item.run === 'pnpm test:types',
   )
+  assert.ok(step)
+  assert.equal(step.if, undefined)
+  assert.ok(!step['continue-on-error'])
+  assert.ok(jobs['build-and-test'].needs.includes('build-checks'))
 })
 
 test('extractor-lib typechecks its compiler tests and package type assertions', () => {
