@@ -25,6 +25,11 @@ test('the required CI check includes the supported Node runtime lane', () => {
   const lane = ci.split(/^  node-22-runtime:\n/m)[1]?.split(/^  [\w-]+:\n/m)[0]
   const required = ci.split(/^  build-and-test:\n/m)[1]
   assert.ok(lane)
+  assert.doesNotMatch(lane, /^    continue-on-error:/m)
+  assert.match(
+    lane,
+    /^        run: pnpm install --frozen-lockfile --engine-strict$/m,
+  )
   assert.match(required, /^    if: \$\{\{ always\(\) \}\}$/m)
   const step = required.split(/^      - name: /m)[1]
   assert.ok(step)

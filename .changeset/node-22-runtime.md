@@ -13,4 +13,4 @@
 '@api-extractor-tools/plugin-openapi': minor
 ---
 
-Declare the supported Node.js versions for each package's locked production dependencies.
+Declare the common supported Node.js range for all packages.
