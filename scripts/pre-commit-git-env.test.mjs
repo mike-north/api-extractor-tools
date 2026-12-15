@@ -15,7 +15,8 @@ import { delimiter, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-test('the hook isolates temporary repositories after lint-staged sees the commit index', (t) => {
+// Each case gets its own linked worktree and observes the real hook's subprocesses.
+function fixture(t, { failRevParse = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hook-fixture-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const main = join(root, 'main')
@@ -40,7 +41,13 @@ test('the hook isolates temporary repositories after lint-staged sees the commit
     GIT_COMMITTER_EMAIL: 'fixture@example.com',
     PATH: `${bin}${delimiter}${process.env.PATH}`,
     FIXTURE_TEMP: temporary,
-    FIXTURE_INDEX: join(root, 'index-seen'),
+    FIXTURE_BIN: bin,
+    FIXTURE_FILES: join(root, 'files-seen'),
+    FIXTURE_LATER: join(root, 'later-step'),
+    FIXTURE_FAIL_REV_PARSE: failRevParse ? '1' : '0',
+    FIXTURE_REAL_GIT: execFileSync('which', ['git'], {
+      encoding: 'utf8',
+    }).trim(),
   })
   const git = (cwd, ...args) =>
     execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()
@@ -53,7 +60,24 @@ test('the hook isolates temporary repositories after lint-staged sees the commit
   const mainIndex = git(main, 'ls-files', '--stage')
   copyFileSync(
     fileURLToPath(new URL('../.husky/pre-commit', import.meta.url)),
+    join(hooks, 'hook-body'),
+  )
+  // Git prepends its own executable directory to hooks' PATH; restore the stub first.
+  writeFileSync(
     join(hooks, 'pre-commit'),
+    '#!/bin/sh\nPATH="$FIXTURE_BIN:$PATH"\nexport PATH\nexec "$(dirname "$0")/hook-body"\n',
+    { mode: 0o755 },
+  )
+  // Fail only the hook's discovery command, leaving fixture inspection usable.
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh
+if [ "$FIXTURE_FAIL_REV_PARSE" = 1 ] && [ "$1" = rev-parse ] && [ "$2" = --local-env-vars ]; then
+  exit 1
+fi
+exec "$FIXTURE_REAL_GIT" "$@"
+`,
+    { mode: 0o755 },
   )
   // Git invokes this executable shell stub exactly as it invokes pnpm in the hook.
   writeFileSync(
@@ -61,43 +85,92 @@ test('the hook isolates temporary repositories after lint-staged sees the commit
     `#!/bin/sh
 set -e
 case "$1" in
-  lint:staged) printf '%s' "\${GIT_INDEX_FILE-}" > "$FIXTURE_INDEX" ;;
+  lint:staged) git diff --cached --name-only > "$FIXTURE_FILES" ;;
   test:uncommitted)
+    touch "$FIXTURE_LATER"
     cd "$FIXTURE_TEMP"
     git init --quiet
     git -c core.hooksPath=/dev/null commit --quiet --allow-empty --no-gpg-sign -m temporary
     ;;
+  *) touch "$FIXTURE_LATER" ;;
 esac
 `,
     { mode: 0o755 },
   )
   git(main, 'config', 'core.hooksPath', hooks)
+  return { main, linked, temporary, env, git, mainHead, refsBefore, mainIndex }
+}
+
+for (const partial of [false, true]) {
+  test(`the hook preserves the ${partial ? 'partial' : 'normal'} commit index and isolates temporary repositories`, (t) => {
+    const {
+      main,
+      linked,
+      temporary,
+      env,
+      git,
+      mainHead,
+      refsBefore,
+      mainIndex,
+    } = fixture(t)
+    writeFileSync(join(linked, 'change.txt'), 'intended change\n')
+    git(linked, 'add', 'change.txt')
+    if (partial) {
+      writeFileSync(join(linked, 'other.txt'), 'other staged change\n')
+      git(linked, 'add', 'other.txt')
+    }
+    const result = spawnSync(
+      'git',
+      [
+        'commit',
+        '--no-gpg-sign',
+        '-m',
+        'intended',
+        ...(partial ? ['change.txt'] : []),
+      ],
+      { cwd: linked, env, encoding: 'utf8' },
+    )
+
+    assert.equal(git(main, 'config', '--get', 'core.bare'), 'false')
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.equal(readFileSync(env.FIXTURE_FILES, 'utf8'), 'change.txt\n')
+    assert.equal(git(main, 'rev-parse', 'HEAD'), mainHead)
+    assert.equal(git(main, 'ls-files', '--stage'), mainIndex)
+    const linkedHead = git(linked, 'rev-parse', 'HEAD')
+    assert.equal(git(linked, 'rev-parse', 'HEAD^'), mainHead)
+    assert.equal(
+      git(main, 'show-ref'),
+      refsBefore.replace(
+        mainHead + ' refs/heads/linked',
+        linkedHead + ' refs/heads/linked',
+      ),
+    )
+    assert.ok(existsSync(join(temporary, '.git')))
+    assert.equal(git(temporary, 'log', '-1', '--format=%s'), 'temporary')
+  })
+}
+
+test('a failure to discover Git variables rejects the commit before later steps', (t) => {
+  const { main, linked, env, git, mainHead, refsBefore } = fixture(t, {
+    failRevParse: true,
+  })
   writeFileSync(join(linked, 'change.txt'), 'intended change\n')
   git(linked, 'add', 'change.txt')
   const result = spawnSync(
     'git',
     ['commit', '--no-gpg-sign', '-m', 'intended'],
-    { cwd: linked, env, encoding: 'utf8' },
+    {
+      cwd: linked,
+      env,
+      encoding: 'utf8',
+    },
   )
-
-  assert.equal(git(main, 'config', '--get', 'core.bare'), 'false')
   assert.ifError(result.error)
-  assert.equal(result.status, 0, result.stdout + result.stderr)
-  assert.ok(
-    readFileSync(env.FIXTURE_INDEX, 'utf8'),
-    'lint-staged must see the commit index',
-  )
+  assert.notEqual(result.status, 0, 'the hook must reject the commit')
+  assert.equal(readFileSync(env.FIXTURE_FILES, 'utf8'), 'change.txt\n')
+  assert.equal(existsSync(env.FIXTURE_LATER), false)
+  assert.equal(git(main, 'config', '--get', 'core.bare'), 'false')
   assert.equal(git(main, 'rev-parse', 'HEAD'), mainHead)
-  assert.equal(git(main, 'ls-files', '--stage'), mainIndex)
-  const linkedHead = git(linked, 'rev-parse', 'HEAD')
-  assert.equal(git(linked, 'rev-parse', 'HEAD^'), mainHead)
-  assert.equal(
-    git(main, 'show-ref'),
-    refsBefore.replace(
-      mainHead + ' refs/heads/linked',
-      linkedHead + ' refs/heads/linked',
-    ),
-  )
-  assert.ok(existsSync(join(temporary, '.git')))
-  assert.equal(git(temporary, 'log', '-1', '--format=%s'), 'temporary')
+  assert.equal(git(main, 'show-ref'), refsBefore)
 })
