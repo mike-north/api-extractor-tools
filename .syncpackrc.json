@@ -1,0 +1,73 @@
+{
+  "$schema": "./node_modules/syncpack/schema.json",
+  "versionGroups": [
+    {
+      "label": "Nothing depends on the demo site: it is a private application at the top of the graph.",
+      "packages": ["**"],
+      "dependencies": ["@api-extractor-tools/demo-site"],
+      "dependencyTypes": ["prod", "dev", "peer"],
+      "isBanned": true
+    },
+    {
+      "label": "Foundation packages depend on no other workspace package: change-detector-core is the isomorphic core, declaration-file-normalizer is the build tool every rollup uses, and extractor-lib stands alone.",
+      "packages": [
+        "@api-extractor-tools/change-detector-core",
+        "@api-extractor-tools/declaration-file-normalizer",
+        "@api-extractor-tools/extractor-lib"
+      ],
+      "dependencies": ["@api-extractor-tools/**"],
+      "dependencyTypes": ["prod", "dev", "peer"],
+      "isBanned": true
+    },
+    {
+      "label": "Standalone tools use only declaration-file-normalizer, to normalize their own rollups.",
+      "packages": [
+        "@api-extractor-tools/eslint-plugin",
+        "@api-extractor-tools/module-declaration-merger"
+      ],
+      "dependencies": [
+        "@api-extractor-tools/**",
+        "!@api-extractor-tools/declaration-file-normalizer"
+      ],
+      "dependencyTypes": ["prod", "dev", "peer"],
+      "isBanned": true
+    },
+    {
+      "label": "Input processor plugins build on change-detector-core alone, so the CLI and integrations can load any of them.",
+      "packages": [
+        "@api-extractor-tools/input-processor-*",
+        "@api-extractor-tools/plugin-*"
+      ],
+      "dependencies": [
+        "@api-extractor-tools/**",
+        "!@api-extractor-tools/change-detector-core"
+      ],
+      "dependencyTypes": ["prod", "dev", "peer"],
+      "isBanned": true
+    },
+    {
+      "label": "change-detector sits below the release integrations that wrap it.",
+      "packages": ["@api-extractor-tools/change-detector"],
+      "dependencies": [
+        "@api-extractor-tools/changeset-change-detector",
+        "@api-extractor-tools/change-detector-semantic-release-plugin"
+      ],
+      "dependencyTypes": ["prod", "dev", "peer"],
+      "isBanned": true
+    },
+    {
+      "label": "changeset-change-detector sits below the semantic-release plugin that reuses it.",
+      "packages": ["@api-extractor-tools/changeset-change-detector"],
+      "dependencies": [
+        "@api-extractor-tools/change-detector-semantic-release-plugin"
+      ],
+      "dependencyTypes": ["prod", "dev", "peer"],
+      "isBanned": true
+    },
+    {
+      "label": "Version alignment is not enforced yet; these groups only enforce dependency direction.",
+      "dependencies": ["**"],
+      "isIgnored": true
+    }
+  ]
+}
