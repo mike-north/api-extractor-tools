@@ -25,7 +25,34 @@ test('the required CI check includes the supported Node runtime lane', () => {
   const lane = ci.split(/^  node-22-runtime:\n/m)[1]?.split(/^  [\w-]+:\n/m)[0]
   const required = ci.split(/^  build-and-test:\n/m)[1]
   assert.ok(lane)
-  assert.match(lane, /node-version: ["']22\.12\.0["']/)
+  assert.match(required, /^    if: \$\{\{ always\(\) \}\}$/m)
+  const step = required.split(/^      - name: /m)[1]
+  assert.ok(step)
+  assert.doesNotMatch(step, /^        (?:if|continue-on-error):/m)
+  const command = step.split(/^        run: \|\n/m)[1]
+  assert.ok(
+    command,
+    'expected the required check to execute the lane result tests',
+  )
+  for (const failed of [
+    'SOURCE_CHECKS_RESULT',
+    'BUILD_CHECKS_RESULT',
+    'NODE_22_RESULT',
+  ]) {
+    const env = {
+      ...process.env,
+      SOURCE_CHECKS_RESULT: 'success',
+      BUILD_CHECKS_RESULT: 'success',
+      NODE_22_RESULT: 'success',
+      [failed]: 'failure',
+    }
+    assert.notEqual(
+      spawnSync('sh', ['-e', '-c', command], { env }).status,
+      0,
+      failed,
+    )
+  }
+  assert.match(lane, /node-version: ["']22\.13\.0["']/)
   assert.match(lane, /run: NX_TUI=false pnpm exec nx run-many -t test/)
   assert.match(
     required,
@@ -37,7 +64,7 @@ test('the required CI check includes the supported Node runtime lane', () => {
   )
   assert.match(required, /test "\$NODE_22_RESULT" = success/)
   const root = JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
-  assert.equal(root.engines.node, '>=22.12.0')
+  assert.equal(root.engines.node, '>=22.13.0')
   for (const name of [
     'extractor-lib',
     'change-detector-semantic-release-plugin',
@@ -45,7 +72,7 @@ test('the required CI check includes the supported Node runtime lane', () => {
     const manifest = JSON.parse(
       readFileSync(join(workspace, 'tools', name, 'package.json'), 'utf8'),
     )
-    assert.equal(manifest.engines?.node, '>=22.12.0', name)
+    assert.equal(manifest.engines?.node, '>=22.13.0', name)
   }
 })
 

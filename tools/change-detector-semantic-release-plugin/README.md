@@ -430,7 +430,8 @@ if (analysis.report) {
 
 ## Requirements
 
-- Node.js 22.12.0+
+- Node.js 22.13.0+
+- semantic-release 24.2.9
 - Your package must be built with TypeScript declaration files before running semantic-release
 - A git repository with release tags (for baseline comparison)
 

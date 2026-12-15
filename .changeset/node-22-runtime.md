@@ -4,4 +4,4 @@
 '@api-extractor-tools/change-detector-semantic-release-plugin': minor
 ---
 
-Require Node.js 22.12.0 or later.
+Require Node.js 22.13.0 or later.
