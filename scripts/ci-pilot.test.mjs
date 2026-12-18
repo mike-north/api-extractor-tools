@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -78,6 +79,14 @@ test('the CI contract rejects unsafe workflow mutations', () => {
       "          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}\n",
       '',
     ),
+    source.replace(
+      "        if: steps.changed-files.outputs.non_markdown_any_changed == 'true'",
+      '        if: ${{ false }}',
+    ),
+    source.replace(
+      '        run: pnpm test:coverage',
+      '        run: echo skipped',
+    ),
   ]
   for (const mutated of mutations) {
     assert.notEqual(mutated, source)
@@ -143,6 +152,13 @@ function checkCiContract(ci) {
   }
   setup(source, '24')
   const build = ci.jobs['build-checks']
+  assert.deepEqual(Object.keys(build).sort(), [
+    'outputs',
+    'permissions',
+    'runs-on',
+    'steps',
+  ])
+  assert.equal(build['runs-on'], 'ubuntu-latest')
   assert.deepEqual(
     build.steps.map((item) => item.name),
     [
@@ -161,6 +177,81 @@ function checkCiContract(ci) {
     ],
   )
   setup(build, '24')
+  const buildStepKeys = [
+    ['name', 'uses', 'with'],
+    ['name', 'id', 'uses', 'with'],
+    ['name', 'uses', 'with'],
+    ['name', 'run'],
+    ['name', 'run'],
+    ['name', 'run'],
+    ['name', 'id', 'run'],
+    ['name', 'id', 'if', 'uses', 'with'],
+    ['name', 'if', 'run'],
+    ['name', 'run'],
+    ['name', 'if', 'run'],
+    ['name', 'if', 'uses', 'with'],
+  ]
+  for (const [index, step] of build.steps.entries()) {
+    assert.deepEqual(Object.keys(step).sort(), [...buildStepKeys[index]].sort())
+  }
+  assert.deepEqual(
+    build.steps.filter((step) => step.run).map((step) => step.run),
+    [
+      'pnpm --filter @api-extractor-tools/declaration-file-normalizer build',
+      'pnpm build',
+      'pnpm test:entrypoints',
+      'pnpm generate:eslint-sarif',
+      'pnpm exec nx run-many -t check:typecheck-tests,check:api-report --exclude api-extractor-tools --parallel',
+      'pnpm test:types',
+      'pnpm test:coverage',
+    ],
+  )
+  const lintCondition =
+    "${{ !cancelled() && (steps.eslint.outcome == 'success' || steps.eslint.outcome == 'failure') }}"
+  assert.equal(build.steps[7].if, lintCondition)
+  assert.equal(build.steps[8].if, lintCondition)
+  assert.equal(
+    build.steps[10].if,
+    "steps.changed-files.outputs.non_markdown_any_changed == 'true'",
+  )
+  assert.equal(
+    build.steps[11].if,
+    "steps.changed-files.outputs.non_markdown_any_changed == 'true'",
+  )
+  assert.equal(build.steps[1].id, 'changed-files')
+  assert.equal(build.steps[6].id, 'eslint')
+  assert.equal(build.steps[7].id, 'eslint-artifact')
+  assert.deepEqual(build.permissions, {
+    contents: 'read',
+    'pull-requests': 'read',
+  })
+  assert.deepEqual(build.outputs, {
+    'eslint-artifact-id': '${{ steps.eslint-artifact.outputs.artifact-id }}',
+  })
+  assert.match(build.steps[0].uses, /^actions\/checkout@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[0].with, { 'fetch-depth': 0 })
+  assert.match(build.steps[1].uses, /^tj-actions\/changed-files@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[1].with, {
+    files_yaml:
+      "markdown:\n  - '**/*.md'\nnon_markdown:\n  - '**'\n  - '!**/*.md'\n",
+  })
+  assert.match(build.steps[7].uses, /^actions\/upload-artifact@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[7].with, {
+    name: 'eslint-sarif-${{ github.run_attempt }}',
+    path: '.nx/eslint.sarif',
+    'include-hidden-files': true,
+    'if-no-files-found': 'ignore',
+  })
+  assert.match(build.steps[11].uses, /^codecov\/codecov-action@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[11].with, {
+    token: '${{ secrets.CODECOV_TOKEN }}',
+    files:
+      'tools/change-detector/coverage/coverage-final.json,\ntools/change-detector-core/coverage/coverage-final.json,\ntools/module-declaration-merger/coverage/coverage-final.json,\ntools/changeset-change-detector/coverage/coverage-final.json,\ntools/change-detector-semantic-release-plugin/coverage/coverage-final.json\n',
+    flags:
+      'change-detector,change-detector-core,module-declaration-merger,changeset-change-detector,change-detector-semantic-release-plugin',
+    fail_ci_if_error: false,
+    verbose: true,
+  })
   setup(lane, '22.13.0', '--engine-strict')
   for (const step of source.steps)
     assert.ok(
@@ -307,7 +398,7 @@ function nxFixture(t) {
     copy(root, path)
   }
   put(root, 'package.json', JSON.stringify({ name: 'fixture', private: true }))
-  put(root, '.gitignore', 'node_modules/\ndist/\n.nx/\n')
+  put(root, '.gitignore', 'node_modules/\ndist/\ntemp/\n.nx/\n')
   symlinkSync(
     join(workspace, 'node_modules'),
     join(root, 'node_modules'),
@@ -1003,6 +1094,87 @@ test('a warm declaration build reruns when the normalizer changes', (t) => {
   put(root, input, 'after')
   build()
   assert.equal(readFileSync(output, 'utf8'), 'after')
+})
+
+test('a cached consumer test reruns when its workspace dependency changes', (t) => {
+  const root = nxFixture(t)
+  put(
+    root,
+    'tools/dependency/package.json',
+    JSON.stringify({
+      name: 'dependency',
+      version: '1.0.0',
+      dependencies: { leaf: 'workspace:*' },
+    }),
+  )
+  put(
+    root,
+    'tools/leaf/package.json',
+    JSON.stringify({ name: 'leaf', version: '1.0.0' }),
+  )
+  const leaf = put(root, 'tools/leaf/src/value.txt', 'valid')
+  const input = put(root, 'tools/dependency/src/value.txt', 'valid')
+  put(
+    root,
+    'tools/consumer/package.json',
+    JSON.stringify({
+      name: 'consumer',
+      version: '1.0.0',
+      dependencies: { dependency: 'workspace:*' },
+      scripts: { test: 'node verify.cjs' },
+    }),
+  )
+  put(
+    root,
+    'tools/consumer/verify.cjs',
+    "const fs = require('fs'); if (['../dependency/src/value.txt', '../leaf/src/value.txt'].some(p => fs.readFileSync(p, 'utf8') !== 'valid')) process.exit(42)\n",
+  )
+  runNx(root, 'consumer:test')
+  assert.match(
+    stripVTControlCharacters(runNx(root, 'consumer:test')),
+    /Nx read the output from the cache/,
+  )
+  writeFileSync(input, 'invalid')
+  assert.throws(() => runNx(root, 'consumer:test'), { status: 1 })
+  writeFileSync(input, 'valid')
+  writeFileSync(leaf, 'invalid')
+  assert.throws(() => runNx(root, 'consumer:test'), { status: 1 })
+})
+
+test('a cached test reruns when the Node runtime version changes', (t) => {
+  const root = nxFixture(t)
+  put(
+    root,
+    'tools/consumer/package.json',
+    JSON.stringify({
+      name: 'consumer',
+      version: '1.0.0',
+      scripts: { test: 'node -e "console.log(123)"' },
+    }),
+  )
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  const shim = put(
+    root,
+    'bin/node',
+    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "$FAKE_NODE_VERSION"; else exec "${process.execPath}" "$@"; fi\n`,
+  )
+  chmodSync(shim, 0o755)
+  const env = {
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    FAKE_NODE_VERSION: 'v22.13.0',
+  }
+  runNx(root, 'consumer:test', env)
+  assert.match(
+    stripVTControlCharacters(runNx(root, 'consumer:test', env)),
+    /Nx read the output from the cache/,
+  )
+  assert.doesNotMatch(
+    stripVTControlCharacters(
+      runNx(root, 'consumer:test', { ...env, FAKE_NODE_VERSION: 'v24.0.0' }),
+    ),
+    /Nx read the output from the cache/,
+  )
 })
 
 test('warm plugin builds restore the version from the package manifest', (t) => {

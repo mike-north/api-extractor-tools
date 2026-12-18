@@ -15,6 +15,7 @@
   "nx": {
     "namedInputs": {
       "readmeTestInputs": [
+        "cacheInputs",
         "ciCacheVersion",
         "source",
         "tsConfig",
@@ -28,17 +29,21 @@
       "test": {
         "inputs": [
           "readmeTestInputs",
+          "^projectInputs",
           "^default"
         ]
       },
       "test:coverage": {
         "inputs": [
           "readmeTestInputs",
+          "^projectInputs",
           "^default"
         ]
       },
       "build": {
         "inputs": [
+          "cacheInputs",
+          "^projectInputs",
           "source",
           "tsConfig",
           "ciCacheVersion",

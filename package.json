@@ -44,7 +44,7 @@
   "nx": {
     "targets": {
       "knip": {
-        "cache": true,
+        "cache": false,
         "command": "knip",
         "inputs": [
           "ciCacheVersion",
@@ -52,7 +52,7 @@
         ]
       },
       "fix:lint": {
-        "cache": true,
+        "cache": false,
         "command": "eslint --fix \"**/*.{js,ts,json,md,mts,cts,mjs,cjs}\"",
         "inputs": [
           "ciCacheVersion",
@@ -60,7 +60,7 @@
         ]
       },
       "fix:format": {
-        "cache": true,
+        "cache": false,
         "command": "prettier --write \"**/*.{js,ts,json,md,mts,cts,mjs,cjs}\"",
         "inputs": [
           "ciCacheVersion",
@@ -68,7 +68,7 @@
         ]
       },
       "api-documenter": {
-        "cache": true,
+        "cache": false,
         "command": "api-documenter markdown --input-folder temp --output-folder docs",
         "dependsOn": [
           {

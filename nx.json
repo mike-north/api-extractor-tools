@@ -1,6 +1,21 @@
 {
   "$schema": "https://nx.dev/nx.schema.json",
   "namedInputs": {
+    // Include project files and shared tooling used by builds and checks. Nx
+    // excludes ignored outputs, so restoring artifacts does not change inputs.
+    "projectInputs": ["{projectRoot}/**/*"],
+    "cacheInputs": [
+      "projectInputs",
+      "{workspaceRoot}/*.json",
+      "{workspaceRoot}/*.yaml",
+      "{workspaceRoot}/*.yml",
+      "{workspaceRoot}/*.mjs",
+      "{workspaceRoot}/*.mts",
+      "{workspaceRoot}/README.md",
+      "{workspaceRoot}/scripts/**/*",
+      "{workspaceRoot}/tools/change-detector-core/README.md",
+      { "runtime": "node --version" }
+    ],
     // Bump this epoch to retire previous Nx results for every cacheable target.
     "ciCacheVersion": ["{workspaceRoot}/ci-cache-version.txt"],
     "source": ["{projectRoot}/src/**/*"],
@@ -23,7 +38,7 @@
     // The lint configuration loads the workspace ESLint plugin from its source.
     "eslintConfig": [
       "{workspaceRoot}/eslint.config.mts",
-      "{workspaceRoot}/tools/eslint-plugin/src/**/*"
+      "{workspaceRoot}/tools/eslint-plugin/**/*"
     ],
     "apiExtractorConfig": [
       "{projectRoot}/api-extractor.json",
@@ -45,6 +60,8 @@
       "cache": true,
       "dependsOn": ["^build", "^build:api-artifacts"],
       "inputs": [
+        "cacheInputs",
+        "^projectInputs",
         "source",
         "tsConfig",
         "ciCacheVersion",
@@ -75,6 +92,8 @@
       ],
       "cache": true,
       "inputs": [
+        "cacheInputs",
+        "^projectInputs",
         "ciCacheVersion",
         "source",
         "tsConfig",
@@ -92,6 +111,8 @@
       ],
       "cache": true,
       "inputs": [
+        "cacheInputs",
+        "^projectInputs",
         "ciCacheVersion",
         "source",
         "tsConfig",
@@ -103,6 +124,8 @@
     "check:eslint": {
       "cache": true,
       "inputs": [
+        "cacheInputs",
+        "^projectInputs",
         "source",
         "tests",
         "eslintConfig",
@@ -114,6 +137,8 @@
     "check:typecheck-tests": {
       "cache": true,
       "inputs": [
+        "cacheInputs",
+        "^projectInputs",
         "ciCacheVersion",
         "source",
         "tsConfig",
