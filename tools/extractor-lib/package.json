@@ -7,7 +7,7 @@
   "types": "dist/index.d.mts",
   "scripts": {
     "clean": "rm -rf dist && node ../../scripts/clean-api-scratch.mjs extractor-lib",
-    "build": "tsup",
+    "build": "tsdown",
     "test": "vitest run",
     "test:types": "tsd --files 'tests/**/*.test-d.ts'",
     "test:coverage": "vitest run --coverage",
@@ -64,7 +64,7 @@
   "devDependencies": {
     "@types/node": "^22.19.1",
     "tsd": "^0.33.0",
-    "tsup": "^8.4.0",
+    "tsdown": "0.23.10",
     "vitest": "^4.0.15"
   },
   "exports": {
@@ -74,7 +74,7 @@
         "default": "./dist/index.mjs"
       },
       "require": {
-        "types": "./dist/index.d.ts",
+        "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
       }
     }
