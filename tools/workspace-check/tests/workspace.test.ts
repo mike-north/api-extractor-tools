@@ -1125,4 +1125,13 @@ describe('workspace release tags', () => {
     )
     expect((await runWorkspaceCheck({ root })).runs[0]?.results).toEqual([])
   })
+  it('handles source-file symbols in referenced module namespaces', async () => {
+    const root = await fixture(
+      '/** @public */\nexport declare const value: string',
+      "import * as B from 'fixture-b';\n/** @public */\nexport type Consumer = typeof B",
+    )
+    const log = await runWorkspaceCheck({ root })
+    expect(log.runs[0]?.results).toEqual([])
+    expect(log.runs[0]?.properties?.examinedPackages).toBe(2)
+  })
 })

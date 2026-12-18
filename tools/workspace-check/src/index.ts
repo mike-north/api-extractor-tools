@@ -314,8 +314,10 @@ export async function runWorkspaceCheck(
     )
     const containers = (symbol.declarations ?? []).map((declaration) => {
       const parts: string[] = []
-      let parent = declaration.parent
-      while (!ts.isSourceFile(parent)) {
+      let parent: ts.Node | undefined = ts.isSourceFile(declaration)
+        ? undefined
+        : declaration.parent
+      while (parent !== undefined && !ts.isSourceFile(parent)) {
         if (
           ts.isModuleDeclaration(parent) ||
           ts.isClassDeclaration(parent) ||
@@ -616,6 +618,7 @@ export async function runWorkspaceCheck(
           pkg.bundledNames,
         )) {
           const { symbol, source } = reference
+          if (symbol.declarations?.some(ts.isSourceFile)) continue
           const sourceItem =
             source === binding.origin
               ? item

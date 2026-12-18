@@ -201,7 +201,13 @@ export class DeclarationGraph {
       carriers.add(carrier)
       seen.set(symbol, carriers)
       references.push({ symbol, source: carrier })
-      if (owner && owner !== packageName && !bundled.has(owner)) return
+      if (
+        owner &&
+        owner !== packageName &&
+        !bundled.has(owner) &&
+        !symbol.declarations?.some(ts.isSourceFile)
+      )
+        return
       for (const child of binding.edges.get(symbol) ?? []) visit(child, carrier)
     }
     visit(binding.origin, binding.origin)
