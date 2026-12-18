@@ -15,7 +15,7 @@ export default {
     '!src/**/*.{spec,test,generated}.*',
     '!src/version.ts', // Build-injected package metadata.
   ],
-  // Keep the same depth as tools/<package> for workspace-relative fixtures.
+  // Keep the same depth as libs/<package> for workspace-relative fixtures.
   tempDirName: '../../.stryker-tmp',
   tsconfigFile: '../../tsconfig.json',
   cleanTempDir: 'always',

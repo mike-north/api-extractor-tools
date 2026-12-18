@@ -13,7 +13,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/change-detector-core": {
+    "libs/change-detector-core": {
       "entry": [
         "src/index.ts",
         "src/ast/index.ts",
@@ -27,14 +27,7 @@
         "@/*": ["src/*"]
       }
     },
-    "lib/*": {
-      "entry": ["src/index.ts"],
-      "paths": {
-        "@": ["src/index.ts"],
-        "@/*": ["src/*"]
-      }
-    },
-    "tools/change-detector": {
+    "libs/change-detector": {
       "ignoreDependencies": [
         "@api-extractor-tools/declaration-file-normalizer"
       ],
@@ -43,7 +36,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/change-detector-semantic-release-plugin": {
+    "libs/change-detector-semantic-release-plugin": {
       "ignoreDependencies": [
         "semantic-release",
         "@api-extractor-tools/declaration-file-normalizer"
@@ -53,7 +46,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/changeset-change-detector": {
+    "libs/changeset-change-detector": {
       "entry": [
         "src/index.ts",
         "src/cli.ts",
@@ -69,14 +62,14 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/declaration-file-normalizer": {
+    "libs/declaration-file-normalizer": {
       "entry": ["src/index.ts", "src/cli.ts", "tests/**/*.test.ts"],
       "paths": {
         "@": ["src/index.ts"],
         "@/*": ["src/*"]
       }
     },
-    "tools/demo-site": {
+    "apps/demo-site": {
       "entry": ["src/main.tsx", "src/App.tsx"],
       "project": ["src/**/*.{ts,tsx}"],
       "ignoreDependencies": ["path-browserify"],
@@ -85,7 +78,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/eslint-plugin": {
+    "libs/eslint-plugin": {
       "entry": [
         "scripts/inject-version.mjs",
         "src/index.ts",
@@ -102,7 +95,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/module-declaration-merger": {
+    "libs/module-declaration-merger": {
       "ignoreDependencies": [
         "@api-extractor-tools/declaration-file-normalizer"
       ],
@@ -111,7 +104,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/input-processor-protobuf": {
+    "libs/input-processor-protobuf": {
       "entry": [
         "src/index.ts",
         "scripts/inject-version.mjs",
@@ -123,7 +116,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/plugin-json-schema": {
+    "libs/plugin-json-schema": {
       "entry": [
         "src/index.ts",
         "scripts/inject-version.mjs",
@@ -135,7 +128,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/plugin-openapi": {
+    "libs/plugin-openapi": {
       "entry": [
         "src/index.ts",
         "scripts/inject-version.mjs",
@@ -147,7 +140,7 @@
         "@/*": ["src/*"]
       }
     },
-    "tools/*": {
+    "libs/*": {
       "entry": ["src/index.ts", "tests/**/*.test-d.ts", "tests/**/*.test.ts"],
       "paths": {
         "@": ["src/index.ts"],

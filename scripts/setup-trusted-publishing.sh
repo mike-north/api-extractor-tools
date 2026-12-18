@@ -55,8 +55,8 @@ while IFS= read -r name; do
   packages+=("$name")
 done < <(node -e '
   const fs = require("fs")
-  for (const dir of fs.readdirSync("tools")) {
-    const file = `tools/${dir}/package.json`
+  for (const dir of fs.readdirSync("libs")) {
+    const file = `libs/${dir}/package.json`
     if (!fs.existsSync(file)) continue
     const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
     if (!pkg.private) console.log(pkg.name)
@@ -64,7 +64,7 @@ done < <(node -e '
 ')
 echo "Packages: ${#packages[@]}"
 if ((${#packages[@]} == 0)); then
-  echo "No public packages found under tools/." >&2
+  echo "No public packages found under libs/." >&2
   exit 1
 fi
 

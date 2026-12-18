@@ -59,13 +59,13 @@ This is a **pnpm workspace monorepo** managed with [Nx](https://nx.dev/) for tas
    ```
 
 2. **Make your changes** to the relevant package(s):
-   - `tools/change-detector/` - API change detection tool (file-based, CLI)
-   - `tools/change-detector-core/` - Isomorphic core for change detection (browser + Node.js)
-   - `tools/input-processor-typescript/` - TypeScript input processor plugin
-   - `tools/module-declaration-merger/` - Module declaration merger tool
-   - `tools/changeset-change-detector/` - Changesets plugin for automated version bumps
-   - `tools/change-detector-semantic-release-plugin/` - semantic-release plugin
-   - `tools/demo-site/` - Interactive demo web application
+   - `libs/change-detector/` - API change detection tool (file-based, CLI)
+   - `libs/change-detector-core/` - Isomorphic core for change detection (browser + Node.js)
+   - `libs/input-processor-typescript/` - TypeScript input processor plugin
+   - `libs/module-declaration-merger/` - Module declaration merger tool
+   - `libs/changeset-change-detector/` - Changesets plugin for automated version bumps
+   - `libs/change-detector-semantic-release-plugin/` - semantic-release plugin
+   - `apps/demo-site/` - Interactive demo web application
 
 3. **Build and test your changes**
 
@@ -340,14 +340,14 @@ pnpm test:uncommitted
 ### Run tests for a specific package
 
 ```bash
-cd tools/change-detector
+cd libs/change-detector
 pnpm test
 ```
 
 ### Run tests in watch mode
 
 ```bash
-cd tools/change-detector
+cd libs/change-detector
 pnpm test --watch
 ```
 
@@ -371,7 +371,7 @@ pnpm check
 pnpm check
 
 # Lint specific package
-cd tools/change-detector
+cd libs/change-detector
 pnpm check:eslint
 ```
 
@@ -381,7 +381,7 @@ The change detector supports a plugin system for processing different input form
 
 ### Plugin Architecture
 
-- **Plugin Interface**: Defined in `tools/change-detector-core/src/plugin-types.ts`
+- **Plugin Interface**: Defined in `libs/change-detector-core/src/plugin-types.ts`
 - **Discovery Mechanism**: Plugins are discovered via the `"change-detector:input-processor-plugin"` keyword in `package.json`
 - **Isomorphic**: Plugins should work in both Node.js and browser environments when possible
 
@@ -390,8 +390,8 @@ The change detector supports a plugin system for processing different input form
 1. **Create package structure**:
 
    ```bash
-   mkdir -p tools/input-processor-{your-format}/{src,test}
-   cd tools/input-processor-{your-format}
+   mkdir -p libs/input-processor-{your-format}/{src,test}
+   cd libs/input-processor-{your-format}
    ```
 
 2. **Set up package.json**:
@@ -447,12 +447,12 @@ The change detector supports a plugin system for processing different input form
 
 For detailed plugin development guidelines, see:
 
-- [Plugin Architecture](tools/change-detector-core/PLUGIN_ARCHITECTURE.md) - Architectural decisions and design
-- [Plugin Development Guide](tools/change-detector-core/PLUGIN_DEVELOPMENT.md) - Step-by-step development guide
+- [Plugin Architecture](libs/change-detector-core/PLUGIN_ARCHITECTURE.md) - Architectural decisions and design
+- [Plugin Development Guide](libs/change-detector-core/PLUGIN_DEVELOPMENT.md) - Step-by-step development guide
 
 ### Example Plugin
 
-The TypeScript input processor (`tools/input-processor-typescript/`) is a reference implementation demonstrating:
+The TypeScript input processor (`libs/input-processor-typescript/`) is a reference implementation demonstrating:
 
 - Plugin interface implementation
 - Symbol extraction from TypeScript declarations
@@ -461,7 +461,7 @@ The TypeScript input processor (`tools/input-processor-typescript/`) is a refere
 
 ## Demo Site
 
-The demo site (`tools/demo-site/`) is an interactive web application that showcases the change detection capabilities. It's useful for:
+The demo site (`apps/demo-site/`) is an interactive web application that showcases the change detection capabilities. It's useful for:
 
 - **Testing changes** to `change-detector-core` in a browser environment
 - **Demonstrating** the library's capabilities to potential users
@@ -470,7 +470,7 @@ The demo site (`tools/demo-site/`) is an interactive web application that showca
 ### Running the Demo Site
 
 ```bash
-cd tools/demo-site
+cd apps/demo-site
 pnpm dev
 ```
 
@@ -487,7 +487,7 @@ This starts a local dev server (usually at `http://localhost:5173`).
 ### Testing the Demo Site
 
 ```bash
-cd tools/demo-site
+cd apps/demo-site
 
 # Run tests
 pnpm test
@@ -504,7 +504,7 @@ The test suite covers component rendering, user interactions, URL encoding, and 
 ### Building for Production
 
 ```bash
-cd tools/demo-site
+cd apps/demo-site
 pnpm build
 pnpm preview  # Preview the production build locally
 ```
@@ -579,7 +579,7 @@ git push
 
 ```text
 api-extractor-tools/
-├── tools/
+├── libs/
 │   ├── change-detector/                        # File-based API change detection with CLI
 │   ├── change-detector-core/                   # Isomorphic core (browser + Node.js)
 │   ├── change-detector-semantic-release-plugin/ # semantic-release integration

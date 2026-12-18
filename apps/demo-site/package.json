@@ -1,0 +1,81 @@
+{
+  "name": "@api-extractor-tools/demo-site",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "scripts": {
+    "clean": "rm -rf dist",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:ui": "vitest --ui",
+    "test:coverage": "vitest run --coverage"
+  },
+  "nx": {
+    "namedInputs": {
+      "readmeTestInputs": [
+        "ciCacheVersion",
+        "source",
+        "tsConfig",
+        "tests",
+        "{projectRoot}/package.json",
+        "{projectRoot}/vitest.config.ts",
+        "{workspaceRoot}/libs/change-detector-core/README.md"
+      ]
+    },
+    "targets": {
+      "test": {
+        "inputs": [
+          "readmeTestInputs",
+          "^default"
+        ]
+      },
+      "test:coverage": {
+        "inputs": [
+          "readmeTestInputs",
+          "^default"
+        ]
+      },
+      "build": {
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "^default",
+          "{projectRoot}/public/**/*",
+          "{projectRoot}/index.html",
+          "{projectRoot}/build-id.mjs",
+          "{projectRoot}/vite.config.ts",
+          "{projectRoot}/vitest.config.ts",
+          {
+            "env": "NODE_ENV"
+          },
+          {
+            "runtime": "node --input-type=module -e \"import { getBuildId } from './apps/demo-site/build-id.mjs'; console.log(getBuildId())\""
+          }
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@api-extractor-tools/change-detector-core": "workspace:*",
+    "@monaco-editor/react": "^4.6.0",
+    "path-browserify": "^1.0.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "5.8.3"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.5.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^5.0.0",
+    "@vitest/coverage-v8": "^4.0.15",
+    "jsdom": "^25.0.1",
+    "vite": "^7.0.0",
+    "vitest": "^4.0.15"
+  }
+}

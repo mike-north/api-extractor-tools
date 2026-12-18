@@ -8,7 +8,7 @@ All packages support Node.js `^22.18.0 || ^24.11.0 || >=26`.
 
 ## Packages
 
-### [@api-extractor-tools/module-declaration-merger](./tools/module-declaration-merger)
+### [@api-extractor-tools/module-declaration-merger](./libs/module-declaration-merger)
 
 [![npm version](https://img.shields.io/npm/v/%40api-extractor-tools%2Fmodule-declaration-merger)](https://www.npmjs.com/package/@api-extractor-tools/module-declaration-merger)
 
@@ -33,7 +33,7 @@ const result = await mergeModuleDeclarations({
 });
 ```
 
-### [@api-extractor-tools/change-detector](./tools/change-detector)
+### [@api-extractor-tools/change-detector](./libs/change-detector)
 
 [![npm version](https://img.shields.io/npm/v/%40api-extractor-tools%2Fchange-detector)](https://www.npmjs.com/package/@api-extractor-tools/change-detector)
 
@@ -71,7 +71,7 @@ console.log(result.releaseType)
 console.log(formatASTReportAsText(result.report))
 ```
 
-### [@api-extractor-tools/change-detector-core](./tools/change-detector-core)
+### [@api-extractor-tools/change-detector-core](./libs/change-detector-core)
 
 [![npm version](https://img.shields.io/npm/v/%40api-extractor-tools%2Fchange-detector-core)](https://www.npmjs.com/package/@api-extractor-tools/change-detector-core)
 
@@ -81,7 +81,7 @@ Isomorphic core library for change detection that works in both Node.js and brow
 
 - In-memory TypeScript parsing without file system access
 - Same comparison and classification logic as `change-detector`
-- Works in browsers (used by the [demo site](./tools/demo-site))
+- Works in browsers (used by the [demo site](./apps/demo-site))
 - Suitable for building custom tooling
 
 Save this Node.js example as `compare.cts`. Compile it with
@@ -107,7 +107,7 @@ console.log(detector.formatASTReportAsMarkdown(report))
 > - Need file-based APIs or CLI? → `change-detector`
 > - Running in a browser or want in-memory parsing? → `change-detector-core`
 
-### [@api-extractor-tools/change-detector-semantic-release-plugin](./tools/change-detector-semantic-release-plugin)
+### [@api-extractor-tools/change-detector-semantic-release-plugin](./libs/change-detector-semantic-release-plugin)
 
 [![npm version](https://img.shields.io/npm/v/%40api-extractor-tools%2Fchange-detector-semantic-release-plugin)](https://www.npmjs.com/package/@api-extractor-tools/change-detector-semantic-release-plugin)
 
@@ -138,7 +138,7 @@ A [semantic-release](https://semantic-release.gitbook.io/) plugin that validates
 }
 ```
 
-### [@api-extractor-tools/eslint-plugin](./tools/eslint-plugin)
+### [@api-extractor-tools/eslint-plugin](./libs/eslint-plugin)
 
 [![npm version](https://img.shields.io/npm/v/%40api-extractor-tools%2Feslint-plugin)](https://www.npmjs.com/package/@api-extractor-tools/eslint-plugin)
 
@@ -167,7 +167,7 @@ module.exports = {
 }
 ```
 
-### [@api-extractor-tools/changeset-change-detector](./tools/changeset-change-detector)
+### [@api-extractor-tools/changeset-change-detector](./libs/changeset-change-detector)
 
 [![npm version](https://img.shields.io/npm/v/%40api-extractor-tools%2Fchangeset-change-detector)](https://www.npmjs.com/package/@api-extractor-tools/changeset-change-detector)
 
@@ -200,7 +200,7 @@ const result = await generateChangeset({ yes: true, baseRef: 'main' })
 const validation = await validateChangesets({ baseRef: 'main' })
 ```
 
-### [Demo Site](./tools/demo-site)
+### [Demo Site](./apps/demo-site)
 
 An interactive web application for exploring the change detection capabilities. Try it online or run it locally to compare TypeScript declaration files and visualize breaking vs non-breaking changes.
 
