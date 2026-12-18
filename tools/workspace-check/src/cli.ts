@@ -3,17 +3,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { runWorkspaceCheck } from './index'
-import type * as sarif from 'sarif'
-
-function formatText(log: sarif.Log): string {
-  return (log.runs[0]?.results ?? [])
-    .map((result) => {
-      const location =
-        result.locations?.[0]?.physicalLocation?.artifactLocation?.uri ?? ''
-      return `${location}: ${result.level ?? 'warning'} ${result.ruleId ?? ''}: ${result.message.text ?? ''}`
-    })
-    .join('\n')
-}
+import { formatText } from './sarif'
 
 async function main(args: string[]): Promise<void> {
   let root = process.cwd()

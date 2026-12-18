@@ -12,12 +12,16 @@ import {
   ExcerptTokenKind,
   ApiModel,
   ApiReleaseTagMixin,
+  ApiParameterListMixin,
   ReleaseTag,
 } from '@microsoft/api-extractor-model'
 import type { ApiItem, ApiPackage } from '@microsoft/api-extractor-model'
-import { glob } from 'fast-glob'
+import { minimatch } from 'minimatch'
 import * as ts from 'typescript'
-import * as yaml from 'yaml'
+import { DeclarationGraph, isNominal } from './declaration-graph'
+import { artifactUri, makeLog } from './sarif'
+import { nominalNames, publishedRollup } from './nominal-emission'
+import { discoverWorkspace } from './workspace'
 import type * as sarif from 'sarif'
 
 /** Options for examining a workspace. @public */
@@ -35,29 +39,8 @@ interface WorkspacePackage {
   config: ExtractorConfig
   configPath: string
   model: ApiPackage
+  bundledNames: Set<string>
 }
-
-const helpUri =
-  'https://github.com/mike-north/api-extractor-tools/tree/main/tools/workspace-check#readme'
-const rules: sarif.ReportingDescriptor[] = [
-  {
-    id: 'release-tags/incompatible-cross-package',
-    shortDescription: { text: 'Incompatible release tags across packages' },
-    helpUri,
-  },
-  {
-    id: 'release-tags/split-nominal-identity',
-    shortDescription: {
-      text: 'Nominal identity emitted into multiple packages',
-    },
-    helpUri,
-  },
-  {
-    id: 'workspace/unexamined',
-    shortDescription: { text: 'Package could not be examined' },
-    helpUri,
-  },
-]
 
 function* walk(item: ApiItem): Generator<ApiItem> {
   yield item
@@ -70,55 +53,12 @@ function sourceLocation(
   item?: ApiItem,
 ): string {
   if (item instanceof ApiDeclaredItem && item.fileUrlPath) {
-    return path
-      .relative(root, path.resolve(pkg.config.projectFolder, item.fileUrlPath))
-      .split(path.sep)
-      .join('/')
+    return artifactUri(
+      root,
+      path.resolve(pkg.config.projectFolder, item.fileUrlPath),
+    )
   }
-  return path.relative(root, pkg.configPath).split(path.sep).join('/')
-}
-
-function nominalDeclarations(source: string, filename: string): Set<string> {
-  const found = new Set<string>()
-  const file = ts.createSourceFile(
-    filename,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  )
-  for (const node of file.statements) {
-    if (
-      ts.isClassDeclaration(node) &&
-      node.name &&
-      node.members.some(
-        (member) =>
-          (member.name !== undefined && ts.isPrivateIdentifier(member.name)) ||
-          (ts.canHaveModifiers(member) &&
-            ts
-              .getModifiers(member)
-              ?.some(
-                (modifier) =>
-                  modifier.kind === ts.SyntaxKind.PrivateKeyword ||
-                  modifier.kind === ts.SyntaxKind.ProtectedKeyword,
-              )),
-      )
-    ) {
-      found.add(node.name.text)
-    }
-    if (ts.isVariableStatement(node)) {
-      for (const declaration of node.declarationList.declarations) {
-        if (
-          ts.isIdentifier(declaration.name) &&
-          declaration.type &&
-          ts.isTypeOperatorNode(declaration.type) &&
-          declaration.type.operator === ts.SyntaxKind.UniqueKeyword
-        )
-          found.add(declaration.name.text)
-      }
-    }
-  }
-  return found
+  return artifactUri(root, pkg.configPath)
 }
 
 /** Examines a workspace and returns its findings as SARIF. @public */
@@ -128,15 +68,22 @@ export async function runWorkspaceCheck(
   const root = path.resolve(options.root)
   const results: sarif.Result[] = []
   const seen = new Set<string>()
+  const manifestNames = new Map<string, string>()
+  const unexaminedPackages: { package: string; reason: string }[] = []
   const add = (
     ruleId: string,
     level: sarif.Result['level'],
     pkg: WorkspacePackage,
-    item: ApiItem,
-    target: ApiItem,
+    item: ApiItem | string,
+    target: ApiItem | string,
     message: string,
+    sourceFile?: string,
   ): void => {
-    const fingerprint = `${pkg.name}|${item.canonicalReference.toString()}|${target.canonicalReference.toString()}|${ruleId}`
+    const targetReference =
+      typeof target === 'string' ? target : target.canonicalReference.toString()
+    const itemReference =
+      typeof item === 'string' ? item : item.canonicalReference.toString()
+    const fingerprint = `${pkg.name}|${itemReference}|${targetReference}|${ruleId}`
     if (seen.has(fingerprint)) return
     seen.add(fingerprint)
     results.push({
@@ -146,15 +93,37 @@ export async function runWorkspaceCheck(
       locations: [
         {
           physicalLocation: {
-            artifactLocation: { uri: sourceLocation(root, pkg, item) },
+            artifactLocation: {
+              uri: sourceFile
+                ? artifactUri(root, sourceFile)
+                : sourceLocation(
+                    root,
+                    pkg,
+                    typeof item === 'string' ? undefined : item,
+                  ),
+            },
           },
         },
       ],
       partialFingerprints: { 'workspace-check/v1': fingerprint },
     })
   }
-  const unexamined = (configPath: string, message: string): void => {
+  const unexamined = (
+    configPath: string,
+    message: string,
+    sourceFile?: string,
+    affectedPackage?: string,
+  ): void => {
+    const name =
+      manifestNames.get(configPath) ?? path.relative(root, configPath)
+    if (configPath !== path.join(root, 'pnpm-workspace.yaml'))
+      unexaminedPackages.push({ package: name, reason: message })
+    if (affectedPackage && affectedPackage !== name)
+      unexaminedPackages.push({ package: affectedPackage, reason: message })
     results.push({
+      partialFingerprints: {
+        'workspace-check/v1': `${name}|${path.relative(root, configPath)}|${message.split(root).join('<root>')}|workspace/unexamined`,
+      },
       ruleId: 'workspace/unexamined',
       level: 'error',
       message: { text: message },
@@ -162,43 +131,48 @@ export async function runWorkspaceCheck(
         {
           physicalLocation: {
             artifactLocation: {
-              uri: path.relative(root, configPath).split(path.sep).join('/'),
+              uri: artifactUri(root, sourceFile ?? configPath),
             },
           },
         },
       ],
     })
   }
+  const unknownTag = (
+    pkg: WorkspacePackage,
+    item: ApiItem,
+    targetReference: string,
+  ): void => {
+    const key = `${pkg.name}|${item.canonicalReference.toString()}|${targetReference}|unknown-tag`
+    if (seen.has(key)) return
+    seen.add(key)
+    unexamined(
+      pkg.configPath,
+      `Could not establish an explicit release tag for ${item.canonicalReference.toString()} referencing ${targetReference}.`,
+      item instanceof ApiDeclaredItem && item.fileUrlPath
+        ? path.resolve(pkg.config.projectFolder, item.fileUrlPath)
+        : undefined,
+    )
+  }
   const metadata = JSON.parse(
     await fs.readFile(path.join(__dirname, '../package.json'), 'utf8'),
   ) as { version: string }
   if (options.checks && !options.checks.includes('release-tags')) {
-    return {
-      version: '2.1.0',
-      $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
-      runs: [
-        {
-          tool: {
-            driver: {
-              name: 'workspace-check',
-              version: metadata.version,
-              rules,
-            },
-          },
-          results,
-        },
-      ],
-    }
+    return makeLog(metadata.version, results, 0, unexaminedPackages)
   }
-  const workspace = yaml.parse(
-    await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'),
-  ) as { packages?: string[] }
-  const paths = await glob(
-    (workspace.packages ?? []).map(
-      (pattern) => `${pattern}/api-extractor.json`,
-    ),
-    { cwd: root, absolute: true },
-  )
+  const discovery = await discoverWorkspace(root)
+  for (const issue of discovery.issues) unexamined(issue.file, issue.message)
+  const workspacePackages = discovery.members
+  const paths = workspacePackages
+    .filter((member) => member.hasConfig)
+    .map((member) => member.configPath)
+  for (const member of workspacePackages)
+    manifestNames.set(member.configPath, member.name)
+  if (paths.length === 0)
+    unexamined(
+      path.join(root, 'pnpm-workspace.yaml'),
+      'No packages with API Extractor configurations were found.',
+    )
   const model = new ApiModel()
   const packages: WorkspacePackage[] = []
   for (const configPath of paths.sort()) {
@@ -206,11 +180,19 @@ export async function runWorkspaceCheck(
       const config = ExtractorConfig.prepare({
         configObject: ExtractorConfig.loadFile(configPath),
         configObjectFullPath: configPath,
+        ignoreMissingEntryPoint: true,
         packageJsonFullPath: path.join(
           path.dirname(configPath),
           'package.json',
         ),
       })
+      if (!config.docModelGenerationOptions || !config.apiJsonFilePath) {
+        unexamined(
+          configPath,
+          `API doc model generation is disabled for ${manifestNames.get(configPath) ?? configPath}.`,
+        )
+        continue
+      }
       try {
         await fs.access(config.apiJsonFilePath)
       } catch {
@@ -220,14 +202,122 @@ export async function runWorkspaceCheck(
         )
         continue
       }
+      const modelMetadata = JSON.parse(
+        await fs.readFile(config.apiJsonFilePath, 'utf8'),
+      ) as { name?: string }
+      const expectedName = manifestNames.get(configPath)
+      if (expectedName && modelMetadata.name !== expectedName) {
+        unexamined(
+          configPath,
+          `API model package ${modelMetadata.name ?? '(missing name)'} does not match manifest ${expectedName}.`,
+        )
+        continue
+      }
+      if (!/\.d\.[cm]?ts$/i.test(config.mainEntryPointFilePath)) {
+        unexamined(
+          configPath,
+          `Entry for ${expectedName ?? configPath} is not a declaration file.`,
+        )
+        continue
+      }
       const pkg = model.loadPackage(config.apiJsonFilePath)
-      packages.push({ name: pkg.name, config, configPath, model: pkg })
+      const manifest = config.packageJson
+      const dependencies = new Set(
+        Object.keys({
+          ...manifest?.dependencies,
+          ...manifest?.devDependencies,
+          ...manifest?.peerDependencies,
+          ...manifest?.optionalDependencies,
+        }),
+      )
+      const bundledNames = new Set<string>()
+      for (const pattern of config.bundledPackages) {
+        if (
+          !['*', '?', '[', ']', '{', '}', '!', '(', ')'].some((character) =>
+            pattern.includes(character),
+          )
+        )
+          bundledNames.add(pattern)
+        else
+          for (const dependency of dependencies)
+            if (minimatch(dependency, pattern)) bundledNames.add(dependency)
+      }
+      packages.push({
+        name: pkg.name,
+        config,
+        configPath,
+        model: pkg,
+        bundledNames,
+      })
     } catch (error) {
       unexamined(
         configPath,
         `Could not examine ${path.relative(root, configPath)}: ${String(error)}`,
       )
     }
+  }
+  const graph = new DeclarationGraph(
+    workspacePackages
+      .map((member) => {
+        const loaded = packages.find((pkg) => pkg.name === member.name)
+        return {
+          name: member.name,
+          directory: member.directory,
+          entry: loaded?.config.mainEntryPointFilePath ?? member.entry,
+        }
+      })
+      .filter((member) => /\.d\.[cm]?ts$/i.test(member.entry)),
+  )
+  const exportGraphs = new Map(
+    packages.map((pkg) => [
+      pkg.name,
+      graph.exports(pkg.config.mainEntryPointFilePath),
+    ]),
+  )
+  const namesForSymbol = (
+    symbol: ts.Symbol,
+    owner: WorkspacePackage,
+  ): Set<string> => {
+    const names = new Set([symbol.name])
+    for (const declaration of symbol.declarations ?? []) {
+      const name = ts.getNameOfDeclaration(declaration)
+      if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name)))
+        names.add(name.text)
+    }
+    for (const binding of exportGraphs.get(owner.name) ?? []) {
+      if (binding.origin === symbol) names.add(binding.name)
+    }
+    return names
+  }
+  const declaredTag = (symbol: ts.Symbol): ReleaseTag => {
+    for (const declaration of symbol.declarations ?? []) {
+      let node: ts.Node = declaration
+      while (!ts.isSourceFile(node)) {
+        for (const tag of ts.getJSDocTags(node)) {
+          if (tag.tagName.text === 'internal') return ReleaseTag.Internal
+          if (tag.tagName.text === 'alpha') return ReleaseTag.Alpha
+          if (tag.tagName.text === 'beta') return ReleaseTag.Beta
+          if (tag.tagName.text === 'public') return ReleaseTag.Public
+        }
+        node = node.parent
+      }
+    }
+    return ReleaseTag.None
+  }
+  const targetsForSymbol = (
+    symbol: ts.Symbol,
+    owner: WorkspacePackage,
+  ): ApiItem[] => {
+    const names = namesForSymbol(symbol, owner)
+    const exported = (exportGraphs.get(owner.name) ?? []).some(
+      (binding) => binding.origin === symbol,
+    )
+    return [...walk(owner.model)].filter(
+      (item) =>
+        names.has(item.displayName) &&
+        ApiReleaseTagMixin.isBaseClassOf(item) &&
+        (!exported || item.parent?.kind === ApiItemKind.EntryPoint),
+    )
   }
   for (const pkg of packages) {
     for (const item of walk(pkg.model)) {
@@ -249,7 +339,51 @@ export async function runWorkspaceCheck(
         ).resolvedApiItem
         const targetPackage = target?.getAssociatedPackage()
         if (!target) {
+          const referenceText = token.canonicalReference.toString()
+          const member = workspacePackages.find(
+            (candidate) =>
+              candidate.name !== pkg.name &&
+              referenceText.startsWith(`${candidate.name}!`),
+          )
+          if (
+            member &&
+            !packages.some((candidate) => candidate.name === member.name)
+          ) {
+            const key = `${pkg.name}|${item.canonicalReference.toString()}|${member.name}|unexamined`
+            if (!seen.has(key)) {
+              seen.add(key)
+              unexamined(
+                pkg.configPath,
+                `${item.canonicalReference.toString()} references ${member.name}, which could not be examined.`,
+                item.fileUrlPath
+                  ? path.resolve(pkg.config.projectFolder, item.fileUrlPath)
+                  : undefined,
+                member.name,
+              )
+            }
+          }
           const reference = token.canonicalReference.toString()
+          const sourceBinding = (exportGraphs.get(pkg.name) ?? []).find(
+            (binding) => binding.name === item.displayName,
+          )
+          const match = [...(sourceBinding?.reachable ?? [])].some((symbol) => {
+            const ownerName = symbol.declarations
+              ?.map((declaration) => graph.owner(declaration))
+              .find((name) => name !== undefined)
+            const owner = packages.find(
+              (candidate) => candidate.name === ownerName,
+            )
+            const component = reference.split('!')[1]?.split(':')[0]
+            return (
+              owner !== undefined &&
+              reference.startsWith(`${owner.name}!`) &&
+              component !== undefined &&
+              namesForSymbol(symbol, owner).has(component) &&
+              (targetsForSymbol(symbol, owner).length > 0 ||
+                declaredTag(symbol) !== ReleaseTag.None)
+            )
+          })
+          if (match) continue
           const sibling = packages.find(
             (candidate) =>
               candidate.name !== pkg.name &&
@@ -270,15 +404,40 @@ export async function runWorkspaceCheck(
           !target ||
           !targetPackage ||
           targetPackage.name === pkg.name ||
-          pkg.config.bundledPackages.includes(targetPackage.name) ||
+          pkg.bundledNames.has(targetPackage.name) ||
           !ApiReleaseTagMixin.isBaseClassOf(target)
         )
           continue
-        if (
-          target.releaseTag === ReleaseTag.None ||
-          target.releaseTag >= item.releaseTag
+        const sourceBinding = (exportGraphs.get(pkg.name) ?? []).find(
+          (binding) => binding.name === item.displayName,
         )
+        const owner = packages.find(
+          (candidate) => candidate.name === targetPackage.name,
+        )
+        const sourceSymbol =
+          owner &&
+          [...(sourceBinding?.reachable ?? [])].find((symbol) =>
+            targetsForSymbol(symbol, owner).includes(target),
+          )
+        if (
+          target.releaseTag === ReleaseTag.Public &&
+          sourceSymbol &&
+          declaredTag(sourceSymbol) === ReleaseTag.None
+        ) {
+          unknownTag(pkg, item, target.canonicalReference.toString())
           continue
+        }
+        if (target.releaseTag === ReleaseTag.None) {
+          unexamined(
+            pkg.configPath,
+            `Could not establish release tag for ${item.canonicalReference.toString()} referencing ${target.canonicalReference.toString()}.`,
+            item.fileUrlPath
+              ? path.resolve(pkg.config.projectFolder, item.fileUrlPath)
+              : undefined,
+          )
+          continue
+        }
+        if (target.releaseTag >= item.releaseTag) continue
         add(
           'release-tags/incompatible-cross-package',
           options.strict ? 'error' : 'warning',
@@ -290,85 +449,277 @@ export async function runWorkspaceCheck(
       }
     }
     try {
-      const entryText = await fs.readFile(
+      try {
+        await fs.readFile(pkg.config.mainEntryPointFilePath, 'utf8')
+      } catch (error) {
+        const items = [...walk(pkg.model)]
+          .filter((item) => item instanceof ApiDeclaredItem)
+          .map((item) => item.canonicalReference.toString())
+          .join(', ')
+        unexamined(
+          pkg.configPath,
+          `Could not read entry declaration for ${pkg.name} (${items}): ${String(error)}; run the build first (build:api-artifacts).`,
+        )
+      }
+      const diagnostics = graph.diagnostics(pkg.name)
+      for (const diagnostic of diagnostics) {
+        unexamined(
+          pkg.configPath,
+          `Malformed declaration for ${pkg.name}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`,
+          diagnostic.file?.fileName ?? pkg.config.mainEntryPointFilePath,
+        )
+      }
+      for (const diagnostic of graph.semanticDiagnostics(
         pkg.config.mainEntryPointFilePath,
-        'utf8',
-      )
-      const entry = ts.createSourceFile(
-        pkg.config.mainEntryPointFilePath,
-        entryText,
-        ts.ScriptTarget.Latest,
-        true,
-      )
-      for (const statement of entry.statements) {
+      )) {
+        if (![2305, 2307, 2694, 2724].includes(diagnostic.code)) continue
+        const message = ts.flattenDiagnosticMessageText(
+          diagnostic.messageText,
+          ' ',
+        )
         if (
-          !ts.isExportDeclaration(statement) ||
-          !statement.moduleSpecifier ||
-          !ts.isStringLiteral(statement.moduleSpecifier)
+          !workspacePackages.some(
+            (member) =>
+              member.name !== pkg.name &&
+              (message.includes(member.name) ||
+                message.includes(member.directory)),
+          )
         )
           continue
-        const targetPackage = packages.find(
-          (candidate) =>
-            candidate.name ===
-            (statement.moduleSpecifier as ts.StringLiteral).text,
+        unexamined(
+          pkg.configPath,
+          `Could not resolve a workspace declaration for ${pkg.name}: ${message}`,
+          diagnostic.file?.fileName ?? pkg.config.mainEntryPointFilePath,
         )
-        if (!targetPackage) continue
-        const names =
-          statement.exportClause && ts.isNamedExports(statement.exportClause)
-            ? new Set(
-                statement.exportClause.elements.map(
-                  (element) => (element.propertyName ?? element.name).text,
-                ),
-              )
-            : undefined
-        for (const target of walk(targetPackage.model)) {
-          if (
-            target.parent?.kind !== ApiItemKind.EntryPoint ||
-            (names && !names.has(target.displayName)) ||
-            !ApiReleaseTagMixin.isBaseClassOf(target) ||
-            target.releaseTag === ReleaseTag.None ||
-            target.releaseTag === ReleaseTag.Public
+      }
+      const exports = exportGraphs.get(pkg.name) ?? []
+      for (const binding of exports) {
+        if (!binding.origin.declarations?.length) {
+          unexamined(
+            pkg.configPath,
+            `Could not resolve exported declaration ${pkg.name}!${binding.name}.`,
+            binding.declaration?.getSourceFile().fileName,
           )
-            continue
-          const item =
-            [...walk(pkg.model)].find(
-              (candidate) =>
-                candidate.displayName === target.displayName &&
-                candidate.parent?.kind === ApiItemKind.EntryPoint,
-            ) ?? pkg.model
-          add(
-            'release-tags/incompatible-cross-package',
-            options.strict ? 'error' : 'warning',
-            pkg,
-            item,
-            target,
-            `${pkg.name} re-exports ${target.canonicalReference.toString()} (${ReleaseTag.getTagName(target.releaseTag)}).`,
+          continue
+        }
+        const declaration = binding.origin.declarations.find(
+          (candidate) => graph.owner(candidate) !== undefined,
+        )
+        const originName = declaration && graph.owner(declaration)
+        const original = packages.find(
+          (candidate) => candidate.name === originName,
+        )
+        const item =
+          [...walk(pkg.model)].find(
+            (candidate) => candidate.displayName === binding.name,
+          ) ?? `${pkg.name}!${binding.name}:export`
+        if (originName && originName !== pkg.name && !original) {
+          unexamined(
+            pkg.configPath,
+            `${pkg.name}!${binding.name} re-exports ${originName}, which could not be examined.`,
+            binding.declaration?.getSourceFile().fileName,
+            originName,
           )
         }
+        if (original && original !== pkg) {
+          const targets = targetsForSymbol(binding.origin, original)
+          if (!targets.length) {
+            const tag = declaredTag(binding.origin)
+            const targetReference = `${original.name}!${binding.origin.name}:declaration`
+            if (tag === ReleaseTag.None)
+              unexamined(
+                pkg.configPath,
+                `Could not establish release tag for ${pkg.name}!${binding.name} re-exporting ${targetReference}.`,
+                binding.declaration?.getSourceFile().fileName,
+              )
+            else if (tag !== ReleaseTag.Public)
+              add(
+                'release-tags/incompatible-cross-package',
+                options.strict ? 'error' : 'warning',
+                pkg,
+                item,
+                targetReference,
+                `${pkg.name} re-exports ${targetReference} (${ReleaseTag.getTagName(tag)}).`,
+                binding.declaration?.getSourceFile().fileName,
+              )
+          }
+          for (const target of targets) {
+            if (
+              !ApiReleaseTagMixin.isBaseClassOf(target) ||
+              target.releaseTag === ReleaseTag.None ||
+              target.releaseTag === ReleaseTag.Public
+            )
+              continue
+            const matchingItem =
+              [...walk(pkg.model)].find(
+                (candidate) =>
+                  candidate.displayName === binding.name &&
+                  (!ApiParameterListMixin.isBaseClassOf(target) ||
+                    (ApiParameterListMixin.isBaseClassOf(candidate) &&
+                      candidate.overloadIndex === target.overloadIndex)),
+              ) ?? item
+            add(
+              'release-tags/incompatible-cross-package',
+              options.strict ? 'error' : 'warning',
+              pkg,
+              matchingItem,
+              target,
+              `${pkg.name} re-exports ${target.canonicalReference.toString()} (${ReleaseTag.getTagName(target.releaseTag)}).`,
+              binding.declaration?.getSourceFile().fileName,
+            )
+          }
+        }
       }
-      if (pkg.config.bundledPackages.length) {
-        const ownRollup = nominalDeclarations(
-          await fs.readFile(pkg.config.untrimmedFilePath, 'utf8'),
-          pkg.config.untrimmedFilePath,
+      for (const binding of exports) {
+        const item = [...walk(pkg.model)].find(
+          (candidate) =>
+            candidate.displayName === binding.name &&
+            ApiReleaseTagMixin.isBaseClassOf(candidate),
         )
-        for (const bundledName of pkg.config.bundledPackages) {
-          const bundled = packages.find(
-            (candidate) => candidate.name === bundledName,
+        if (
+          !item ||
+          !ApiReleaseTagMixin.isBaseClassOf(item) ||
+          item.releaseTag === ReleaseTag.None
+        )
+          continue
+        for (const reference of graph.exposedReferences(
+          binding,
+          pkg.name,
+          pkg.bundledNames,
+        )) {
+          const { symbol, source } = reference
+          const sourceItem =
+            source === binding.origin
+              ? item
+              : ([...walk(item)].find(
+                  (candidate) =>
+                    candidate.displayName === source.name &&
+                    ApiReleaseTagMixin.isBaseClassOf(candidate),
+                ) ?? item)
+          if (
+            !ApiReleaseTagMixin.isBaseClassOf(sourceItem) ||
+            sourceItem.releaseTag === ReleaseTag.None
           )
-          if (!bundled) continue
-          const theirs = nominalDeclarations(
-            await fs.readFile(bundled.config.untrimmedFilePath, 'utf8'),
-            bundled.config.untrimmedFilePath,
+            continue
+          const ownerName = symbol.declarations
+            ?.map((declaration) => graph.owner(declaration))
+            .find((name) => name !== undefined)
+          const owner = packages.find(
+            (candidate) => candidate.name === ownerName,
           )
-          for (const name of theirs) {
-            if (!ownRollup.has(name)) continue
-            const target = [...walk(bundled.model)].find(
-              (item) => item.displayName === name,
+          if (!owner || owner === pkg || pkg.bundledNames.has(owner.name))
+            continue
+          const targets = targetsForSymbol(symbol, owner)
+          const tag = declaredTag(symbol)
+          if (targets.length === 0 && tag === ReleaseTag.None) {
+            unknownTag(
+              pkg,
+              sourceItem,
+              `${owner.name}!${symbol.name}:declaration`,
             )
-            const item = [...walk(pkg.model)].find(
-              (candidate) => candidate.displayName === name,
+            continue
+          }
+          if (
+            targets.length === 0 &&
+            tag !== ReleaseTag.None &&
+            tag < sourceItem.releaseTag
+          ) {
+            const reference = `${owner.name}!${symbol.name}:declaration`
+            add(
+              'release-tags/incompatible-cross-package',
+              options.strict ? 'error' : 'warning',
+              pkg,
+              sourceItem,
+              reference,
+              `${sourceItem.canonicalReference.toString()} (${ReleaseTag.getTagName(sourceItem.releaseTag)}) references ${reference} (${ReleaseTag.getTagName(tag)}).`,
             )
-            if (!target || !item) continue
+          }
+          for (const target of targets) {
+            if (
+              ApiReleaseTagMixin.isBaseClassOf(target) &&
+              (target.releaseTag === ReleaseTag.None ||
+                (target.releaseTag === ReleaseTag.Public &&
+                  tag === ReleaseTag.None))
+            ) {
+              unknownTag(pkg, sourceItem, target.canonicalReference.toString())
+              continue
+            }
+            if (
+              !ApiReleaseTagMixin.isBaseClassOf(target) ||
+              target.releaseTag >= sourceItem.releaseTag
+            )
+              continue
+            add(
+              'release-tags/incompatible-cross-package',
+              options.strict ? 'error' : 'warning',
+              pkg,
+              sourceItem,
+              target,
+              `${sourceItem.canonicalReference.toString()} (${ReleaseTag.getTagName(sourceItem.releaseTag)}) references ${target.canonicalReference.toString()} (${ReleaseTag.getTagName(target.releaseTag)}).`,
+            )
+          }
+        }
+      }
+      const ownRollup = publishedRollup(pkg.config)
+      for (const bundledName of pkg.bundledNames) {
+        const bundled = packages.find(
+          (candidate) => candidate.name === bundledName,
+        )
+        if (!bundled) continue
+        const bundledRollup = publishedRollup(bundled.config)
+        let ownNames: ReadonlySet<string>
+        let bundledNames: ReadonlySet<string>
+        try {
+          if (!ownRollup || !bundledRollup)
+            throw new Error(
+              `Missing declaration rollup for ${!ownRollup ? pkg.name : bundled.name}`,
+            )
+          ownNames = nominalNames(
+            ownRollup,
+            await fs.readFile(ownRollup, 'utf8'),
+          )
+          bundledNames = nominalNames(
+            bundledRollup,
+            await fs.readFile(bundledRollup, 'utf8'),
+          )
+        } catch (error) {
+          unexamined(
+            pkg.configPath,
+            `Could not examine bundled declarations for ${pkg.name} and ${bundled.name}: ${String(error)}`,
+          )
+          continue
+        }
+        for (const binding of exports) {
+          const item =
+            [...walk(pkg.model)].find(
+              (candidate) => candidate.displayName === binding.name,
+            ) ?? pkg.model
+          for (const symbol of binding.reachable) {
+            const declaration = symbol.declarations?.find(
+              (candidate) =>
+                graph.owner(candidate) === bundled.name && isNominal(candidate),
+            )
+            if (!declaration) continue
+            const target =
+              [...walk(bundled.model)].find(
+                (candidate) => candidate.displayName === symbol.name,
+              ) ?? bundled.model
+            const name = symbol.name
+            const originalNames = namesForSymbol(symbol, bundled)
+            const presentInOriginal = [...originalNames].some((candidate) =>
+              bundledNames.has(candidate),
+            )
+            const presentInConsumer = [...originalNames, binding.name].some(
+              (candidate) => ownNames.has(candidate),
+            )
+            if (!presentInOriginal || !presentInConsumer) {
+              unexamined(
+                pkg.configPath,
+                `Could not establish emitted nominal declaration ${pkg.name}!${binding.name} from ${bundled.name}!${name} in both rollups.`,
+                binding.declaration?.getSourceFile().fileName,
+              )
+              continue
+            }
             add(
               'release-tags/split-nominal-identity',
               'error',
@@ -376,6 +727,7 @@ export async function runWorkspaceCheck(
               item,
               target,
               `${name} is emitted by both ${pkg.name} and ${bundled.name}; values can fail with '${name} is not assignable to ${name}'. Move the symbol into a small never-bundled package consumed by both.`,
+              binding.declaration?.getSourceFile().fileName,
             )
           }
         }
@@ -387,16 +739,8 @@ export async function runWorkspaceCheck(
       )
     }
   }
-  return {
-    version: '2.1.0',
-    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
-    runs: [
-      {
-        tool: {
-          driver: { name: 'workspace-check', version: metadata.version, rules },
-        },
-        results,
-      },
-    ],
-  }
+  const examined = packages.filter(
+    (pkg) => !unexaminedPackages.some((issue) => issue.package === pkg.name),
+  ).length
+  return makeLog(metadata.version, results, examined, unexaminedPackages)
 }
