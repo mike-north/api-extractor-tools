@@ -49,6 +49,6 @@ ignore:
   - "**/*.d.ts"
   - "**/dist/**"
   - "**/node_modules/**"
-  - "**/test/**"
+  - "**/tests/**"
   - "docs/**"
 

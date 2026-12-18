@@ -3,7 +3,7 @@
  *
  * NOTE: Most edge case tests have been moved to \@api-extractor-tools/change-detector-core.
  * This file only contains tests that require actual file system operations.
- * See change-detector-core/test/edge-cases.test.ts for string-based edge case tests.
+ * See change-detector-core/tests/edge-cases.test.ts for string-based edge case tests.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { Project } from 'fixturify-project'

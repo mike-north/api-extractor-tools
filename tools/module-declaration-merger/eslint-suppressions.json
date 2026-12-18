@@ -30,7 +30,7 @@
       "count": 1
     }
   },
-  "test/augmenter-advanced.test.ts": {
+  "tests/augmenter-advanced.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
     }

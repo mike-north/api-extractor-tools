@@ -346,27 +346,27 @@
       "count": 2
     }
   },
-  "test/ast/builtin-policies.test.ts": {
+  "tests/ast/builtin-policies.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 1
     }
   },
-  "test/ast/differ/basic-changes.test.ts": {
+  "tests/ast/differ/basic-changes.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 10
     }
   },
-  "test/ast/differ/modifier-changes.test.ts": {
+  "tests/ast/differ/modifier-changes.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 16
     }
   },
-  "test/ast/differ/structural-changes.test.ts": {
+  "tests/ast/differ/structural-changes.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 10
     }
   },
-  "test/ast/differ/type-changes.test.ts": {
+  "tests/ast/differ/type-changes.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 6
     },
@@ -374,17 +374,17 @@
       "count": 2
     }
   },
-  "test/ast/differ/type-parameter-changes.test.ts": {
+  "tests/ast/differ/type-parameter-changes.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 14
     }
   },
-  "test/ast/parser/advanced-features.test.ts": {
+  "tests/ast/parser/advanced-features.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 24
     }
   },
-  "test/ast/parser/basic-parsing.test.ts": {
+  "tests/ast/parser/basic-parsing.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 32
     },
@@ -392,12 +392,12 @@
       "count": 1
     }
   },
-  "test/ast/plugin-types.test.ts": {
+  "tests/ast/plugin-types.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
     }
   },
-  "test/ast/reporter.test.ts": {
+  "tests/ast/reporter.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 9
     },
@@ -408,12 +408,12 @@
       "count": 1
     }
   },
-  "test/ast/rule-builder.test.ts": {
+  "tests/ast/rule-builder.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 3
     }
   },
-  "test/dsl/dsl-integration.test.ts": {
+  "tests/dsl/dsl-integration.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 6
     },
@@ -421,12 +421,12 @@
       "count": 2
     }
   },
-  "test/dsl/integration/performance.test.ts": {
+  "tests/dsl/integration/performance.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 34
     }
   },
-  "test/dsl/integration/transformation-e2e.test.ts": {
+  "tests/dsl/integration/transformation-e2e.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 8
     },
@@ -434,12 +434,12 @@
       "count": 1
     }
   },
-  "test/dsl/intent-parser.test.ts": {
+  "tests/dsl/intent-parser.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     }
   },
-  "test/e2e/compile-oracle.test.ts": {
+  "tests/e2e/compile-oracle.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 69
     },
@@ -450,32 +450,32 @@
       "count": 50
     }
   },
-  "test/e2e/full-flow.test.ts": {
+  "tests/e2e/full-flow.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
     }
   },
-  "test/parameter-analysis.test.ts": {
+  "tests/parameter-analysis.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     }
   },
-  "test/plugin-discovery.test.ts": {
+  "tests/plugin-discovery.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 18
     }
   },
-  "test/plugin-registry.test.ts": {
+  "tests/plugin-registry.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 4
     }
   },
-  "test/plugin-validation.test.ts": {
+  "tests/plugin-validation.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     }
   },
-  "test/tsdoc-utils.test.ts": {
+  "tests/tsdoc-utils.test.ts": {
     "@typescript-eslint/no-deprecated": {
       "count": 14
     }

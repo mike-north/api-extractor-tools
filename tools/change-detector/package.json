@@ -13,11 +13,11 @@
     "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
     "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
     "test": "vitest run && pnpm test:types",
-    "test:types": "tsd --files 'test/**/*.test-d.ts'",
+    "test:types": "tsd --files 'tests/**/*.test-d.ts'",
     "test:coverage": "vitest run --coverage",
     "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
-    "check:eslint": "eslint src test",
-    "check:typecheck-tests": "tsc -p test/tsconfig.json",
+    "check:eslint": "eslint src tests",
+    "check:typecheck-tests": "tsc -p tests/tsconfig.json",
     "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
   },
   "nx": {
@@ -57,6 +57,6 @@
     "zod": "^4.1.13"
   },
   "engines": {
-    "node": "^22.13.0 || >=24"
+    "node": "^22.18.0 || ^24.11.0 || >=26"
   }
 }

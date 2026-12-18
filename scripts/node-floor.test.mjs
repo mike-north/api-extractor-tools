@@ -16,7 +16,7 @@ import semver from 'semver'
 import { parse } from 'yaml'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const policy = '^22.13.0 || >=24'
+const policy = '^22.18.0 || ^24.11.0 || >=26'
 
 test('workspace discovery checks packages under newly added globs', (t) => {
   const fixture = mkdtempSync(join(tmpdir(), 'node-floor-'))

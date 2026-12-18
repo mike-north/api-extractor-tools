@@ -12,8 +12,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
-    "check:eslint": "eslint src test",
-    "check:typecheck-tests": "tsc -p test/tsconfig.json",
+    "check:eslint": "eslint src tests",
+    "check:typecheck-tests": "tsc -p tests/tsconfig.json",
     "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
   },
   "keywords": [
@@ -43,7 +43,7 @@
   },
   "packageManager": "pnpm@10.24.0",
   "engines": {
-    "node": "^22.13.0 || >=24"
+    "node": "^22.18.0 || ^24.11.0 || >=26"
   },
   "dependencies": {
     "@api-extractor-tools/change-detector": "workspace:*",

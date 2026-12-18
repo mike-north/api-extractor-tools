@@ -7,7 +7,7 @@
       "count": 1
     }
   },
-  "test/cli.test.ts": {
+  "tests/cli.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 1
     }

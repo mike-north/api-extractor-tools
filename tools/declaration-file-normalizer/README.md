@@ -253,7 +253,7 @@ tools/declaration-file-normalizer/
 │   ├── normalizer.ts    # Union/intersection type sorting logic
 │   ├── writer.ts        # File transformation
 │   └── types.ts         # TypeScript type definitions
-├── test/
+├── tests/
 │   └── index.test.ts
 ├── package.json
 ├── tsconfig.json

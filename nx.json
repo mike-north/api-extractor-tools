@@ -9,7 +9,7 @@
       "{workspaceRoot}/tools/declaration-file-normalizer/tsconfig.json",
       "{workspaceRoot}/tools/declaration-file-normalizer/package.json"
     ],
-    "tests": ["{projectRoot}/test/**/*"],
+    "tests": ["{projectRoot}/tests/**/*"],
     "runtimeTests": [
       "tests",
       "{projectRoot}/package.json",
@@ -117,9 +117,9 @@
         "ciCacheVersion",
         "source",
         "tsConfig",
-        "{projectRoot}/test/**/*",
+        "{projectRoot}/tests/**/*",
         "{projectRoot}/vitest.config.mts",
-        "{projectRoot}/test/tsconfig.json"
+        "{projectRoot}/tests/tsconfig.json"
       ],
       "outputs": []
     },
