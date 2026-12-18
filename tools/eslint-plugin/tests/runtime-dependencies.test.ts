@@ -9,7 +9,7 @@ it('advertises the supported Node runtime floor', () => {
   ) as unknown
 
   expect(manifest).toMatchObject({
-    engines: { node: '^22.13.0 || >=24' },
+    engines: { node: '^22.18.0 || ^24.11.0 || >=26' },
     peerDependencies: {
       eslint: '^8.57.0 || ^9.0.0',
       typescript: '>=5.5.0 <6.1.0',

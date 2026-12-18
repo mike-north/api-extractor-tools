@@ -17,7 +17,7 @@ This is a **pnpm workspace monorepo** managed with [Nx](https://nx.dev/) for tas
 
 ## Prerequisites
 
-- **Node.js**: 22.13.0 through 22.x, or 24 and later
+- **Node.js**: 22.18.0 through 22.x, 24.11.0 through 24.x, or 26 and later
 - **pnpm**: v10.24.0 (automatically used via `packageManager` field)
 - **Git**: For version control
 

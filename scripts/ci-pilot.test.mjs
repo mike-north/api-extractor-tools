@@ -160,7 +160,7 @@ function checkCiContract(ci) {
   assert.match(lane.steps[0].uses, /^actions\/checkout@/)
   assert.match(lane.steps[1].uses, /^pnpm\/action-setup@/)
   assert.match(lane.steps[2].uses, /^actions\/setup-node@/)
-  assert.equal(String(lane.steps[2].with?.['node-version']), '22.13.0')
+  assert.equal(String(lane.steps[2].with?.['node-version']), '22.18.0')
   for (const step of lane.steps) {
     const allowed = step.uses ? ['name', 'uses', 'with'] : ['name', 'run']
     assert.ok(Object.keys(step).every((key) => allowed.includes(key)))

@@ -43,7 +43,7 @@
   },
   "packageManager": "pnpm@10.24.0",
   "engines": {
-    "node": "^22.13.0 || >=24"
+    "node": "^22.18.0 || ^24.11.0 || >=26"
   },
   "dependencies": {
     "@api-extractor-tools/change-detector": "workspace:*",
