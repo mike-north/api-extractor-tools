@@ -1,0 +1,70 @@
+name: Standards doctor
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# This reports only until the repository meets the standards, and must not
+# delay or block CI or releases.
+jobs:
+  standards-doctor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout standards
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: mike-north/project-standards
+          ref: 94d7ccc8c113f9d31a95267bee45c7a4dc1122d3
+          path: .standards-doctor
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: .standards-doctor/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Install standards dependencies
+        working-directory: .standards-doctor
+        run: pnpm install --frozen-lockfile
+
+      - name: Build doctor
+        working-directory: .standards-doctor
+        run: pnpm --filter @mike-north/standards-doctor build
+
+      - name: Run doctor
+        run: |
+          status=0
+          node .standards-doctor/libs/doctor/dist/cli.js . --sarif "$RUNNER_TEMP/standards-doctor.sarif" || status=$?
+          if [ "$status" -gt 1 ]; then
+            exit "$status"
+          fi
+
+      - name: Upload standards results
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: ${{ runner.temp }}/standards-doctor.sarif
+          category: standards-doctor
