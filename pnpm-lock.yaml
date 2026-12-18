@@ -529,6 +529,37 @@ importers:
         specifier: ^4.0.15
         version: 4.0.15(@types/node@24.10.2)(jiti@2.6.1)(jsdom@25.0.1)(yaml@2.8.2)
 
+  tools/workspace-check:
+    dependencies:
+      '@microsoft/api-extractor':
+        specifier: ^7.55.1
+        version: 7.55.2(@types/node@22.19.1)
+      '@microsoft/api-extractor-model':
+        specifier: ^7.32.2
+        version: 7.32.2(@types/node@22.19.1)
+      '@types/sarif':
+        specifier: ^2.1.7
+        version: 2.1.7
+      fast-glob:
+        specifier: ^3.3.3
+        version: 3.3.3
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      yaml:
+        specifier: ^2.8.2
+        version: 2.8.2
+    devDependencies:
+      '@api-extractor-tools/declaration-file-normalizer':
+        specifier: workspace:*
+        version: link:../declaration-file-normalizer
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.19.1
+      vitest:
+        specifier: ^4.0.15
+        version: 4.0.15(@types/node@22.19.1)(jiti@2.6.1)(jsdom@25.0.1)(yaml@2.8.2)
+
 packages:
 
   '@adobe/css-tools@4.4.4':
@@ -2380,6 +2411,9 @@ packages:
 
   '@types/rimraf@3.0.2':
     resolution: {integrity: sha512-F3OznnSLAUxFrCEu/L5PY8+ny8DtcFRjx7fZZ9bycvXRi3KPTRS9HOitGZwvPg0juRhXFWIeKX58cnX5YqLohQ==}
+
+  '@types/sarif@2.1.7':
+    resolution: {integrity: sha512-kRz0VEkJqWLf1LLVN4pT1cg1Z9wAuvI6L97V3m2f5B76Tg8d413ddvLBPTEHAZJlnn4XSvu0FkZtViCQGVyrXQ==}
 
   '@types/semver@7.8.0':
     resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
@@ -8426,6 +8460,8 @@ snapshots:
     dependencies:
       '@types/glob': 9.0.0
       '@types/node': 22.19.1
+
+  '@types/sarif@2.1.7': {}
 
   '@types/semver@7.8.0': {}
 
