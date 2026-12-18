@@ -1118,4 +1118,11 @@ describe('workspace release tags', () => {
       ),
     ).toBe(true)
   })
+  it('distinguishes equal nested names in different namespaces', async () => {
+    const root = await fixture(
+      '/** @public */\nexport declare namespace N {\n/** @public */\ninterface Target {}\n}\n/** @public */\nexport declare namespace M {\n/** @beta */\ninterface Target {}\n}',
+      "import type { N } from 'fixture-b';\n/** @public */\nexport type Consumer = N.Target",
+    )
+    expect((await runWorkspaceCheck({ root })).runs[0]?.results).toEqual([])
+  })
 })

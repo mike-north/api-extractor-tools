@@ -312,11 +312,39 @@ export async function runWorkspaceCheck(
     const exported = (exportGraphs.get(owner.name) ?? []).some(
       (binding) => binding.origin === symbol,
     )
+    const containers = (symbol.declarations ?? []).map((declaration) => {
+      const parts: string[] = []
+      let parent = declaration.parent
+      while (!ts.isSourceFile(parent)) {
+        if (
+          ts.isModuleDeclaration(parent) ||
+          ts.isClassDeclaration(parent) ||
+          ts.isInterfaceDeclaration(parent) ||
+          ts.isEnumDeclaration(parent)
+        ) {
+          const name = parent.name
+          if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name)))
+            parts.unshift(name.text)
+        }
+        parent = parent.parent
+      }
+      return parts.join('.')
+    })
     return [...walk(owner.model)].filter(
       (item) =>
         names.has(item.displayName) &&
         ApiReleaseTagMixin.isBaseClassOf(item) &&
-        (!exported || item.parent?.kind === ApiItemKind.EntryPoint),
+        (!exported || item.parent?.kind === ApiItemKind.EntryPoint) &&
+        (exported ||
+          (() => {
+            const parts: string[] = []
+            let parent = item.parent
+            while (parent && parent.kind !== ApiItemKind.EntryPoint) {
+              parts.unshift(parent.displayName)
+              parent = parent.parent
+            }
+            return containers.includes(parts.join('.'))
+          })()),
     )
   }
   for (const pkg of packages) {
