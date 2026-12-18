@@ -78,11 +78,11 @@ export default defineConfig(
     rules: { '@api-extractor-tools/valid-enum-type': 'off' },
   },
   {
-    files: ['tools/extractor-lib/test/types.test-d.ts'],
+    files: ['tools/extractor-lib/tests/types.test-d.ts'],
     languageOptions: {
       parserOptions: {
         projectService: false,
-        project: './tools/extractor-lib/test/tsconfig.json',
+        project: './tools/extractor-lib/tests/tsconfig.json',
         tsconfigRootDir: fileURLToPath(new URL('.', import.meta.url)),
       },
     },

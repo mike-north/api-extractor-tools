@@ -30,22 +30,22 @@
       "count": 1
     }
   },
-  "test/index.test.ts": {
+  "tests/index.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 5
     }
   },
-  "test/normalizer.test.ts": {
+  "tests/normalizer.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     }
   },
-  "test/parser.test.ts": {
+  "tests/parser.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 14
     }
   },
-  "test/writer.test.ts": {
+  "tests/writer.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
     }

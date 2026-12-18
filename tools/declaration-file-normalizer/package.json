@@ -16,8 +16,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
-    "check:eslint": "eslint src test",
-    "check:typecheck-tests": "tsc -p test/tsconfig.json",
+    "check:eslint": "eslint src tests",
+    "check:typecheck-tests": "tsc -p tests/tsconfig.json",
     "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
   },
   "nx": {

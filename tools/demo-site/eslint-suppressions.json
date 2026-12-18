@@ -14,7 +14,7 @@
       "count": 1
     }
   },
-  "test/policySerializer.test.ts": {
+  "tests/policySerializer.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
     }

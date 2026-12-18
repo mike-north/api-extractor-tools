@@ -20,6 +20,6 @@
     "eslint.config.mts",
     "**/vitest.config.mts",
     "tools/**/src/**/*.ts",
-    "tools/**/test/**/*.ts"
+    "tools/**/tests/**/*.ts"
   ]
 }

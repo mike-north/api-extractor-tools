@@ -708,7 +708,7 @@ test('standalone type assertions detect changes to a workspace dependency on a w
           build: 'tsc',
           ...(name === 'consumer' && {
             'test:types':
-              'tsd --files test/index.test-d.ts > type-check.log 2>&1',
+              'tsd --files tests/index.test-d.ts > type-check.log 2>&1',
           }),
         },
         ...(name === 'consumer' && {
@@ -733,7 +733,7 @@ test('standalone type assertions detect changes to a workspace dependency on a w
   put(consumer, 'src/index.ts', 'export {}\n')
   put(
     consumer,
-    'test/index.test-d.ts',
+    'tests/index.test-d.ts',
     "import { expectType } from 'tsd'\nimport { value } from 'dependency'\nexpectType<string>(value)\n",
   )
   const modules = join(consumer, 'node_modules')
@@ -891,7 +891,7 @@ test('the required CI build lane runs standalone type assertions', () => {
 })
 
 test('extractor-lib typechecks its compiler tests and package type assertions', () => {
-  const tests = join(workspace, 'tools/extractor-lib/test')
+  const tests = join(workspace, 'tools/extractor-lib/tests')
   const config = ts.readConfigFile(
     join(tests, 'tsconfig.json'),
     ts.sys.readFile,

@@ -38,12 +38,12 @@
       "count": 3
     }
   },
-  "test/analyzer.test.ts": {
+  "tests/analyzer.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
     }
   },
-  "test/baseline.test.ts": {
+  "tests/baseline.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 3
     }

@@ -437,7 +437,7 @@ The change detector supports a plugin system for processing different input form
 
    ```bash
    # Create comprehensive tests
-   touch test/plugin.test.ts
+   touch tests/plugin.test.ts
 
    # Run tests
    pnpm test
