@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,18 +16,30 @@ import { delimiter, dirname, join, normalize } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
+import semver from 'semver'
 import ts from 'typescript'
 import { parse } from 'yaml'
 
 // Use the real tool versions while keeping every generated file in the fixture.
 const workspace = fileURLToPath(new URL('../', import.meta.url))
+const nodeVersion = readFileSync(
+  join(workspace, '.node-version'),
+  'utf8',
+).trim()
+const nodeRange = JSON.parse(
+  readFileSync(join(workspace, 'package.json'), 'utf8'),
+).engines.node
 
 test('the CI contract rejects unsafe workflow mutations', () => {
   const source = readFileSync(
     join(workspace, '.github/workflows/ci.yml'),
     'utf8',
   )
-  checkCiContract(parse(source))
+  checkCiContract(parse(source), nodeVersion, nodeRange)
+  const changedVersion = semver.inc(nodeVersion, 'patch')
+  assert.ok(changedVersion)
+  assert.notEqual(changedVersion, nodeVersion)
+  assert.throws(() => checkCiContract(parse(source), changedVersion, nodeRange))
   const mutations = [
     source.replace(
       '      - name: Require CI lanes to succeed',
@@ -49,8 +62,8 @@ test('the CI contract rejects unsafe workflow mutations', () => {
       '      - name: Checkout\n        Continue-On-Error: false',
     ),
     source.replace(
-      '      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --engine-strict',
-      '      - uses: actions/setup-node@v4\n        with:\n          node-version: "24"\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --engine-strict',
+      '      - name: Build packages',
+      '      - uses: actions/setup-node@v4\n        with:\n          node-version: "24"\n      - name: Build packages',
     ),
     source.replace(
       '      - name: Build packages',
@@ -73,15 +86,33 @@ test('the CI contract rejects unsafe workflow mutations', () => {
       '        run: pnpm test:workspace',
       '        run: echo skipped',
     ),
+    source.replace('          install-args: --engine-strict\n', ''),
+    source.replace(
+      '          install-args: --engine-strict\n',
+      "          node-version: '99.0.0'\n          install-args: --engine-strict\n",
+    ),
+    source.replace(
+      "          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}\n",
+      '',
+    ),
+    source.replace(
+      "        if: steps.changed-files.outputs.non_markdown_any_changed == 'true'",
+      '        if: ${{ false }}',
+    ),
+    source.replace(
+      '        run: pnpm test:coverage',
+      '        run: echo skipped',
+    ),
   ]
   for (const mutated of mutations) {
     assert.notEqual(mutated, source)
-    assert.throws(() => checkCiContract(parse(mutated)))
+    assert.throws(() => checkCiContract(parse(mutated), nodeVersion, nodeRange))
   }
 })
 
 // The required job must faithfully report every lane and never skip runtime steps.
-function checkCiContract(ci) {
+function checkCiContract(ci, versionFile, enginesRange) {
+  assert.equal(versionFile, semver.minVersion(enginesRange)?.version)
   const lane = ci.jobs['node-22-runtime']
   const gate = ci.jobs['build-and-test']
   assert.ok(lane && gate)
@@ -108,26 +139,137 @@ function checkCiContract(ci) {
     source.steps.map((step) => step.name),
     [
       'Checkout',
-      'Install pnpm',
-      'Setup Node.js',
-      'Install dependencies',
+      'Setup',
       'Check workspace',
       'Test workspace scripts',
       'Block unapproved major releases',
     ],
   )
   assert.deepEqual(
-    source.steps.slice(3).map((step) => step.run),
+    source.steps.slice(2).map((step) => step.run),
     [
-      'pnpm install --frozen-lockfile',
       'pnpm check:workspace',
       'pnpm test:workspace',
       'pnpm check:major-releases',
     ],
   )
   assert.match(source.steps[0].uses, /^actions\/checkout@/)
-  assert.match(source.steps[1].uses, /^pnpm\/action-setup@/)
-  assert.match(source.steps[2].uses, /^actions\/setup-node@/)
+  const setup = (job, version, args) => {
+    const step = job.steps.find((item) => item.name === 'Setup')
+    assert.match(
+      step.uses,
+      /^mike-north\/actions\/setup-ts-monorepo@[0-9a-f]{40}$/,
+    )
+    assert.deepEqual(step.with, {
+      ...(version ? { 'node-version': version } : {}),
+      'cache-dependency-path': 'pnpm-lock.yaml\nci-cache-version.txt\n',
+      'cache-key-prefix': "${{ hashFiles('ci-cache-version.txt') }}",
+      ...(args ? { 'install-args': args } : {}),
+    })
+  }
+  setup(source, '24')
+  const build = ci.jobs['build-checks']
+  assert.deepEqual(Object.keys(build).sort(), [
+    'outputs',
+    'permissions',
+    'runs-on',
+    'steps',
+  ])
+  assert.equal(build['runs-on'], 'ubuntu-latest')
+  assert.deepEqual(
+    build.steps.map((item) => item.name),
+    [
+      'Checkout',
+      'Detect changed files',
+      'Setup',
+      'Build declaration-file-normalizer first',
+      'Build',
+      'Test Node package entry points',
+      'Run ESLint and generate SARIF',
+      'Preserve ESLint report for Code Scanning',
+      'Check built packages',
+      'Test package type assertions',
+      'Test with coverage',
+      'Upload coverage to Codecov',
+    ],
+  )
+  setup(build, '24')
+  const buildStepKeys = [
+    ['name', 'uses', 'with'],
+    ['name', 'id', 'uses', 'with'],
+    ['name', 'uses', 'with'],
+    ['name', 'run'],
+    ['name', 'run'],
+    ['name', 'run'],
+    ['name', 'id', 'run'],
+    ['name', 'id', 'if', 'uses', 'with'],
+    ['name', 'if', 'run'],
+    ['name', 'run'],
+    ['name', 'if', 'run'],
+    ['name', 'if', 'uses', 'with'],
+  ]
+  for (const [index, step] of build.steps.entries()) {
+    assert.deepEqual(Object.keys(step).sort(), [...buildStepKeys[index]].sort())
+  }
+  assert.deepEqual(
+    build.steps.filter((step) => step.run).map((step) => step.run),
+    [
+      'pnpm --filter @api-extractor-tools/declaration-file-normalizer build',
+      'pnpm build',
+      'pnpm test:entrypoints',
+      'pnpm generate:eslint-sarif',
+      'pnpm exec nx run-many -t check:typecheck-tests,check:api-report --exclude api-extractor-tools --parallel',
+      'pnpm test:types',
+      'pnpm test:coverage',
+    ],
+  )
+  const lintCondition =
+    "${{ !cancelled() && (steps.eslint.outcome == 'success' || steps.eslint.outcome == 'failure') }}"
+  assert.equal(build.steps[7].if, lintCondition)
+  assert.equal(build.steps[8].if, lintCondition)
+  assert.equal(
+    build.steps[10].if,
+    "steps.changed-files.outputs.non_markdown_any_changed == 'true'",
+  )
+  assert.equal(
+    build.steps[11].if,
+    "steps.changed-files.outputs.non_markdown_any_changed == 'true'",
+  )
+  assert.equal(build.steps[1].id, 'changed-files')
+  assert.equal(build.steps[6].id, 'eslint')
+  assert.equal(build.steps[7].id, 'eslint-artifact')
+  assert.deepEqual(build.permissions, {
+    contents: 'read',
+    'pull-requests': 'read',
+  })
+  assert.deepEqual(build.outputs, {
+    'eslint-artifact-id': '${{ steps.eslint-artifact.outputs.artifact-id }}',
+  })
+  assert.match(build.steps[0].uses, /^actions\/checkout@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[0].with, { 'fetch-depth': 0 })
+  assert.match(build.steps[1].uses, /^tj-actions\/changed-files@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[1].with, {
+    files_yaml:
+      "markdown:\n  - '**/*.md'\nnon_markdown:\n  - '**'\n  - '!**/*.md'\n",
+  })
+  assert.match(build.steps[7].uses, /^actions\/upload-artifact@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[7].with, {
+    name: 'eslint-sarif-${{ github.run_attempt }}',
+    path: '.nx/eslint.sarif',
+    'include-hidden-files': true,
+    'if-no-files-found': 'ignore',
+  })
+  assert.match(build.steps[11].uses, /^codecov\/codecov-action@[0-9a-f]{40}$/)
+  assert.deepEqual(build.steps[11].with, {
+    token: '${{ secrets.CODECOV_TOKEN }}',
+    files:
+      'tools/change-detector/coverage/coverage-final.json,\ntools/change-detector-core/coverage/coverage-final.json,\ntools/module-declaration-merger/coverage/coverage-final.json,\ntools/changeset-change-detector/coverage/coverage-final.json,\ntools/change-detector-semantic-release-plugin/coverage/coverage-final.json\n',
+    flags:
+      'change-detector,change-detector-core,module-declaration-merger,changeset-change-detector,change-detector-semantic-release-plugin',
+    fail_ci_if_error: false,
+    verbose: true,
+  })
+  setup(lane, undefined, '--engine-strict')
   for (const step of source.steps)
     assert.ok(
       Object.keys(step).every((key) =>
@@ -135,12 +277,6 @@ function checkCiContract(ci) {
       ),
     )
   assert.equal(source.steps[0].with, undefined)
-  assert.equal(source.steps[1].with, undefined)
-  assert.deepEqual(Object.keys(source.steps[2].with).sort(), [
-    'cache',
-    'cache-dependency-path',
-    'node-version',
-  ])
   assert.equal(lane.if, undefined)
   for (const step of lane.steps) assert.equal(step.if, undefined)
   // The lane has a closed set of actions and commands: arbitrary steps could
@@ -149,31 +285,19 @@ function checkCiContract(ci) {
     lane.steps.map((step) => step.name),
     [
       'Checkout',
-      'Install pnpm',
-      'Setup Node.js',
-      'Install dependencies',
+      'Setup',
       'Build packages',
       'Test package runtimes',
       'Test package entry points',
     ],
   )
   assert.match(lane.steps[0].uses, /^actions\/checkout@/)
-  assert.match(lane.steps[1].uses, /^pnpm\/action-setup@/)
-  assert.match(lane.steps[2].uses, /^actions\/setup-node@/)
-  assert.equal(String(lane.steps[2].with?.['node-version']), '22.13.0')
   for (const step of lane.steps) {
     const allowed = step.uses ? ['name', 'uses', 'with'] : ['name', 'run']
     assert.ok(Object.keys(step).every((key) => allowed.includes(key)))
   }
-  assert.deepEqual(Object.keys(lane.steps[2].with).sort(), [
-    'cache',
-    'node-version',
-  ])
-  assert.equal(lane.steps[2].with.cache, 'pnpm')
   assert.equal(lane.steps[0].with, undefined)
-  assert.equal(lane.steps[1].with, undefined)
   for (const [name, command] of [
-    ['Install dependencies', 'pnpm install --frozen-lockfile --engine-strict'],
     ['Build packages', 'pnpm build'],
     [
       'Test package runtimes',
@@ -259,6 +383,8 @@ function checkCiContract(ci) {
 test('the required CI check includes the supported Node runtime lane', () => {
   checkCiContract(
     parse(readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')),
+    nodeVersion,
+    nodeRange,
   )
 })
 
@@ -291,7 +417,7 @@ function nxFixture(t) {
     copy(root, path)
   }
   put(root, 'package.json', JSON.stringify({ name: 'fixture', private: true }))
-  put(root, '.gitignore', 'node_modules/\ndist/\n.nx/\n')
+  put(root, '.gitignore', 'node_modules/\ndist/\ntemp/\n.nx/\n')
   symlinkSync(
     join(workspace, 'node_modules'),
     join(root, 'node_modules'),
@@ -598,6 +724,19 @@ test('demo builds invalidate the cache when Vite inputs change', (t) => {
   const root = nxFixture(t)
   const projectPath = 'tools/demo-site'
   const project = join(root, projectPath)
+  put(
+    root,
+    'tools/change-detector-core/package.json',
+    JSON.stringify({
+      name: '@api-extractor-tools/change-detector-core',
+      version: '1.0.0',
+    }),
+  )
+  const dependencyType = put(
+    root,
+    'tools/change-detector-core/src/types.ts',
+    'export type Value = string\n',
+  )
   const manifest = JSON.parse(
     readFileSync(copy(root, `${projectPath}/package.json`), 'utf8'),
   )
@@ -625,8 +764,10 @@ test('demo builds invalidate the cache when Vite inputs change', (t) => {
     project,
     'src/index.ts',
     `/// <reference types="vite/client" />
+import type { Value } from '../../change-detector-core/src/types'
+const value: Value = 'valid'
 declare const __BUILD_ID__: string
-document.body.dataset.build = __BUILD_ID__
+document.body.dataset.build = __BUILD_ID__ + value.slice(0, 0)
 document.body.dataset.mode = import.meta.env.PROD ? 'production' : 'development'
 `,
   )
@@ -650,6 +791,9 @@ document.body.dataset.mode = import.meta.env.PROD ? 'production' : 'development'
   buildDemo()
   assert.match(buildDemo(), /\[local cache\]/)
   assert.match(readBundle(), /\.mode="production"/)
+  writeFileSync(dependencyType, 'export type Value = number\n')
+  assert.throws(() => buildDemo(), { status: 1 })
+  writeFileSync(dependencyType, 'export type Value = string\n')
 
   buildDemo('development')
   assert.match(readBundle(), /\.mode="development"/)
@@ -967,21 +1111,258 @@ test('a warm declaration build reruns when the normalizer changes', (t) => {
       cwd: root,
       env: {
         ...process.env,
+        NX_CACHE_DIRECTORY: join(root, '.nx/cache'),
         NX_DAEMON: 'false',
         NX_DISABLE_NX_CACHE: 'false',
         NX_ISOLATE_PLUGINS: 'false',
         NX_SKIP_NX_CACHE: 'false',
         NX_TUI: 'false',
+        NX_WORKSPACE_DATA_DIRECTORY: join(root, '.nx/workspace-data'),
       },
     })
 
   put(root, input, 'before')
   build()
+  // Fixture state must remain separate from any cache inherited from CI.
+  assert.equal(existsSync(join(root, '.nx/cache')), true)
+  assert.equal(existsSync(join(root, '.nx/workspace-data')), true)
   assert.equal(readFileSync(output, 'utf8'), 'before')
 
   put(root, input, 'after')
   build()
   assert.equal(readFileSync(output, 'utf8'), 'after')
+})
+
+test('a cached consumer test reruns when its workspace dependency changes', (t) => {
+  const root = nxFixture(t)
+  put(
+    root,
+    'tools/dependency/package.json',
+    JSON.stringify({
+      name: 'dependency',
+      version: '1.0.0',
+      dependencies: { leaf: 'workspace:*' },
+    }),
+  )
+  put(
+    root,
+    'tools/leaf/package.json',
+    JSON.stringify({ name: 'leaf', version: '1.0.0' }),
+  )
+  const leaf = put(root, 'tools/leaf/src/value.txt', 'valid')
+  const input = put(root, 'tools/dependency/src/value.txt', 'valid')
+  put(
+    root,
+    'tools/consumer/package.json',
+    JSON.stringify({
+      name: 'consumer',
+      version: '1.0.0',
+      dependencies: { dependency: 'workspace:*' },
+      scripts: { test: 'node verify.cjs' },
+    }),
+  )
+  put(
+    root,
+    'tools/consumer/verify.cjs',
+    "const fs = require('fs'); if (['../dependency/src/value.txt', '../leaf/src/value.txt'].some(p => fs.readFileSync(p, 'utf8') !== 'valid')) process.exit(42)\n",
+  )
+  runNx(root, 'consumer:test')
+  assert.match(
+    stripVTControlCharacters(runNx(root, 'consumer:test')),
+    /Nx read the output from the cache/,
+  )
+  writeFileSync(input, 'invalid')
+  assert.throws(() => runNx(root, 'consumer:test'), { status: 1 })
+  writeFileSync(input, 'valid')
+  writeFileSync(leaf, 'invalid')
+  assert.throws(() => runNx(root, 'consumer:test'), { status: 1 })
+})
+
+test('README changes invalidate tests that consume a relocated dependency', (t) => {
+  const root = nxFixture(t)
+  const dependency = '@api-extractor-tools/change-detector-core'
+  put(
+    root,
+    'tools/relocated-core/package.json',
+    JSON.stringify({ name: dependency, version: '1.0.0' }),
+  )
+  const readme = put(root, 'tools/relocated-core/README.md', 'valid')
+  const demoNx = JSON.parse(
+    readFileSync(join(workspace, 'tools/demo-site/package.json'), 'utf8'),
+  ).nx
+  for (const [name, nx] of [
+    ['cli-consumer', undefined],
+    ['demo-consumer', demoNx],
+  ]) {
+    put(
+      root,
+      `tools/${name}/package.json`,
+      JSON.stringify({
+        name,
+        version: '1.0.0',
+        dependencies: { [dependency]: 'workspace:*' },
+        scripts: {
+          test: 'node verify.cjs',
+          'test:coverage': 'node verify.cjs',
+        },
+        ...(nx ? { nx } : {}),
+      }),
+    )
+    put(
+      root,
+      `tools/${name}/verify.cjs`,
+      "if (require('fs').readFileSync('../relocated-core/README.md', 'utf8') !== 'valid') process.exit(42)\n",
+    )
+    for (const target of ['test', 'test:coverage']) {
+      runNx(root, `${name}:${target}`)
+      assert.match(
+        stripVTControlCharacters(runNx(root, `${name}:${target}`)),
+        /Nx read the output from the cache/,
+      )
+    }
+  }
+  writeFileSync(readme, 'invalid')
+  for (const name of ['cli-consumer', 'demo-consumer'])
+    for (const target of ['test', 'test:coverage'])
+      assert.throws(() => runNx(root, `${name}:${target}`), { status: 1 })
+})
+
+test('a cached test reruns when the Node runtime version changes', (t) => {
+  const root = nxFixture(t)
+  put(
+    root,
+    'tools/consumer/package.json',
+    JSON.stringify({
+      name: 'consumer',
+      version: '1.0.0',
+      scripts: { test: 'node -e "console.log(123)"' },
+    }),
+  )
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  const shim = put(
+    root,
+    'bin/node',
+    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "$FAKE_NODE_VERSION"; else exec "${process.execPath}" "$@"; fi\n`,
+  )
+  chmodSync(shim, 0o755)
+  const env = {
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    FAKE_NODE_VERSION: 'v22.13.0',
+  }
+  runNx(root, 'consumer:test', env)
+  assert.match(
+    stripVTControlCharacters(runNx(root, 'consumer:test', env)),
+    /Nx read the output from the cache/,
+  )
+  assert.doesNotMatch(
+    stripVTControlCharacters(
+      runNx(root, 'consumer:test', { ...env, FAKE_NODE_VERSION: 'v24.0.0' }),
+    ),
+    /Nx read the output from the cache/,
+  )
+})
+
+test('generated version files do not spoil warm build and test results', (t) => {
+  const root = nxFixture(t)
+  const manifest = (version) =>
+    JSON.stringify({
+      name: 'dependency',
+      version,
+      scripts: { build: 'node build.cjs' },
+    })
+  const packagePath = put(
+    root,
+    'tools/dependency/package.json',
+    manifest('1.0.0'),
+  )
+  const generator = put(
+    root,
+    'tools/dependency/build.cjs',
+    `const fs = require('fs');
+const version = require('./package.json').version;
+fs.writeFileSync('src/version.ts', version);
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/version.txt', version);
+`,
+  )
+  const versionFile = put(root, 'tools/dependency/src/version.ts', 'stale')
+  put(
+    root,
+    'tools/consumer/package.json',
+    JSON.stringify({
+      name: 'consumer',
+      version: '1.0.0',
+      dependencies: { dependency: 'workspace:*' },
+      scripts: { build: 'node build.cjs', test: 'node test.cjs' },
+    }),
+  )
+  put(
+    root,
+    'tools/consumer/build.cjs',
+    "const fs = require('fs'); fs.mkdirSync('dist', {recursive:true}); fs.copyFileSync('../dependency/dist/version.txt', 'dist/version.txt')\n",
+  )
+  put(
+    root,
+    'tools/consumer/test.cjs',
+    "const fs = require('fs'); if (fs.readFileSync('dist/version.txt', 'utf8') !== require('../dependency/package.json').version) process.exit(1)\n",
+  )
+  execFileSync('git', ['add', '--all'], { cwd: root })
+  runNx(root, 'consumer:test')
+  assert.equal(readFileSync(versionFile, 'utf8'), '1.0.0')
+  const warm = stripVTControlCharacters(runNx(root, 'consumer:test'))
+  assert.match(
+    warm,
+    /cache instead of running the command for 3 out of 3 tasks/,
+  )
+  writeFileSync(packagePath, manifest('1.0.1'))
+  const changed = stripVTControlCharacters(runNx(root, 'consumer:test'))
+  assert.doesNotMatch(changed, /Nx read the output from the cache/)
+  assert.equal(readFileSync(versionFile, 'utf8'), '1.0.1')
+  writeFileSync(
+    generator,
+    `${readFileSync(generator, 'utf8')}\n// Generator change\n`,
+  )
+  const generatorChange = stripVTControlCharacters(runNx(root, 'consumer:test'))
+  assert.doesNotMatch(generatorChange, /Nx read the output from the cache/)
+})
+
+test('lint and typechecking invalidate cached results when live version files change', (t) => {
+  const root = nxFixture(t)
+  const version = put(root, 'tools/eslint-plugin/src/version.ts', 'valid')
+  put(root, 'tools/example/src/version.ts', 'valid')
+  const own = join(root, 'tools/example/src/version.ts')
+  put(
+    root,
+    'tools/example/package.json',
+    JSON.stringify({
+      name: 'example',
+      version: '1.0.0',
+      scripts: {
+        'check:eslint': 'node check.cjs',
+        'check:typecheck-tests': 'node check.cjs',
+      },
+    }),
+  )
+  put(
+    root,
+    'tools/example/check.cjs',
+    "const fs = require('fs'); if (['../eslint-plugin/src/version.ts', 'src/version.ts'].some(p => fs.readFileSync(p, 'utf8') !== 'valid')) process.exit(1)\n",
+  )
+  for (const target of ['check:eslint', 'check:typecheck-tests']) {
+    runNx(root, `example:${target}`)
+    assert.match(
+      stripVTControlCharacters(runNx(root, `example:${target}`)),
+      /Nx read the output from the cache/,
+    )
+  }
+  writeFileSync(version, 'broken')
+  assert.throws(() => runNx(root, 'example:check:eslint'), { status: 1 })
+  writeFileSync(version, 'valid')
+  writeFileSync(own, 'broken')
+  assert.throws(() => runNx(root, 'example:check:typecheck-tests'), {
+    status: 1,
+  })
 })
 
 test('warm plugin builds restore the version from the package manifest', (t) => {

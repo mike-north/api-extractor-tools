@@ -1,9 +1,9 @@
 /**
- * Performance and Scalability Tests for the Progressive DSL System
+ * Scale and concurrency tests for the Progressive DSL System.
  *
  * This test suite validates the performance characteristics of the DSL system,
- * ensuring it can handle large policies, deeply nested patterns, concurrent operations,
- * and meets performance benchmarks for production use.
+ * They exercise large policies, deeply nested patterns and concurrent operations.
+ * Timings are diagnostic; shared runners cannot reliably enforce benchmarks.
  */
 
 import { describe, it, expect } from 'vitest'
@@ -84,7 +84,7 @@ async function measureAsyncPerformance<T>(
 
 describe('DSL Performance Tests', () => {
   describe('Transformation Performance Benchmarks', () => {
-    it('should transform 1000 intent rules in < 100ms', () => {
+    it('should transform 1000 intent rules', () => {
       const intentRules: IntentRule[] = Array.from(
         { length: 1000 },
         (_, i) => ({
@@ -102,7 +102,6 @@ describe('DSL Performance Tests', () => {
         return results.filter((r) => r.success).length
       })
 
-      expect(metrics.duration).toBeLessThan(100) // < 100ms
       expect(result).toBeGreaterThan(900) // Most should succeed
 
       // Memory usage should be reasonable (< 10MB growth)
@@ -113,7 +112,7 @@ describe('DSL Performance Tests', () => {
       )
     })
 
-    it('should compile 1000 pattern rules in < 150ms', () => {
+    it('should compile 1000 pattern rules', () => {
       const patternRules: PatternRule[] = Array.from(
         { length: 1000 },
         (_, i) => ({
@@ -140,7 +139,6 @@ describe('DSL Performance Tests', () => {
         return results.filter((r) => r.success).length
       })
 
-      expect(metrics.duration).toBeLessThan(150) // < 150ms
       expect(result).toBeGreaterThan(900) // Most should succeed
 
       console.log(
@@ -148,7 +146,7 @@ describe('DSL Performance Tests', () => {
       )
     })
 
-    it('should decompile 1000 dimensional rules in < 200ms', () => {
+    it('should decompile 1000 dimensional rules', () => {
       const dimensionalRules: DimensionalRule[] = Array.from(
         { length: 1000 },
         (_, i) => ({
@@ -167,7 +165,6 @@ describe('DSL Performance Tests', () => {
         return results.filter((r) => r.success).length
       })
 
-      expect(metrics.duration).toBeLessThan(200) // < 200ms
       expect(result).toBeGreaterThan(800) // Good success rate expected
 
       console.log(
@@ -175,7 +172,7 @@ describe('DSL Performance Tests', () => {
       )
     })
 
-    it('should handle round-trip transformations efficiently', () => {
+    it('should handle round-trip transformations', () => {
       const testRules: IntentRule[] = Array.from({ length: 100 }, (_, i) => ({
         type: 'intent',
         expression: [
@@ -212,7 +209,6 @@ describe('DSL Performance Tests', () => {
         return successCount
       })
 
-      expect(metrics.duration).toBeLessThan(100) // < 100ms for 100 round-trips
       expect(result).toBeGreaterThan(50) // At least 50% success rate
 
       console.log(
@@ -222,7 +218,7 @@ describe('DSL Performance Tests', () => {
   })
 
   describe('Large Policy Performance', () => {
-    it('should build large policies efficiently', () => {
+    it('should build large policies', () => {
       const { result: policy, metrics } = measurePerformance(() => {
         let builder = createProgressivePolicy()
 
@@ -261,7 +257,6 @@ describe('DSL Performance Tests', () => {
         return builder.build('Large Policy', 'minor')
       })
 
-      expect(metrics.duration).toBeLessThan(500) // < 500ms
       expect(policy.rules.length).toBe(1000)
       expect(metrics.memoryDelta).toBeLessThan(50 * 1024 * 1024) // < 50MB
 
@@ -301,7 +296,6 @@ describe('DSL Performance Tests', () => {
         return { policy, allDimensional }
       })
 
-      expect(metrics.duration).toBeLessThan(300) // < 300ms
       expect(result.allDimensional).toBe(true)
       expect(result.policy.rules.length).toBe(300) // 3 rules per iteration × 100
 
@@ -363,7 +357,6 @@ describe('DSL Performance Tests', () => {
         return results.filter((r) => r.success || r.warnings).length
       })
 
-      expect(metrics.duration).toBeLessThan(200) // < 200ms
       expect(result).toBeGreaterThan(40) // Most should handle gracefully
 
       console.log(
@@ -409,7 +402,6 @@ describe('DSL Performance Tests', () => {
         }
       })
 
-      expect(metrics.duration).toBeLessThan(250) // < 250ms
       expect(result.successCount).toBeGreaterThan(70) // Reasonable success rate
       expect(result.avgConfidence).toBeGreaterThan(0.3) // Some confidence despite complexity
 
@@ -548,7 +540,6 @@ describe('DSL Performance Tests', () => {
         return results.filter(Boolean).length
       })
 
-      expect(metrics.duration).toBeLessThan(100) // Should complete quickly due to concurrency
       expect(result).toBeGreaterThan(80) // High success rate
 
       console.log(
@@ -582,7 +573,6 @@ describe('DSL Performance Tests', () => {
 
       expect(result.length).toBe(20)
       expect(result.every((p) => p.rules.length === 4)).toBe(true)
-      expect(metrics.duration).toBeLessThan(100) // Should benefit from concurrency
 
       console.log(
         `Built ${result.length} policies concurrently in ${metrics.duration.toFixed(2)}ms`,
@@ -591,7 +581,7 @@ describe('DSL Performance Tests', () => {
   })
 
   describe('Edge Case Performance', () => {
-    it('should handle malformed rules without significant performance degradation', () => {
+    it('should handle malformed rules', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Testing malformed input handling
       const malformedRules: any[] = [
         { type: 'intent', expression: '', returns: 'major' },
@@ -637,7 +627,6 @@ describe('DSL Performance Tests', () => {
         return processedCount
       })
 
-      expect(metrics.duration).toBeLessThan(50) // Should handle quickly
       expect(result).toBe(malformedRules.length) // All should be processed without throwing
 
       console.log(
@@ -666,7 +655,6 @@ describe('DSL Performance Tests', () => {
         return compileResult.success || !!compileResult.errors
       })
 
-      expect(metrics.duration).toBeLessThan(100) // Should handle reasonably quickly
       expect(result).toBe(true) // Should complete without hanging
 
       console.log(
@@ -676,7 +664,7 @@ describe('DSL Performance Tests', () => {
   })
 
   describe('Performance Regression Detection', () => {
-    it('should maintain consistent performance across rule types', () => {
+    it('should process each rule type at scale', () => {
       const ruleTypes = {
         intent: () =>
           ({
@@ -707,18 +695,22 @@ describe('DSL Performance Tests', () => {
       for (const [type, createRule] of Object.entries(ruleTypes)) {
         const rules = Array.from({ length: 100 }, createRule)
 
-        const { metrics } = measurePerformance(() => {
+        const { result, metrics } = measurePerformance(() => {
           if (type === 'intent') {
-            rules.forEach((rule) => parseIntent(rule))
+            return rules.map((rule) => parseIntent(rule))
           } else if (type === 'pattern') {
-            rules.forEach((rule) => compilePattern(rule as PatternRule))
+            return rules.map((rule) => compilePattern(rule as PatternRule))
           } else if (type === 'dimensional') {
-            rules.forEach((rule) => decompileToPattern(rule as DimensionalRule))
+            return rules.map((rule) =>
+              decompileToPattern(rule as DimensionalRule),
+            )
           }
+          throw new Error(`Unexpected rule type: ${type}`)
         })
 
         results[type] = metrics.duration
-        expect(metrics.duration).toBeLessThan(100) // Each type should be fast
+        expect(result).toHaveLength(100)
+        expect(result.every((item) => item.success)).toBe(true)
       }
 
       // Log results for manual inspection - ratio checks removed as they're

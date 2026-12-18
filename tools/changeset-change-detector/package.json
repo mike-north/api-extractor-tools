@@ -29,6 +29,8 @@
     "targets": {
       "build": {
         "inputs": [
+          "cacheInputs",
+          "^projectInputs",
           "source",
           "tsConfig",
           "ciCacheVersion",
