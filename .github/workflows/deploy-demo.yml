@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
     paths:
-      - 'tools/demo-site/**'
-      - 'tools/change-detector-core/**'
+      - 'apps/demo-site/**'
+      - 'libs/change-detector-core/**'
       - '.github/workflows/deploy-demo.yml'
   workflow_dispatch:
 
@@ -51,7 +51,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: 'tools/demo-site/dist'
+          path: 'apps/demo-site/dist'
 
   deploy:
     environment:

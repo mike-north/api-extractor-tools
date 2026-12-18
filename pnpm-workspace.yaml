@@ -1,6 +1,6 @@
 packages:
-  - lib/*
-  - tools/*
+  - libs/*
+  - apps/*
 
 onlyBuiltDependencies:
   - esbuild

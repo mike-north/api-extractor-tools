@@ -157,7 +157,7 @@ test('policy checks reject incompatible locked and workspace packages', () => {
 
 test('semantic-release peer supports exactly the 24 line', () => {
   const peer = manifests.find(
-    (pkg) => pkg.path === 'tools/change-detector-semantic-release-plugin',
+    (pkg) => pkg.path === 'libs/change-detector-semantic-release-plugin',
   ).peerDependencies['semantic-release']
   assert.equal(peer, '^24.0.0')
 })

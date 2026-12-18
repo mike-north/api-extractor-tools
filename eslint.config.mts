@@ -4,12 +4,12 @@ import { defineConfig } from 'eslint/config'
 import { fileURLToPath } from 'node:url'
 
 // The workspace's own plugin, loaded from source so linting needs no build.
-import apiExtractorPlugin from './tools/eslint-plugin/src/index.ts'
+import apiExtractorPlugin from './libs/eslint-plugin/src/index.ts'
 import * as tsdocPlugin from 'eslint-plugin-tsdoc'
 import tseslint from 'typescript-eslint'
 
 // Violations that predate the strict rule sets are recorded per package in
-// tools/<package>/eslint-suppressions.json, so the rules apply in full to new code. After fixing
+// libs/<package>/eslint-suppressions.json, so the rules apply in full to new code. After fixing
 // suppressed violations, run `pnpm exec eslint src test --prune-suppressions` in that package;
 // lint fails while a suppression outlives its violations.
 export default defineConfig(
@@ -48,8 +48,8 @@ export default defineConfig(
   {
     // Package sources are what API Extractor reports on. Every exported declaration states its
     // release tag, so each module documents whether it is public API or internal.
-    files: ['tools/*/src/**/*.ts'],
-    ignores: ['tools/demo-site/**'],
+    files: ['libs/*/src/**/*.ts'],
+    ignores: ['apps/demo-site/**'],
     plugins: { '@api-extractor-tools': apiExtractorPlugin },
     rules: {
       '@api-extractor-tools/missing-release-tag': 'error',
@@ -72,17 +72,17 @@ export default defineConfig(
     // These modules implement the @enumType tag and name it in code spans, which valid-enum-type
     // does not skip yet.
     files: [
-      'tools/eslint-plugin/src/**/*.ts',
-      'tools/change-detector-core/src/tsdoc-utils.ts',
+      'libs/eslint-plugin/src/**/*.ts',
+      'libs/change-detector-core/src/tsdoc-utils.ts',
     ],
     rules: { '@api-extractor-tools/valid-enum-type': 'off' },
   },
   {
-    files: ['tools/extractor-lib/tests/types.test-d.ts'],
+    files: ['libs/extractor-lib/tests/types.test-d.ts'],
     languageOptions: {
       parserOptions: {
         projectService: false,
-        project: './tools/extractor-lib/tests/tsconfig.json',
+        project: './libs/extractor-lib/tests/tsconfig.json',
         tsconfigRootDir: fileURLToPath(new URL('.', import.meta.url)),
       },
     },

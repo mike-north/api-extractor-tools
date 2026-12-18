@@ -74,7 +74,7 @@ async function loadPackage({ cwd, specifier, mode, check }) {
 }
 
 for (const [folder, exports] of Object.entries(packages)) {
-  const cwd = new URL(`../tools/${folder}/`, import.meta.url)
+  const cwd = new URL(`../libs/${folder}/`, import.meta.url)
   const pkg = JSON.parse(readFileSync(new URL('package.json', cwd), 'utf8'))
   const subpaths = Object.keys(exports).filter((key) => key.startsWith('.'))
   assert.deepEqual(Object.keys(pkg.exports).sort(), subpaths.sort())
@@ -109,7 +109,7 @@ function consumer(t) {
   const scope = join(cwd, 'node_modules', '@api-extractor-tools')
   mkdirSync(scope, { recursive: true })
   for (const folder of Object.keys(packages)) {
-    const url = new URL(`../tools/${folder}`, import.meta.url)
+    const url = new URL(`../libs/${folder}`, import.meta.url)
     symlinkSync(fileURLToPath(url), join(scope, folder), 'junction')
   }
   return cwd
@@ -117,11 +117,8 @@ function consumer(t) {
 
 test('TypeScript processor builds and caches preserve the prerelease version', async (t) => {
   const root = temporaryDirectory(t)
-  const cwd = join(root, 'tools', 'input-processor-typescript')
-  const source = new URL(
-    '../tools/input-processor-typescript/',
-    import.meta.url,
-  )
+  const cwd = join(root, 'libs', 'input-processor-typescript')
+  const source = new URL('../libs/input-processor-typescript/', import.meta.url)
   const manifest = JSON.parse(
     readFileSync(new URL('package.json', source), 'utf8'),
   )
@@ -305,7 +302,7 @@ for (const mode of modes) {
     const compiler = useProvidedCompiler ? 'provided' : 'installed'
     test(`extractor-lib runs as ${mode} with ${compiler} TypeScript`, async () => {
       await loadPackage({
-        cwd: new URL('../tools/extractor-lib/', import.meta.url),
+        cwd: new URL('../libs/extractor-lib/', import.meta.url),
         specifier: '@api-extractor-tools/extractor-lib',
         mode,
         check: `

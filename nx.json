@@ -5,9 +5,9 @@
     "ciCacheVersion": ["{workspaceRoot}/ci-cache-version.txt"],
     "source": ["{projectRoot}/src/**/*"],
     "declarationNormalizer": [
-      "{workspaceRoot}/tools/declaration-file-normalizer/src/**/*",
-      "{workspaceRoot}/tools/declaration-file-normalizer/tsconfig.json",
-      "{workspaceRoot}/tools/declaration-file-normalizer/package.json"
+      "{workspaceRoot}/libs/declaration-file-normalizer/src/**/*",
+      "{workspaceRoot}/libs/declaration-file-normalizer/tsconfig.json",
+      "{workspaceRoot}/libs/declaration-file-normalizer/package.json"
     ],
     "tests": ["{projectRoot}/tests/**/*"],
     "runtimeTests": [
@@ -23,7 +23,7 @@
     // The lint configuration loads the workspace ESLint plugin from its source.
     "eslintConfig": [
       "{workspaceRoot}/eslint.config.mts",
-      "{workspaceRoot}/tools/eslint-plugin/src/**/*"
+      "{workspaceRoot}/libs/eslint-plugin/src/**/*"
     ],
     "apiExtractorConfig": [
       "{projectRoot}/api-extractor.json",

@@ -29,19 +29,19 @@ comment:
 flags:
   change-detector:
     paths:
-      - tools/change-detector/src/
+      - libs/change-detector/src/
     carryforward: true
   module-declaration-merger:
     paths:
-      - tools/module-declaration-merger/src/
+      - libs/module-declaration-merger/src/
     carryforward: true
   changeset-change-detector:
     paths:
-      - tools/changeset-change-detector/src/
+      - libs/changeset-change-detector/src/
     carryforward: true
   change-detector-semantic-release-plugin:
     paths:
-      - tools/change-detector-semantic-release-plugin/src/
+      - libs/change-detector-semantic-release-plugin/src/
     carryforward: true
 
 # Ignore patterns

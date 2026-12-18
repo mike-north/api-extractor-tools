@@ -19,7 +19,7 @@
   "include": [
     "eslint.config.mts",
     "**/vitest.config.mts",
-    "tools/**/src/**/*.ts",
-    "tools/**/tests/**/*.ts"
+    "libs/**/src/**/*.ts",
+    "libs/**/tests/**/*.ts"
   ]
 }

@@ -355,7 +355,7 @@ for (const [script, command, exitCode] of [
     put(root, 'package.json', readFileSync(join(workspace, 'package.json')))
     put(
       root,
-      'tools/changeset-change-detector/dist/cli.js',
+      'libs/changeset-change-detector/dist/cli.js',
       `console.log(JSON.stringify(process.argv.slice(2)))\nprocess.exitCode = ${exitCode}\n`,
     )
 
@@ -394,7 +394,7 @@ test('changing the isolated runtime fixture invalidates cached package tests', (
   put(root, 'package.json', JSON.stringify({ name: 'runtime-cache-fixture' }))
   put(
     root,
-    'tools/example/package.json',
+    'libs/example/package.json',
     JSON.stringify({
       name: 'example',
       scripts: { test: 'node ../../scripts/runtime-package-fixture.mjs' },
@@ -428,7 +428,7 @@ test('changing the isolated runtime fixture invalidates cached package tests', (
     stdio: ['ignore', 'pipe', 'pipe'],
   }
   const helper = 'scripts/runtime-package-fixture.mjs'
-  const marker = join(root, 'tools/example/marker.txt')
+  const marker = join(root, 'libs/example/marker.txt')
   put(
     root,
     helper,
@@ -496,7 +496,7 @@ test('workspace clean removes untracked generator output and keeps tracked and h
 
 test('API artifact generation preserves a stale baseline for the strict check', (t) => {
   const root = fixture(t)
-  const project = join(root, 'tools/example')
+  const project = join(root, 'libs/example')
   const config = 'api-extractor-base.json'
   put(root, config, readFileSync(join(workspace, config)))
   put(
@@ -533,12 +533,12 @@ test('API artifact generation preserves a stale baseline for the strict check', 
   const reportPath = put(root, 'api-reports/example.api.md', baseline)
   const normalizerModules = join(
     workspace,
-    'tools/declaration-file-normalizer/node_modules',
+    'libs/declaration-file-normalizer/node_modules',
   )
   symlinkSync(normalizerModules, join(project, 'node_modules'), 'dir')
   const packageJson = JSON.parse(
     readFileSync(
-      join(workspace, 'tools/declaration-file-normalizer/package.json'),
+      join(workspace, 'libs/declaration-file-normalizer/package.json'),
       'utf8',
     ),
   )
@@ -596,7 +596,7 @@ test('API artifact generation preserves a stale baseline for the strict check', 
 
 test('demo builds invalidate the cache when Vite inputs change', (t) => {
   const root = nxFixture(t)
-  const projectPath = 'tools/demo-site'
+  const projectPath = 'apps/demo-site'
   const project = join(root, projectPath)
   const manifest = JSON.parse(
     readFileSync(copy(root, `${projectPath}/package.json`), 'utf8'),
@@ -690,9 +690,9 @@ document.body.dataset.mode = import.meta.env.PROD ? 'production' : 'development'
 
 test('standalone type assertions detect changes to a workspace dependency on a warm cache', (t) => {
   const root = nxFixture(t)
-  const dependency = join(root, 'tools/dependency')
-  const consumer = join(root, 'tools/consumer')
-  const tsdModules = join(workspace, 'tools/extractor-lib/node_modules')
+  const dependency = join(root, 'libs/dependency')
+  const consumer = join(root, 'libs/consumer')
+  const tsdModules = join(workspace, 'libs/extractor-lib/node_modules')
   for (const [project, name] of [
     [dependency, 'dependency'],
     [consumer, 'consumer'],
@@ -764,13 +764,13 @@ test('standalone type assertions detect changes to a workspace dependency on a w
 
 test('a warm API report check preserves the declared package types', (t) => {
   const root = nxFixture(t)
-  const project = join(root, 'tools/example')
+  const project = join(root, 'libs/example')
   copy(root, 'scripts/run-api-extractor.mjs')
   copy(root, 'api-extractor-base.json')
   mkdirSync(join(root, 'api-reports'))
   const { scripts } = JSON.parse(
     readFileSync(
-      join(workspace, 'tools/module-declaration-merger/package.json'),
+      join(workspace, 'libs/module-declaration-merger/package.json'),
       'utf8',
     ),
   )
@@ -823,7 +823,7 @@ export interface Preview { draft: boolean }
     }),
   )
   symlinkSync(
-    join(workspace, 'tools/module-declaration-merger/node_modules'),
+    join(workspace, 'libs/module-declaration-merger/node_modules'),
     join(project, 'node_modules'),
     'dir',
   )
@@ -891,7 +891,7 @@ test('the required CI build lane runs standalone type assertions', () => {
 })
 
 test('extractor-lib typechecks its compiler tests and package type assertions', () => {
-  const tests = join(workspace, 'tools/extractor-lib/tests')
+  const tests = join(workspace, 'libs/extractor-lib/tests')
   const config = ts.readConfigFile(
     join(tests, 'tsconfig.json'),
     ts.sys.readFile,
@@ -912,8 +912,8 @@ test('extractor-lib typechecks its compiler tests and package type assertions', 
 
 test('a warm declaration build reruns when the normalizer changes', (t) => {
   const root = fixture(t)
-  const normalizer = 'tools/declaration-file-normalizer'
-  const merger = 'tools/module-declaration-merger'
+  const normalizer = 'libs/declaration-file-normalizer'
+  const merger = 'libs/module-declaration-merger'
   const readWorkspace = (path) => readFileSync(join(workspace, path), 'utf8')
   const normalizerName = JSON.parse(
     readWorkspace(`${normalizer}/package.json`),
@@ -926,7 +926,7 @@ test('a warm declaration build reruns when the normalizer changes', (t) => {
     'package.json',
     JSON.stringify({ name: 'workspace', private: true }),
   )
-  put(root, 'pnpm-workspace.yaml', "packages: ['tools/*']\n")
+  put(root, 'pnpm-workspace.yaml', "packages: ['libs/*']\n")
   put(
     root,
     `${normalizer}/package.json`,
@@ -1005,7 +1005,7 @@ test('warm plugin builds restore the version from the package manifest', (t) => 
   )
 
   const sources = packages.map((name) => {
-    const path = `tools/${name}`
+    const path = `libs/${name}`
     const original = JSON.parse(
       readFileSync(join(workspace, path, 'package.json'), 'utf8'),
     )

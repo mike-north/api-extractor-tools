@@ -7,7 +7,8 @@ function eslintByPackage(files) {
   const groups = new Map()
   for (const file of files) {
     const [top, name] = relative(process.cwd(), file).split(sep)
-    const dir = top === 'tools' && name ? `tools/${name}` : '.'
+    const dir =
+      (top === 'libs' || top === 'apps') && name ? `${top}/${name}` : '.'
     groups.set(dir, [...(groups.get(dir) ?? []), file])
   }
   return Array.from(

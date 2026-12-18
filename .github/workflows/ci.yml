@@ -133,11 +133,11 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: |
-            tools/change-detector/coverage/coverage-final.json,
-            tools/change-detector-core/coverage/coverage-final.json,
-            tools/module-declaration-merger/coverage/coverage-final.json,
-            tools/changeset-change-detector/coverage/coverage-final.json,
-            tools/change-detector-semantic-release-plugin/coverage/coverage-final.json
+            libs/change-detector/coverage/coverage-final.json,
+            libs/change-detector-core/coverage/coverage-final.json,
+            libs/module-declaration-merger/coverage/coverage-final.json,
+            libs/changeset-change-detector/coverage/coverage-final.json,
+            libs/change-detector-semantic-release-plugin/coverage/coverage-final.json
           flags: change-detector,change-detector-core,module-declaration-merger,changeset-change-detector,change-detector-semantic-release-plugin
           fail_ci_if_error: false
           verbose: true

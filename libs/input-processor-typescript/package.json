@@ -1,0 +1,79 @@
+{
+  "name": "@api-extractor-tools/input-processor-typescript",
+  "version": "0.1.1",
+  "description": "TypeScript input processor plugin for change-detector",
+  "type": "module",
+  "main": "dist/cjs/index.js",
+  "module": "dist/esm/index.js",
+  "types": "dist/esm/index.d.ts",
+  "scripts": {
+    "clean": "rm -rf dist && node ../../scripts/clean-api-scratch.mjs input-processor-typescript",
+    "build": "pnpm build:esm && pnpm build:cjs",
+    "build:esm": "node scripts/inject-version.mjs && tsc -p tsconfig.esm.json",
+    "build:cjs": "node scripts/inject-version.mjs && tsc -p tsconfig.cjs.json && node ../../scripts/mark-commonjs.mjs",
+    "test": "vitest run && pnpm test:types",
+    "test:types": "tsd --files 'tests/**/*.test-d.ts'",
+    "test:coverage": "vitest run --coverage",
+    "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
+    "check:eslint": "eslint src tests",
+    "check:typecheck-tests": "tsc -p tests/tsconfig.json",
+    "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
+    "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
+    "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
+  },
+  "keywords": [
+    "typescript",
+    "api",
+    "change-detection",
+    "plugin",
+    "change-detector:plugin",
+    "change-detector:input-processor-plugin"
+  ],
+  "author": "",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "libs/input-processor-typescript"
+  },
+  "packageManager": "pnpm@10.24.0",
+  "dependencies": {
+    "@api-extractor-tools/change-detector-core": "workspace:*",
+    "typescript": "5.8.3"
+  },
+  "devDependencies": {
+    "@microsoft/api-extractor": "^7.55.2",
+    "@types/node": "^24.10.2",
+    "@vitest/coverage-v8": "^4.0.15",
+    "tsd": "^0.33.0",
+    "vitest": "^4.0.15"
+  },
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "nx": {
+    "targets": {
+      "build": {
+        "outputs": [
+          "{projectRoot}/dist",
+          "{projectRoot}/src/version.ts"
+        ]
+      }
+    }
+  },
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26"
+  }
+}
