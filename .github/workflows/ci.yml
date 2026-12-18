@@ -20,22 +20,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup
+        uses: mike-north/actions/setup-ts-monorepo@edbab487f31738a75303826a0cd0840aa75963da # claude/project-thread-qgi7b4 (until a release is tagged)
         with:
-          node-version: "24"
-          cache: "pnpm"
+          node-version: '24'
           cache-dependency-path: |
             pnpm-lock.yaml
             ci-cache-version.txt
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}
 
       # This lane can run on a fresh checkout without waiting for package builds.
       - name: Check workspace
@@ -60,13 +54,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Detect changed files
         id: changed-files
-        uses: tj-actions/changed-files@v45
+        uses: tj-actions/changed-files@a284dc1814e3fd07f2e34267fc8f81227ed29fb8 # v45.0.9
         with:
           files_yaml: |
             markdown:
@@ -75,26 +69,19 @@ jobs:
               - '**'
               - '!**/*.md'
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup
+        uses: mike-north/actions/setup-ts-monorepo@edbab487f31738a75303826a0cd0840aa75963da # claude/project-thread-qgi7b4 (until a release is tagged)
         with:
-          node-version: "24"
-          cache: "pnpm"
+          node-version: '24'
           cache-dependency-path: |
             pnpm-lock.yaml
             ci-cache-version.txt
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}
 
       - name: Build declaration-file-normalizer first
         run: pnpm --filter @api-extractor-tools/declaration-file-normalizer build
 
-      # Nx's local task cache is machine-specific. Sharing results across runners
-      # requires a remote cache backend.
+      # The setup action restores Nx task results and workspace data together.
       - name: Build
         run: pnpm build
 
@@ -129,7 +116,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: steps.changed-files.outputs.non_markdown_any_changed == 'true'
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: |
@@ -147,19 +134,17 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup
+        uses: mike-north/actions/setup-ts-monorepo@edbab487f31738a75303826a0cd0840aa75963da # claude/project-thread-qgi7b4 (until a release is tagged)
         with:
-          node-version: "22.13.0"
-          cache: "pnpm"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --engine-strict
+          node-version: '22.13.0'
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            ci-cache-version.txt
+          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}
+          install-args: --engine-strict
 
       - name: Build packages
         run: pnpm build
@@ -189,7 +174,7 @@ jobs:
 
       - name: Check ESLint artifact availability
         id: artifact
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           ARTIFACT_ID: ${{ needs.build-checks.outputs.eslint-artifact-id }}
         with:

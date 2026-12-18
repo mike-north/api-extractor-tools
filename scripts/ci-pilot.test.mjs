@@ -49,8 +49,8 @@ test('the CI contract rejects unsafe workflow mutations', () => {
       '      - name: Checkout\n        Continue-On-Error: false',
     ),
     source.replace(
-      '      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --engine-strict',
-      '      - uses: actions/setup-node@v4\n        with:\n          node-version: "24"\n      - name: Install dependencies\n        run: pnpm install --frozen-lockfile --engine-strict',
+      '      - name: Build packages',
+      '      - uses: actions/setup-node@v4\n        with:\n          node-version: "24"\n      - name: Build packages',
     ),
     source.replace(
       '      - name: Build packages',
@@ -72,6 +72,11 @@ test('the CI contract rejects unsafe workflow mutations', () => {
     source.replace(
       '        run: pnpm test:workspace',
       '        run: echo skipped',
+    ),
+    source.replace('          install-args: --engine-strict\n', ''),
+    source.replace(
+      "          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}\n",
+      '',
     ),
   ]
   for (const mutated of mutations) {
@@ -108,26 +113,55 @@ function checkCiContract(ci) {
     source.steps.map((step) => step.name),
     [
       'Checkout',
-      'Install pnpm',
-      'Setup Node.js',
-      'Install dependencies',
+      'Setup',
       'Check workspace',
       'Test workspace scripts',
       'Block unapproved major releases',
     ],
   )
   assert.deepEqual(
-    source.steps.slice(3).map((step) => step.run),
+    source.steps.slice(2).map((step) => step.run),
     [
-      'pnpm install --frozen-lockfile',
       'pnpm check:workspace',
       'pnpm test:workspace',
       'pnpm check:major-releases',
     ],
   )
   assert.match(source.steps[0].uses, /^actions\/checkout@/)
-  assert.match(source.steps[1].uses, /^pnpm\/action-setup@/)
-  assert.match(source.steps[2].uses, /^actions\/setup-node@/)
+  const setup = (job, version, args) => {
+    const step = job.steps.find((item) => item.name === 'Setup')
+    assert.match(
+      step.uses,
+      /^mike-north\/actions\/setup-ts-monorepo@[0-9a-f]{40}$/,
+    )
+    assert.deepEqual(step.with, {
+      'node-version': version,
+      'cache-dependency-path': 'pnpm-lock.yaml\nci-cache-version.txt\n',
+      'cache-key-prefix': "${{ hashFiles('ci-cache-version.txt') }}",
+      ...(args ? { 'install-args': args } : {}),
+    })
+  }
+  setup(source, '24')
+  const build = ci.jobs['build-checks']
+  assert.deepEqual(
+    build.steps.map((item) => item.name),
+    [
+      'Checkout',
+      'Detect changed files',
+      'Setup',
+      'Build declaration-file-normalizer first',
+      'Build',
+      'Test Node package entry points',
+      'Run ESLint and generate SARIF',
+      'Preserve ESLint report for Code Scanning',
+      'Check built packages',
+      'Test package type assertions',
+      'Test with coverage',
+      'Upload coverage to Codecov',
+    ],
+  )
+  setup(build, '24')
+  setup(lane, '22.13.0', '--engine-strict')
   for (const step of source.steps)
     assert.ok(
       Object.keys(step).every((key) =>
@@ -135,12 +169,6 @@ function checkCiContract(ci) {
       ),
     )
   assert.equal(source.steps[0].with, undefined)
-  assert.equal(source.steps[1].with, undefined)
-  assert.deepEqual(Object.keys(source.steps[2].with).sort(), [
-    'cache',
-    'cache-dependency-path',
-    'node-version',
-  ])
   assert.equal(lane.if, undefined)
   for (const step of lane.steps) assert.equal(step.if, undefined)
   // The lane has a closed set of actions and commands: arbitrary steps could
@@ -149,31 +177,19 @@ function checkCiContract(ci) {
     lane.steps.map((step) => step.name),
     [
       'Checkout',
-      'Install pnpm',
-      'Setup Node.js',
-      'Install dependencies',
+      'Setup',
       'Build packages',
       'Test package runtimes',
       'Test package entry points',
     ],
   )
   assert.match(lane.steps[0].uses, /^actions\/checkout@/)
-  assert.match(lane.steps[1].uses, /^pnpm\/action-setup@/)
-  assert.match(lane.steps[2].uses, /^actions\/setup-node@/)
-  assert.equal(String(lane.steps[2].with?.['node-version']), '22.13.0')
   for (const step of lane.steps) {
     const allowed = step.uses ? ['name', 'uses', 'with'] : ['name', 'run']
     assert.ok(Object.keys(step).every((key) => allowed.includes(key)))
   }
-  assert.deepEqual(Object.keys(lane.steps[2].with).sort(), [
-    'cache',
-    'node-version',
-  ])
-  assert.equal(lane.steps[2].with.cache, 'pnpm')
   assert.equal(lane.steps[0].with, undefined)
-  assert.equal(lane.steps[1].with, undefined)
   for (const [name, command] of [
-    ['Install dependencies', 'pnpm install --frozen-lockfile --engine-strict'],
     ['Build packages', 'pnpm build'],
     [
       'Test package runtimes',
@@ -967,16 +983,21 @@ test('a warm declaration build reruns when the normalizer changes', (t) => {
       cwd: root,
       env: {
         ...process.env,
+        NX_CACHE_DIRECTORY: join(root, '.nx/cache'),
         NX_DAEMON: 'false',
         NX_DISABLE_NX_CACHE: 'false',
         NX_ISOLATE_PLUGINS: 'false',
         NX_SKIP_NX_CACHE: 'false',
         NX_TUI: 'false',
+        NX_WORKSPACE_DATA_DIRECTORY: join(root, '.nx/workspace-data'),
       },
     })
 
   put(root, input, 'before')
   build()
+  // Fixture state must remain separate from any cache inherited from CI.
+  assert.equal(existsSync(join(root, '.nx/cache')), true)
+  assert.equal(existsSync(join(root, '.nx/workspace-data')), true)
   assert.equal(readFileSync(output, 'utf8'), 'before')
 
   put(root, input, 'after')
