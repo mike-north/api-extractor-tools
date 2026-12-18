@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup
-        uses: mike-north/actions/setup-ts-monorepo@edbab487f31738a75303826a0cd0840aa75963da # claude/project-thread-qgi7b4 (until a release is tagged)
+        uses: mike-north/actions/setup-ts-monorepo@155ac7830283be43958f8911823de0cbbbb03073 # claude/project-thread-qgi7b4 (until a release is tagged)
         with:
           node-version: '24'
           cache-dependency-path: |
@@ -70,7 +70,7 @@ jobs:
               - '!**/*.md'
 
       - name: Setup
-        uses: mike-north/actions/setup-ts-monorepo@edbab487f31738a75303826a0cd0840aa75963da # claude/project-thread-qgi7b4 (until a release is tagged)
+        uses: mike-north/actions/setup-ts-monorepo@155ac7830283be43958f8911823de0cbbbb03073 # claude/project-thread-qgi7b4 (until a release is tagged)
         with:
           node-version: '24'
           cache-dependency-path: |
@@ -136,10 +136,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # .node-version is the supported minimum Node version.
       - name: Setup
-        uses: mike-north/actions/setup-ts-monorepo@edbab487f31738a75303826a0cd0840aa75963da # claude/project-thread-qgi7b4 (until a release is tagged)
+        uses: mike-north/actions/setup-ts-monorepo@155ac7830283be43958f8911823de0cbbbb03073 # claude/project-thread-qgi7b4 (until a release is tagged)
         with:
-          node-version: '22.13.0'
           cache-dependency-path: |
             pnpm-lock.yaml
             ci-cache-version.txt

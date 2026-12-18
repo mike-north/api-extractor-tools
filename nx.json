@@ -3,7 +3,7 @@
   "namedInputs": {
     // Include project files and shared tooling used by builds and checks. Nx
     // excludes ignored outputs, so restoring artifacts does not change inputs.
-    "projectInputs": ["{projectRoot}/**/*"],
+    "projectInputs": ["{projectRoot}/**/*", "!{projectRoot}/src/version.ts"],
     "cacheInputs": [
       "projectInputs",
       "{workspaceRoot}/*.json",
@@ -13,14 +13,15 @@
       "{workspaceRoot}/*.mts",
       "{workspaceRoot}/README.md",
       "{workspaceRoot}/scripts/**/*",
-      "{workspaceRoot}/tools/change-detector-core/README.md",
       { "runtime": "node --version" }
     ],
     // Bump this epoch to retire previous Nx results for every cacheable target.
     "ciCacheVersion": ["{workspaceRoot}/ci-cache-version.txt"],
-    "source": ["{projectRoot}/src/**/*"],
+    // Package manifests and generator scripts determine generated versions.
+    "source": ["{projectRoot}/src/**/*", "!{projectRoot}/src/version.ts"],
     "declarationNormalizer": [
       "{workspaceRoot}/tools/declaration-file-normalizer/src/**/*",
+      "!{workspaceRoot}/**/src/version.ts",
       "{workspaceRoot}/tools/declaration-file-normalizer/tsconfig.json",
       "{workspaceRoot}/tools/declaration-file-normalizer/package.json"
     ],
@@ -38,7 +39,8 @@
     // The lint configuration loads the workspace ESLint plugin from its source.
     "eslintConfig": [
       "{workspaceRoot}/eslint.config.mts",
-      "{workspaceRoot}/tools/eslint-plugin/**/*"
+      "{workspaceRoot}/tools/eslint-plugin/**/*",
+      "!{workspaceRoot}/**/src/version.ts"
     ],
     "apiExtractorConfig": [
       "{projectRoot}/api-extractor.json",

@@ -29,15 +29,13 @@
       "test": {
         "inputs": [
           "readmeTestInputs",
-          "^projectInputs",
-          "^default"
+          "^projectInputs"
         ]
       },
       "test:coverage": {
         "inputs": [
           "readmeTestInputs",
-          "^projectInputs",
-          "^default"
+          "^projectInputs"
         ]
       },
       "build": {
@@ -47,7 +45,6 @@
           "source",
           "tsConfig",
           "ciCacheVersion",
-          "^default",
           "{projectRoot}/public/**/*",
           "{projectRoot}/index.html",
           "{projectRoot}/build-id.mjs",

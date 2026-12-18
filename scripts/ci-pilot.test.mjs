@@ -16,18 +16,30 @@ import { delimiter, dirname, join, normalize } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
+import semver from 'semver'
 import ts from 'typescript'
 import { parse } from 'yaml'
 
 // Use the real tool versions while keeping every generated file in the fixture.
 const workspace = fileURLToPath(new URL('../', import.meta.url))
+const nodeVersion = readFileSync(
+  join(workspace, '.node-version'),
+  'utf8',
+).trim()
+const nodeRange = JSON.parse(
+  readFileSync(join(workspace, 'package.json'), 'utf8'),
+).engines.node
 
 test('the CI contract rejects unsafe workflow mutations', () => {
   const source = readFileSync(
     join(workspace, '.github/workflows/ci.yml'),
     'utf8',
   )
-  checkCiContract(parse(source))
+  checkCiContract(parse(source), nodeVersion, nodeRange)
+  const changedVersion = semver.inc(nodeVersion, 'patch')
+  assert.ok(changedVersion)
+  assert.notEqual(changedVersion, nodeVersion)
+  assert.throws(() => checkCiContract(parse(source), changedVersion, nodeRange))
   const mutations = [
     source.replace(
       '      - name: Require CI lanes to succeed',
@@ -76,6 +88,10 @@ test('the CI contract rejects unsafe workflow mutations', () => {
     ),
     source.replace('          install-args: --engine-strict\n', ''),
     source.replace(
+      '          install-args: --engine-strict\n',
+      "          node-version: '99.0.0'\n          install-args: --engine-strict\n",
+    ),
+    source.replace(
       "          cache-key-prefix: ${{ hashFiles('ci-cache-version.txt') }}\n",
       '',
     ),
@@ -90,12 +106,13 @@ test('the CI contract rejects unsafe workflow mutations', () => {
   ]
   for (const mutated of mutations) {
     assert.notEqual(mutated, source)
-    assert.throws(() => checkCiContract(parse(mutated)))
+    assert.throws(() => checkCiContract(parse(mutated), nodeVersion, nodeRange))
   }
 })
 
 // The required job must faithfully report every lane and never skip runtime steps.
-function checkCiContract(ci) {
+function checkCiContract(ci, versionFile, enginesRange) {
+  assert.equal(versionFile, semver.minVersion(enginesRange)?.version)
   const lane = ci.jobs['node-22-runtime']
   const gate = ci.jobs['build-and-test']
   assert.ok(lane && gate)
@@ -144,7 +161,7 @@ function checkCiContract(ci) {
       /^mike-north\/actions\/setup-ts-monorepo@[0-9a-f]{40}$/,
     )
     assert.deepEqual(step.with, {
-      'node-version': version,
+      ...(version ? { 'node-version': version } : {}),
       'cache-dependency-path': 'pnpm-lock.yaml\nci-cache-version.txt\n',
       'cache-key-prefix': "${{ hashFiles('ci-cache-version.txt') }}",
       ...(args ? { 'install-args': args } : {}),
@@ -252,7 +269,7 @@ function checkCiContract(ci) {
     fail_ci_if_error: false,
     verbose: true,
   })
-  setup(lane, '22.13.0', '--engine-strict')
+  setup(lane, undefined, '--engine-strict')
   for (const step of source.steps)
     assert.ok(
       Object.keys(step).every((key) =>
@@ -366,6 +383,8 @@ function checkCiContract(ci) {
 test('the required CI check includes the supported Node runtime lane', () => {
   checkCiContract(
     parse(readFileSync(join(workspace, '.github/workflows/ci.yml'), 'utf8')),
+    nodeVersion,
+    nodeRange,
   )
 })
 
@@ -1141,6 +1160,55 @@ test('a cached consumer test reruns when its workspace dependency changes', (t) 
   assert.throws(() => runNx(root, 'consumer:test'), { status: 1 })
 })
 
+test('README changes invalidate tests that consume a relocated dependency', (t) => {
+  const root = nxFixture(t)
+  const dependency = '@api-extractor-tools/change-detector-core'
+  put(
+    root,
+    'tools/relocated-core/package.json',
+    JSON.stringify({ name: dependency, version: '1.0.0' }),
+  )
+  const readme = put(root, 'tools/relocated-core/README.md', 'valid')
+  const demoNx = JSON.parse(
+    readFileSync(join(workspace, 'tools/demo-site/package.json'), 'utf8'),
+  ).nx
+  for (const [name, nx] of [
+    ['cli-consumer', undefined],
+    ['demo-consumer', demoNx],
+  ]) {
+    put(
+      root,
+      `tools/${name}/package.json`,
+      JSON.stringify({
+        name,
+        version: '1.0.0',
+        dependencies: { [dependency]: 'workspace:*' },
+        scripts: {
+          test: 'node verify.cjs',
+          'test:coverage': 'node verify.cjs',
+        },
+        ...(nx ? { nx } : {}),
+      }),
+    )
+    put(
+      root,
+      `tools/${name}/verify.cjs`,
+      "if (require('fs').readFileSync('../relocated-core/README.md', 'utf8') !== 'valid') process.exit(42)\n",
+    )
+    for (const target of ['test', 'test:coverage']) {
+      runNx(root, `${name}:${target}`)
+      assert.match(
+        stripVTControlCharacters(runNx(root, `${name}:${target}`)),
+        /Nx read the output from the cache/,
+      )
+    }
+  }
+  writeFileSync(readme, 'invalid')
+  for (const name of ['cli-consumer', 'demo-consumer'])
+    for (const target of ['test', 'test:coverage'])
+      assert.throws(() => runNx(root, `${name}:${target}`), { status: 1 })
+})
+
 test('a cached test reruns when the Node runtime version changes', (t) => {
   const root = nxFixture(t)
   put(
@@ -1175,6 +1243,70 @@ test('a cached test reruns when the Node runtime version changes', (t) => {
     ),
     /Nx read the output from the cache/,
   )
+})
+
+test('generated version files do not spoil warm build and test results', (t) => {
+  const root = nxFixture(t)
+  const manifest = (version) =>
+    JSON.stringify({
+      name: 'dependency',
+      version,
+      scripts: { build: 'node build.cjs' },
+    })
+  const packagePath = put(
+    root,
+    'tools/dependency/package.json',
+    manifest('1.0.0'),
+  )
+  const generator = put(
+    root,
+    'tools/dependency/build.cjs',
+    `const fs = require('fs');
+const version = require('./package.json').version;
+fs.writeFileSync('src/version.ts', version);
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/version.txt', version);
+`,
+  )
+  const versionFile = put(root, 'tools/dependency/src/version.ts', 'stale')
+  put(
+    root,
+    'tools/consumer/package.json',
+    JSON.stringify({
+      name: 'consumer',
+      version: '1.0.0',
+      dependencies: { dependency: 'workspace:*' },
+      scripts: { build: 'node build.cjs', test: 'node test.cjs' },
+    }),
+  )
+  put(
+    root,
+    'tools/consumer/build.cjs',
+    "const fs = require('fs'); fs.mkdirSync('dist', {recursive:true}); fs.copyFileSync('../dependency/dist/version.txt', 'dist/version.txt')\n",
+  )
+  put(
+    root,
+    'tools/consumer/test.cjs',
+    "const fs = require('fs'); if (fs.readFileSync('dist/version.txt', 'utf8') !== require('../dependency/package.json').version) process.exit(1)\n",
+  )
+  execFileSync('git', ['add', '--all'], { cwd: root })
+  runNx(root, 'consumer:test')
+  assert.equal(readFileSync(versionFile, 'utf8'), '1.0.0')
+  const warm = stripVTControlCharacters(runNx(root, 'consumer:test'))
+  assert.match(
+    warm,
+    /cache instead of running the command for 3 out of 3 tasks/,
+  )
+  writeFileSync(packagePath, manifest('1.0.1'))
+  const changed = stripVTControlCharacters(runNx(root, 'consumer:test'))
+  assert.doesNotMatch(changed, /Nx read the output from the cache/)
+  assert.equal(readFileSync(versionFile, 'utf8'), '1.0.1')
+  writeFileSync(
+    generator,
+    `${readFileSync(generator, 'utf8')}\n// Generator change\n`,
+  )
+  const generatorChange = stripVTControlCharacters(runNx(root, 'consumer:test'))
+  assert.doesNotMatch(generatorChange, /Nx read the output from the cache/)
 })
 
 test('warm plugin builds restore the version from the package manifest', (t) => {
