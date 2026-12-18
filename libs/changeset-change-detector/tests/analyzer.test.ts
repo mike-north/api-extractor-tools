@@ -98,7 +98,7 @@ describe('discoverPackages', () => {
   it('discovers packages in a pnpm workspace', async () => {
     project.files = {
       'pnpm-workspace.yaml': `packages:
-  - libs/*
+  - tools/*
 `,
       tools: {
         'pkg-a': {
@@ -133,7 +133,7 @@ describe('discoverPackages', () => {
     expect(pkgA).toBeDefined()
     expect(pkgA?.version).toBe('1.0.0')
     expect(pkgA?.declarationFile).toBe(
-      path.join(project.baseDir, 'libs/pkg-a/dist/index.d.ts'),
+      path.join(project.baseDir, 'tools/pkg-a/dist/index.d.ts'),
     )
 
     const pkgB = packages.find((p) => p.name === '@test/pkg-b')
@@ -144,7 +144,7 @@ describe('discoverPackages', () => {
   it('handles packages without declaration files', async () => {
     project.files = {
       'pnpm-workspace.yaml': `packages:
-  - libs/*
+  - tools/*
 `,
       tools: {
         'pkg-a': {

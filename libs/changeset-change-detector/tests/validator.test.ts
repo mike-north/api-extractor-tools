@@ -22,7 +22,7 @@ describe('validateChangesets', () => {
     const project = new Project('test-workspace')
     try {
       project.files = {
-        'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+        'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
         tools: {
           'pkg-a': {
             'package.json': JSON.stringify({
@@ -53,7 +53,7 @@ describe('validateChangesets', () => {
         'baseline',
       )
       fs.writeFileSync(
-        path.join(project.baseDir, 'libs/pkg-a/index.d.ts'),
+        path.join(project.baseDir, 'tools/pkg-a/index.d.ts'),
         'export declare const foo: ;',
       )
 
@@ -70,7 +70,7 @@ describe('validateChangesets', () => {
         packageName: '@test/pkg-a',
       })
       expect(result.issues[0]?.message).toContain(
-        `${path.join(project.baseDir, 'libs/pkg-a/index.d.ts')}: Parse error:`,
+        `${path.join(project.baseDir, 'tools/pkg-a/index.d.ts')}: Parse error:`,
       )
     } finally {
       project.dispose()

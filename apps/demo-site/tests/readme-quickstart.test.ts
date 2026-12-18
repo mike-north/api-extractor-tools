@@ -18,7 +18,7 @@ import { expect, test, vi } from 'vitest'
 
 test('the core README browser example runs in a Vite production bundle', async () => {
   const readme = readFileSync(
-    new URL('../../change-detector-core/README.md', import.meta.url),
+    new URL('../../../libs/change-detector-core/README.md', import.meta.url),
     'utf8',
   )
   const browser = readme.split(/^## Browser Usage\r?\n/m)[1]?.split(/^## /m)[0]

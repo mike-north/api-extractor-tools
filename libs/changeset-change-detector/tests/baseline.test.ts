@@ -49,7 +49,7 @@ describe('release baselines', () => {
 
   it('reports a missing historical declaration for an existing package', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       '.gitignore': 'dist/\n',
       tools: {
         first: {
@@ -73,7 +73,7 @@ describe('release baselines', () => {
 
   it('reports an invalid baseline ref as an analysis error', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       tools: {
         first: {
           'package.json': JSON.stringify({
@@ -102,7 +102,7 @@ describe('release baselines', () => {
     await project.write()
     git('init', '-b', 'main')
     commit()
-    const cwd = path.join(project.baseDir, 'libs/first')
+    const cwd = path.join(project.baseDir, 'tools/first')
 
     expect(getFileAtRef(path.join(cwd, 'index.d.ts'), 'HEAD', cwd)).toBe(
       initialDeclaration,
@@ -158,7 +158,7 @@ describe('release baselines', () => {
 
   it('uses each package release tag and honors a shared explicit baseline', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       tools: {
         first: {
           'package.json': JSON.stringify({
@@ -181,7 +181,7 @@ describe('release baselines', () => {
     commit()
     git('tag', 'first@1.0.0')
     fs.writeFileSync(
-      path.join(project.baseDir, 'libs/second/index.d.ts'),
+      path.join(project.baseDir, 'tools/second/index.d.ts'),
       'export {};',
     )
     commit()
@@ -201,7 +201,7 @@ describe('release baselines', () => {
 
   it('reads the declaration path recorded by the baseline manifest', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       tools: {
         first: {
           'package.json': JSON.stringify({
@@ -215,7 +215,7 @@ describe('release baselines', () => {
     await project.write()
     git('init', '-b', 'main')
     commit()
-    const pkgDir = path.join(project.baseDir, 'libs/first')
+    const pkgDir = path.join(project.baseDir, 'tools/first')
     fs.writeFileSync(
       path.join(pkgDir, 'package.json'),
       JSON.stringify({ name: 'first', types: 'current.d.ts' }),
@@ -230,7 +230,7 @@ describe('release baselines', () => {
 
   it('looks up a relocated package by its historical name', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       tools: {
         first: {
           'package.json': JSON.stringify({
@@ -252,13 +252,13 @@ describe('release baselines', () => {
     git('init', '-b', 'main')
     commit()
     git('tag', 'first@1.0.0')
-    fs.rmSync(path.join(project.baseDir, 'libs/occupied'), { recursive: true })
+    fs.rmSync(path.join(project.baseDir, 'tools/occupied'), { recursive: true })
     fs.renameSync(
-      path.join(project.baseDir, 'libs/first'),
-      path.join(project.baseDir, 'libs/occupied'),
+      path.join(project.baseDir, 'tools/first'),
+      path.join(project.baseDir, 'tools/occupied'),
     )
     fs.writeFileSync(
-      path.join(project.baseDir, 'libs/occupied/index.d.ts'),
+      path.join(project.baseDir, 'tools/occupied/index.d.ts'),
       'export {};',
     )
 
@@ -275,7 +275,7 @@ describe('release baselines', () => {
     async (extension, declarationExtension) => {
       const declaration = `index.d.${declarationExtension}`
       project.files = {
-        'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+        'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
         tools: {
           first: {
             'package.json': JSON.stringify({
@@ -291,14 +291,14 @@ describe('release baselines', () => {
       git('init', '-b', 'main')
       commit()
       fs.writeFileSync(
-        path.join(project.baseDir, 'libs/first', declaration),
+        path.join(project.baseDir, 'tools/first', declaration),
         'export {};',
       )
 
       const result = analyzeWorkspace({ cwd: project.baseDir, baseRef: 'HEAD' })
       expect(result.packagesWithErrors).toEqual([])
       expect(result.packages[0]?.package.declarationFile).toBe(
-        path.join(project.baseDir, 'libs/first', declaration),
+        path.join(project.baseDir, 'tools/first', declaration),
       )
       expect(result.packagesWithChanges[0]?.recommendedBump).toBe('major')
     },
@@ -306,7 +306,7 @@ describe('release baselines', () => {
 
   it('rejects a corrupt historical declaration during strict validation and generation', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       '.changeset': { 'README.md': 'Changesets' },
       tools: {
         first: {
@@ -322,7 +322,7 @@ describe('release baselines', () => {
     git('init', '-b', 'main')
     commit()
     fs.writeFileSync(
-      path.join(project.baseDir, 'libs/first/index.d.ts'),
+      path.join(project.baseDir, 'tools/first/index.d.ts'),
       initialDeclaration,
     )
 
@@ -349,7 +349,7 @@ describe('release baselines', () => {
 
   it('reports the removal of a renamed export from the baseline', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       tools: {
         first: {
           'package.json': JSON.stringify({
@@ -365,7 +365,7 @@ describe('release baselines', () => {
     git('init', '-b', 'main')
     commit()
     fs.writeFileSync(
-      path.join(project.baseDir, 'libs/first/index.d.ts'),
+      path.join(project.baseDir, 'tools/first/index.d.ts'),
       'export {};',
     )
 
@@ -395,7 +395,7 @@ describe('release baselines', () => {
   it('includes nested packages matched by quoted workspace globs in strict validation', async () => {
     project.files = {
       'pnpm-workspace.yaml':
-        'packages:\n  - "libs/**"\n  - "!libs/excluded"\n',
+        'packages:\n  - "tools/**"\n  - "!tools/excluded"\n',
       tools: {
         group: {
           included: {
@@ -430,7 +430,7 @@ describe('release baselines', () => {
 
   it('fails strict validation when a publishable package is missing its build', async () => {
     project.files = {
-      'pnpm-workspace.yaml': 'packages:\n  - libs/*\n',
+      'pnpm-workspace.yaml': 'packages:\n  - tools/*\n',
       'package.json': JSON.stringify({ name: 'workspace', private: true }),
       '.changeset': {
         'config.json': JSON.stringify({ ignore: ['ignored-*'] }),
