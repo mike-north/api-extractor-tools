@@ -15,6 +15,19 @@
       "{workspaceRoot}/scripts/**/*",
       { "runtime": "node --version" }
     ],
+    // Checks without a build prerequisite must inspect the checked-out files.
+    "liveProjectInputs": ["{projectRoot}/**/*"],
+    "liveCacheInputs": [
+      "liveProjectInputs",
+      "{workspaceRoot}/*.json",
+      "{workspaceRoot}/*.yaml",
+      "{workspaceRoot}/*.yml",
+      "{workspaceRoot}/*.mjs",
+      "{workspaceRoot}/*.mts",
+      "{workspaceRoot}/README.md",
+      "{workspaceRoot}/scripts/**/*",
+      { "runtime": "node --version" }
+    ],
     // Bump this epoch to retire previous Nx results for every cacheable target.
     "ciCacheVersion": ["{workspaceRoot}/ci-cache-version.txt"],
     // Package manifests and generator scripts determine generated versions.
@@ -39,8 +52,7 @@
     // The lint configuration loads the workspace ESLint plugin from its source.
     "eslintConfig": [
       "{workspaceRoot}/eslint.config.mts",
-      "{workspaceRoot}/tools/eslint-plugin/**/*",
-      "!{workspaceRoot}/**/src/version.ts"
+      "{workspaceRoot}/tools/eslint-plugin/**/*"
     ],
     "apiExtractorConfig": [
       "{projectRoot}/api-extractor.json",
@@ -126,9 +138,8 @@
     "check:eslint": {
       "cache": true,
       "inputs": [
-        "cacheInputs",
-        "^projectInputs",
-        "source",
+        "liveCacheInputs",
+        "^liveProjectInputs",
         "tests",
         "eslintConfig",
         "ciCacheVersion",
@@ -139,10 +150,9 @@
     "check:typecheck-tests": {
       "cache": true,
       "inputs": [
-        "cacheInputs",
-        "^projectInputs",
+        "liveCacheInputs",
+        "^liveProjectInputs",
         "ciCacheVersion",
-        "source",
         "tsConfig",
         "{projectRoot}/test/**/*",
         "{projectRoot}/vitest.config.mts",

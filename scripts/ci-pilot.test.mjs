@@ -724,6 +724,19 @@ test('demo builds invalidate the cache when Vite inputs change', (t) => {
   const root = nxFixture(t)
   const projectPath = 'tools/demo-site'
   const project = join(root, projectPath)
+  put(
+    root,
+    'tools/change-detector-core/package.json',
+    JSON.stringify({
+      name: '@api-extractor-tools/change-detector-core',
+      version: '1.0.0',
+    }),
+  )
+  const dependencyType = put(
+    root,
+    'tools/change-detector-core/src/types.ts',
+    'export type Value = string\n',
+  )
   const manifest = JSON.parse(
     readFileSync(copy(root, `${projectPath}/package.json`), 'utf8'),
   )
@@ -751,8 +764,10 @@ test('demo builds invalidate the cache when Vite inputs change', (t) => {
     project,
     'src/index.ts',
     `/// <reference types="vite/client" />
+import type { Value } from '../../change-detector-core/src/types'
+const value: Value = 'valid'
 declare const __BUILD_ID__: string
-document.body.dataset.build = __BUILD_ID__
+document.body.dataset.build = __BUILD_ID__ + value.slice(0, 0)
 document.body.dataset.mode = import.meta.env.PROD ? 'production' : 'development'
 `,
   )
@@ -776,6 +791,9 @@ document.body.dataset.mode = import.meta.env.PROD ? 'production' : 'development'
   buildDemo()
   assert.match(buildDemo(), /\[local cache\]/)
   assert.match(readBundle(), /\.mode="production"/)
+  writeFileSync(dependencyType, 'export type Value = number\n')
+  assert.throws(() => buildDemo(), { status: 1 })
+  writeFileSync(dependencyType, 'export type Value = string\n')
 
   buildDemo('development')
   assert.match(readBundle(), /\.mode="development"/)
@@ -1307,6 +1325,44 @@ fs.writeFileSync('dist/version.txt', version);
   )
   const generatorChange = stripVTControlCharacters(runNx(root, 'consumer:test'))
   assert.doesNotMatch(generatorChange, /Nx read the output from the cache/)
+})
+
+test('lint and typechecking invalidate cached results when live version files change', (t) => {
+  const root = nxFixture(t)
+  const version = put(root, 'tools/eslint-plugin/src/version.ts', 'valid')
+  put(root, 'tools/example/src/version.ts', 'valid')
+  const own = join(root, 'tools/example/src/version.ts')
+  put(
+    root,
+    'tools/example/package.json',
+    JSON.stringify({
+      name: 'example',
+      version: '1.0.0',
+      scripts: {
+        'check:eslint': 'node check.cjs',
+        'check:typecheck-tests': 'node check.cjs',
+      },
+    }),
+  )
+  put(
+    root,
+    'tools/example/check.cjs',
+    "const fs = require('fs'); if (['../eslint-plugin/src/version.ts', 'src/version.ts'].some(p => fs.readFileSync(p, 'utf8') !== 'valid')) process.exit(1)\n",
+  )
+  for (const target of ['check:eslint', 'check:typecheck-tests']) {
+    runNx(root, `example:${target}`)
+    assert.match(
+      stripVTControlCharacters(runNx(root, `example:${target}`)),
+      /Nx read the output from the cache/,
+    )
+  }
+  writeFileSync(version, 'broken')
+  assert.throws(() => runNx(root, 'example:check:eslint'), { status: 1 })
+  writeFileSync(version, 'valid')
+  writeFileSync(own, 'broken')
+  assert.throws(() => runNx(root, 'example:check:typecheck-tests'), {
+    status: 1,
+  })
 })
 
 test('warm plugin builds restore the version from the package manifest', (t) => {
