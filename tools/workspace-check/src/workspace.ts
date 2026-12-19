@@ -2,6 +2,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { glob } from 'fast-glob'
+import { minimatch } from 'minimatch'
 import * as yaml from 'yaml'
 
 /** A workspace member and its built declaration entry. @internal */
@@ -38,7 +39,7 @@ export async function discoverWorkspace(
         ))
     )
       throw new Error('packages must be an array of strings')
-    patterns = workspace?.packages ?? ['**']
+    patterns = workspace?.packages ?? []
   } catch (error) {
     return {
       members: [],
@@ -50,21 +51,27 @@ export async function discoverWorkspace(
       ],
     }
   }
-  const include = patterns
-    .filter((pattern) => !pattern.startsWith('!'))
-    .map((pattern) => `${pattern}/package.json`)
+  const include = patterns.filter((pattern) => !pattern.startsWith('!'))
   const exclude = patterns
     .filter((pattern) => pattern.startsWith('!'))
-    .flatMap((pattern) => [
-      `${pattern}/package.json`,
-      `${pattern}/**/package.json`,
-    ])
-  const manifests = await glob([...include, ...exclude], {
+    .map((pattern) => pattern.slice(1).replace(/\/$/, ''))
+  const directories = await glob(include, {
     cwd: root,
-    absolute: true,
+    onlyDirectories: true,
     followSymbolicLinks: false,
     ignore: ['**/node_modules/**'],
   })
+  const manifests: string[] = []
+  for (const directory of directories) {
+    if (exclude.some((pattern) => minimatch(directory, pattern))) continue
+    const file = path.join(root, directory, 'package.json')
+    try {
+      await fs.access(file)
+      manifests.push(file)
+    } catch {
+      /* Not a package directory. */
+    }
+  }
   try {
     await fs.access(path.join(root, 'package.json'))
     manifests.push(path.join(root, 'package.json'))

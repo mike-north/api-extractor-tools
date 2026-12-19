@@ -9,7 +9,7 @@
   },
   "scripts": {
     "clean": "rm -rf dist && node ../../scripts/clean-api-scratch.mjs workspace-check",
-    "build": "tsc && declaration-file-normalizer dist/index.d.ts",
+    "build": "tsc && node ../declaration-file-normalizer/dist/cli.js dist/index.d.ts",
     "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
     "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
     "test": "vitest run",
@@ -34,7 +34,6 @@
     "minimatch": "10.0.3"
   },
   "devDependencies": {
-    "@api-extractor-tools/declaration-file-normalizer": "workspace:*",
     "@types/node": "^22.10.2",
     "vitest": "^4.0.15",
     "@vitest/coverage-v8": "^4.0.15"
@@ -78,6 +77,22 @@
           "{projectRoot}/tests/**/*",
           "{projectRoot}/vitest.config.mts",
           "{projectRoot}/package.json"
+        ]
+      },
+      "build": {
+        "dependsOn": [
+          "^build",
+          "^build:api-artifacts",
+          {
+            "projects": "@api-extractor-tools/declaration-file-normalizer",
+            "target": "build"
+          }
+        ],
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "declarationNormalizer"
         ]
       }
     }

@@ -28,7 +28,10 @@ export class DeclarationGraph {
   private readonly symbolEdges = new Map<ts.Symbol, Set<ts.Symbol>>()
   private readonly packageDirectories: { name: string; directory: string }[]
 
-  constructor(packages: readonly GraphPackage[]) {
+  constructor(
+    packages: readonly GraphPackage[],
+    extraEntries: readonly string[] = [],
+  ) {
     const paths: Record<string, string[]> = {}
     for (const pkg of packages) {
       paths[pkg.name] = [pkg.entry]
@@ -54,7 +57,7 @@ export class DeclarationGraph {
       return fileExists(filename)
     }
     this.program = ts.createProgram(
-      packages.map((pkg) => pkg.entry),
+      [...packages.map((pkg) => pkg.entry), ...extraEntries],
       options,
       host,
     )
@@ -111,6 +114,25 @@ export class DeclarationGraph {
     for (const declaration of symbol.declarations ?? []) {
       if (!this.owner(declaration)) continue
       const visit = (node: ts.Node): void => {
+        // Preserve the declaration that carries an edge. Descending through
+        // a nested declaration here would also attribute its references to
+        // every enclosing namespace or type.
+        if (
+          ts.isModuleDeclaration(node) ||
+          ts.isFunctionDeclaration(node) ||
+          ts.isClassDeclaration(node) ||
+          ts.isInterfaceDeclaration(node) ||
+          ts.isTypeAliasDeclaration(node) ||
+          ts.isVariableDeclaration(node)
+        ) {
+          const name = ts.getNameOfDeclaration(node)
+          const nested = name && this.checker.getSymbolAtLocation(name)
+          if (nested) {
+            const target = this.origin(nested)
+            if (target !== symbol) dependencies.add(target)
+            return
+          }
+        }
         if (
           ts.isPropertySignature(node) ||
           ts.isMethodSignature(node) ||
@@ -149,9 +171,13 @@ export class DeclarationGraph {
   }
 
   /** Returns semantic diagnostics for a built entry without emitting files. */
-  semanticDiagnostics(entry: string): readonly ts.Diagnostic[] {
-    const file = this.program.getSourceFile(entry)
-    return file ? this.program.getSemanticDiagnostics(file) : []
+  semanticDiagnostics(packageName: string): readonly ts.Diagnostic[] {
+    return this.program
+      .getSourceFiles()
+      .filter(
+        (file) => file.isDeclarationFile && this.owner(file) === packageName,
+      )
+      .flatMap((file) => [...this.program.getSemanticDiagnostics(file)])
   }
 
   /** Returns effective exports and declarations reachable from each export. */
