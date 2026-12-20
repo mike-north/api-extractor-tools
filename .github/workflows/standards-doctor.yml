@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mike-north/project-standards
-          ref: 94d7ccc8c113f9d31a95267bee45c7a4dc1122d3
+          ref: d07ecf373fe12816e6f2530566feb46d1fce56aa
           path: .standards-doctor
           persist-credentials: false
 
