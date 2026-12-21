@@ -25,8 +25,8 @@ import {
   publishedRollup,
 } from './nominal-emission'
 import { discoverWorkspace } from './workspace'
-import { consumerEntries, equivalentDeclarationTrees } from './consumer-entries'
-import type { Resolution, ConsumerEntry } from './consumer-entries'
+import { classifyPackage } from './package-shape'
+import type { EsmEntry, PackageShape } from './package-shape'
 import type * as sarif from 'sarif'
 
 import type { WorkspaceCheckOptions } from './index'
@@ -254,23 +254,24 @@ export async function runWorkspaceCheck(
       )
     }
   }
-  const entryOutcomes = new Map<string, Resolution<ConsumerEntry>[]>()
+  const shapes = new Map<string, PackageShape>()
   for (const pkg of packages) {
-    const outcomes = await consumerEntries(pkg.config.projectFolder)
-    entryOutcomes.set(pkg.name, outcomes)
-    for (const outcome of outcomes) {
-      if (outcome.kind === 'unexamined')
+    const shape = await classifyPackage(pkg.config.projectFolder)
+    shapes.set(pkg.name, shape)
+    if (shape.kind === 'unsupported')
+      for (const reason of shape.reasons)
         unexamined(
           pkg.configPath,
-          `Could not examine ${pkg.name} ${outcome.item}: ${outcome.reason}`,
+          `Could not examine ${pkg.name}: unsupported package shape (${reason}).`,
         )
-    }
   }
-  const extraEntries = [...entryOutcomes.values()]
-    .flat()
-    .flatMap((outcome) =>
-      outcome.kind === 'resolved' ? [outcome.value.file] : [],
-    )
+  const esmEntries = (name: string): EsmEntry[] => {
+    const shape = shapes.get(name)
+    return shape?.kind === 'supported' ? shape.entries : []
+  }
+  const extraEntries = packages.flatMap((pkg) =>
+    esmEntries(pkg.name).map((entry) => entry.file),
+  )
   const graph = new DeclarationGraph(
     workspacePackages
       .map((member) => {
@@ -430,39 +431,7 @@ export async function runWorkspaceCheck(
     )
   }
   for (const pkg of packages) {
-    const entries = (entryOutcomes.get(pkg.name) ?? []).flatMap((outcome) =>
-      outcome.kind === 'resolved' ? [outcome.value] : [],
-    )
-    for (const entry of entries.filter(
-      (entry) => entry.condition === 'require',
-    )) {
-      const other = entries.find(
-        (candidate) =>
-          candidate.subpath === entry.subpath &&
-          candidate.condition === 'import',
-      )
-      if (!other) continue
-      const comparison = await equivalentDeclarationTrees(
-        other.file,
-        entry.file,
-      )
-      if (comparison.kind === 'unexamined' || !comparison.value) {
-        const names =
-          graph
-            .exports(entry.file)
-            .map((binding) => binding.name)
-            .join(', ') || '(unresolved exports)'
-        const reason =
-          comparison.kind === 'unexamined'
-            ? comparison.reason
-            : 'Declaration branches differ'
-        unexamined(
-          pkg.configPath,
-          `Could not establish ${pkg.name} ${entry.subpath} require declarations (${names}): ${reason}`,
-          entry.file,
-        )
-      }
-    }
+    const entries = esmEntries(pkg.name)
     const primary = exportGraphs.get(pkg.name) ?? []
     for (const entry of entries) {
       if (

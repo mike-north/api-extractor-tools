@@ -134,7 +134,7 @@ function hasFinding(results: sarif.Result[], name: string): boolean {
 }
 
 describe('consumer declarations and origin evidence', () => {
-  it('checks both import and require declaration conditions', async () => {
+  it('ignores require declarations: only the ESM surface is checked', async () => {
     const root = await workspace({
       b: { entry: pub, files: { 'import.d.mts': pub, 'require.d.cts': beta } },
       a: { entry: alias, deps: ['b'] },
@@ -151,7 +151,7 @@ describe('consumer declarations and origin evidence', () => {
       },
     }
     await fs.writeFile(manifest, JSON.stringify(data))
-    expect(hasFinding(await findings(root), 'require')).toBe(true)
+    expect(await findings(root)).toEqual([])
   })
   it('checks the manifest types entry beyond the extractor entry', async () => {
     const root = await workspace({
@@ -449,5 +449,52 @@ describe('consumer declarations and origin evidence', () => {
       'tsc && node ../declaration-file-normalizer/dist/cli.js dist/index.d.ts',
     )
     expect(manifest.nx.targets.build?.inputs).toContain('declarationNormalizer')
+  })
+
+  it('flags a beta member inside a re-exported public namespace', async () => {
+    const root = await workspace({
+      b: {
+        entry:
+          '/** @public */\nexport declare namespace NS {\n/** @beta */\nexport interface Inner { value: string }\n}',
+      },
+      a: {
+        entry:
+          "import { NS } from 'fixture-b';\n/** @public */\nexport declare function use(x: NS.Inner): void",
+        deps: ['b'],
+      },
+    })
+    expect(hasFinding(await findings(root), 'Inner')).toBe(true)
+  })
+
+  it('flags a beta overload hidden behind a public one', async () => {
+    const root = await workspace({
+      b: {
+        entry:
+          '/** @public */\nexport declare function read(x: string): string\n/** @beta */\nexport declare function read(x: number): number',
+      },
+      a: {
+        entry: "export { read } from 'fixture-b';",
+        deps: ['b'],
+      },
+    })
+    expect(hasFinding(await findings(root), 'read')).toBe(true)
+  })
+
+  it('reports an unresolved workspace type as unexamined, never clean', async () => {
+    const root = await workspace({
+      b: { entry: pub },
+      a: {
+        entry:
+          "import type { Missing } from 'fixture-b';\n/** @public */\nexport declare function use(x: Missing): void",
+        deps: ['b'],
+      },
+    })
+    const results = await findings(root)
+    expect(
+      results.some(
+        (result) =>
+          result.ruleId === 'workspace/unexamined' && result.level === 'error',
+      ),
+    ).toBe(true)
   })
 })

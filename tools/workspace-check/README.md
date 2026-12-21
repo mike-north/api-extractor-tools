@@ -20,3 +20,17 @@ The library exports `runWorkspaceCheck({ root, strict })`, which returns a
 SARIF log. Its run properties record examined and unexamined package counts and
 reasons. Missing or undecidable declarations produce error-level unexamined
 findings; a run with no packages to inspect is also an error.
+
+## Scope: the ESM surface
+
+Only what an ESM consumer sees is checked. CommonJS declarations are second
+class: the `require` condition is ignored and no CommonJS declaration file is
+examined. Each package must have a supported shape, otherwise it is reported as
+unexamined with the reason, never as clean:
+
+- a `types` or `typings` field, or an `exports` map whose subpaths resolve in
+  import mode through the `types`, `import` and `default` conditions (in manifest
+  order);
+- unsupported, and reported by name: `typesVersions` without an `exports` map,
+  wildcard subpaths, other export conditions, string or array `exports`, no `.`
+  entry, no ESM declarations, and declaration files missing from disk.
