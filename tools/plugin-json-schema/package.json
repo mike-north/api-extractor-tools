@@ -1,6 +1,6 @@
 {
   "name": "@api-extractor-tools/plugin-json-schema",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "JSON Schema input processor plugin for change-detector (isomorphic - works in Node.js and browsers)",
   "type": "module",
   "main": "dist/cjs/index.js",

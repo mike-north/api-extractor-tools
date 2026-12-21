@@ -1,5 +1,11 @@
 # @api-extractor-tools/eslint-plugin
 
+## 0.4.0
+
+### Minor Changes
+
+- [#267](https://github.com/mike-north/api-extractor-tools/pull/267) [`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5) Thanks [@mike-north](https://github.com/mike-north)! - Declare the common supported Node.js range for all packages.
+
 ## 0.3.3
 
 ### Patch Changes

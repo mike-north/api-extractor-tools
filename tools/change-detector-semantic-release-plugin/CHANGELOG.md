@@ -1,5 +1,17 @@
 # @api-extractor-tools/change-detector-semantic-release-plugin
 
+## 0.2.0
+
+### Minor Changes
+
+- [#267](https://github.com/mike-north/api-extractor-tools/pull/267) [`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5) Thanks [@mike-north](https://github.com/mike-north)! - Declare the common supported Node.js range for all packages.
+
+### Patch Changes
+
+- Updated dependencies [[`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5), [`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5)]:
+  - @api-extractor-tools/changeset-change-detector@0.2.0
+  - @api-extractor-tools/change-detector@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes
