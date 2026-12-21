@@ -1,5 +1,12 @@
 # @api-extractor-tools/demo-site
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [[`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5)]:
+  - @api-extractor-tools/change-detector-core@0.3.0
+
 ## 0.1.1
 
 ### Patch Changes

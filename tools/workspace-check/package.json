@@ -1,6 +1,6 @@
 {
   "name": "@api-extractor-tools/workspace-check",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cross-package API checks for pnpm workspaces",
   "main": "dist/index.js",
   "types": "dist/workspace-check-public.d.ts",

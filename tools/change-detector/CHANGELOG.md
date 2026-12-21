@@ -1,5 +1,17 @@
 # @api-extractor-tools/change-detector
 
+## 0.2.0
+
+### Minor Changes
+
+- [#267](https://github.com/mike-north/api-extractor-tools/pull/267) [`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5) Thanks [@mike-north](https://github.com/mike-north)! - Declare the common supported Node.js range for all packages.
+
+### Patch Changes
+
+- Updated dependencies [[`dd7b122`](https://github.com/mike-north/api-extractor-tools/commit/dd7b122ab2d2f44d198ccf789c1adfe0ae3d84c5), [`39be38b`](https://github.com/mike-north/api-extractor-tools/commit/39be38b6315c328f6076ae6285e2f5eadb8209a2)]:
+  - @api-extractor-tools/change-detector-core@0.3.0
+  - @api-extractor-tools/input-processor-typescript@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes
