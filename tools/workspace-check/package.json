@@ -1,0 +1,100 @@
+{
+  "name": "@api-extractor-tools/workspace-check",
+  "version": "0.1.0",
+  "description": "Cross-package API checks for pnpm workspaces",
+  "main": "dist/index.js",
+  "types": "dist/workspace-check-public.d.ts",
+  "bin": {
+    "workspace-check": "./dist/cli.js"
+  },
+  "scripts": {
+    "clean": "rm -rf dist && node ../../scripts/clean-api-scratch.mjs workspace-check",
+    "build": "tsc && node ../declaration-file-normalizer/dist/cli.js dist/index.d.ts",
+    "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
+    "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
+    "test": "vitest run",
+    "check:eslint": "eslint src tests",
+    "check:typecheck-tests": "tsc -p tests/tsconfig.json",
+    "check:api-report": "node ../../scripts/run-api-extractor.mjs check",
+    "test:coverage": "vitest run --coverage"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mike-north/api-extractor-tools.git",
+    "directory": "tools/workspace-check"
+  },
+  "dependencies": {
+    "@microsoft/api-extractor": "^7.55.1",
+    "@microsoft/api-extractor-model": "^7.32.2",
+    "fast-glob": "^3.3.3",
+    "typescript": "5.8.3",
+    "yaml": "^2.8.2",
+    "@types/sarif": "^2.1.7",
+    "minimatch": "10.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "vitest": "^4.0.15",
+    "@vitest/coverage-v8": "^4.0.15"
+  },
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "nx": {
+    "targets": {
+      "test": {
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "{projectRoot}/tests/**/*",
+          "{projectRoot}/vitest.config.mts",
+          "{projectRoot}/package.json"
+        ]
+      },
+      "check:eslint": {
+        "inputs": [
+          "source",
+          "eslintConfig",
+          "ciCacheVersion",
+          "{projectRoot}/tests/**/*"
+        ]
+      },
+      "check:typecheck-tests": {
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "{projectRoot}/tests/**/*"
+        ]
+      },
+      "test:coverage": {
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "{projectRoot}/tests/**/*",
+          "{projectRoot}/vitest.config.mts",
+          "{projectRoot}/package.json"
+        ]
+      },
+      "build": {
+        "dependsOn": [
+          "^build",
+          "^build:api-artifacts",
+          {
+            "projects": "@api-extractor-tools/declaration-file-normalizer",
+            "target": "build"
+          }
+        ],
+        "inputs": [
+          "source",
+          "tsConfig",
+          "ciCacheVersion",
+          "declarationNormalizer"
+        ]
+      }
+    }
+  }
+}
