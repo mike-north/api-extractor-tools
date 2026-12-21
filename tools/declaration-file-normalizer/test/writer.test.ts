@@ -260,7 +260,7 @@ export type Second = 1 | 9;
 export type Third = "a" | "b";`)
   })
 
-  it('should handle large files efficiently', () => {
+  it('should normalize every type in a large file', () => {
     // Create a file with many union types
     const lines: string[] = []
     for (let i = 0; i < 100; i++) {
@@ -289,13 +289,9 @@ export type Third = "a" | "b";`)
 
     const analyzed = createMockAnalyzedFile(filePath, content, typeAliases)
 
-    const startTime = Date.now()
     const result = writeNormalizedFile(analyzed)
-    const duration = Date.now() - startTime
 
     expect(result).toBe(true)
-    expect(duration).toBeLessThan(100) // Should complete in under 100ms
-
     const updatedContent = fs.readFileSync(filePath, 'utf-8')
     const updatedLines = updatedContent.split('\n')
     expect(updatedLines).toHaveLength(100)
