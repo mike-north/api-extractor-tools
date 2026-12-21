@@ -16,12 +16,12 @@ concurrency:
 # This reports only until the repository meets the standards, and must not
 # delay or block CI or releases.
 jobs:
-  standards-doctor:
+  # The doctor and its npm dependencies run here with a read-only token.
+  scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
 
     steps:
       - name: Checkout
@@ -41,9 +41,38 @@ jobs:
           if [ "$status" -gt 1 ]; then
             exit "$status"
           fi
+          # Exit 1 means findings. It also happens when npx itself fails, so require the SARIF file.
+          if [ ! -s "$RUNNER_TEMP/standards-doctor.sarif" ]; then
+            echo "::error::The doctor did not write a SARIF file (exit status $status)."
+            exit 1
+          fi
+
+      - name: Save results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standards-doctor-sarif
+          path: ${{ runner.temp }}/standards-doctor.sarif
+          if-no-files-found: error
+          retention-days: 1
+
+  # Only this job holds the write-scoped token, and it runs no npm code.
+  upload:
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Load results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standards-doctor-sarif
+          path: ${{ runner.temp }}/sarif
 
       - name: Upload standards results
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
-          sarif_file: ${{ runner.temp }}/standards-doctor.sarif
+          sarif_file: ${{ runner.temp }}/sarif/standards-doctor.sarif
           category: standards-doctor
