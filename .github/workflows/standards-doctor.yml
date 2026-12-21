@@ -53,7 +53,7 @@ jobs:
           name: standards-doctor-sarif
           path: ${{ runner.temp }}/standards-doctor.sarif
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   # Only this job holds the write-scoped token, and it runs no npm code.
   upload:
@@ -71,8 +71,42 @@ jobs:
           name: standards-doctor-sarif
           path: ${{ runner.temp }}/sarif
 
+      # The scan job ran code from npm, so treat its file as untrusted: accept only a plain
+      # standards-doctor SARIF file and strip what could change where the results land.
+      - name: Validate results
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sarif"
+          in="$dir/standards-doctor.sarif"
+          if [ "$(find "$dir" -mindepth 1 | wc -l)" -ne 1 ] || [ ! -f "$in" ] || [ -L "$in" ]; then
+            echo "::error::Expected exactly one regular file named standards-doctor.sarif."
+            exit 1
+          fi
+          if [ "$(stat -c %s "$in")" -gt 5242880 ]; then
+            echo "::error::The SARIF file is larger than 5 MB."
+            exit 1
+          fi
+          jq -e '
+            (.version == "2.1.0")
+            and ((.runs | length) == 1)
+            and (.runs[0].tool.driver.name == "standards-doctor")
+            and ([.runs[0].results[]?.locations[]?.physicalLocation.artifactLocation
+                  | select(. != null)
+                  | ((.uri // "") | (startswith("/") or test("^[A-Za-z][A-Za-z0-9+.-]*:") or test("(^|/)\\.\\.(/|$)")))
+                    or ((.uriBaseId // "%SRCROOT%") != "%SRCROOT%")
+                  ] | any | not)
+          ' "$in" > /dev/null || { echo "::error::The SARIF file failed validation."; exit 1; }
+          jq '
+            del(.runs[].automationDetails)
+            | del(.runs[].results[]?.locations[]?.physicalLocation.region)
+            | del(.runs[].results[]?.relatedLocations)
+            | del(.runs[].results[]?.codeFlows)
+            | del(.runs[].results[]?.partialFingerprints)
+            | del(.runs[].results[]?.fingerprints)
+          ' "$in" > "$RUNNER_TEMP/validated.sarif"
+
       - name: Upload standards results
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
-          sarif_file: ${{ runner.temp }}/sarif/standards-doctor.sarif
+          sarif_file: ${{ runner.temp }}/validated.sarif
           category: standards-doctor
