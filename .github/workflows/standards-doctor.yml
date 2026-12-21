@@ -1,0 +1,112 @@
+name: Standards doctor
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# This reports only until the repository meets the standards, and must not
+# delay or block CI or releases.
+jobs:
+  # The doctor and its npm dependencies run here with a read-only token.
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Run doctor
+        run: |
+          status=0
+          npx --yes @mike-north/standards-doctor@0.1.0 . --sarif "$RUNNER_TEMP/standards-doctor.sarif" || status=$?
+          if [ "$status" -gt 1 ]; then
+            exit "$status"
+          fi
+          # Exit 1 means findings. It also happens when npx itself fails, so require the SARIF file.
+          if [ ! -s "$RUNNER_TEMP/standards-doctor.sarif" ]; then
+            echo "::error::The doctor did not write a SARIF file (exit status $status)."
+            exit 1
+          fi
+
+      - name: Save results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standards-doctor-sarif
+          path: ${{ runner.temp }}/standards-doctor.sarif
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only this job holds the write-scoped token, and it runs no npm code.
+  upload:
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Load results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standards-doctor-sarif
+          path: ${{ runner.temp }}/sarif
+
+      # The scan job ran code from npm, so treat its file as untrusted: accept only a plain
+      # standards-doctor SARIF file and strip what could change where the results land.
+      - name: Validate results
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sarif"
+          in="$dir/standards-doctor.sarif"
+          if [ "$(find "$dir" -mindepth 1 | wc -l)" -ne 1 ] || [ ! -f "$in" ] || [ -L "$in" ]; then
+            echo "::error::Expected exactly one regular file named standards-doctor.sarif."
+            exit 1
+          fi
+          if [ "$(stat -c %s "$in")" -gt 5242880 ]; then
+            echo "::error::The SARIF file is larger than 5 MB."
+            exit 1
+          fi
+          jq -e '
+            (.version == "2.1.0")
+            and ((.runs | length) == 1)
+            and (.runs[0].tool.driver.name == "standards-doctor")
+            and ([.runs[0].results[]?.locations[]?.physicalLocation.artifactLocation
+                  | select(. != null)
+                  | ((.uri // "") | (startswith("/") or test("^[A-Za-z][A-Za-z0-9+.-]*:") or test("(^|/)\\.\\.(/|$)")))
+                    or ((.uriBaseId // "%SRCROOT%") != "%SRCROOT%")
+                  ] | any | not)
+          ' "$in" > /dev/null || { echo "::error::The SARIF file failed validation."; exit 1; }
+          jq '
+            del(.runs[].automationDetails)
+            | del(.runs[].results[]?.locations[]?.physicalLocation.region)
+            | del(.runs[].results[]?.relatedLocations)
+            | del(.runs[].results[]?.codeFlows)
+            | del(.runs[].results[]?.partialFingerprints)
+            | del(.runs[].results[]?.fingerprints)
+          ' "$in" > "$RUNNER_TEMP/validated.sarif"
+
+      - name: Upload standards results
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: ${{ runner.temp }}/validated.sarif
+          category: standards-doctor
