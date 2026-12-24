@@ -7,7 +7,7 @@
       "count": 3
     }
   },
-  "test/plugin.test.ts": {
+  "tests/plugin.test.ts": {
     "@typescript-eslint/no-deprecated": {
       "count": 5
     },

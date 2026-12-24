@@ -24,7 +24,7 @@ export default {
     'reports',
     '.scratch',
     // Instrumentation changes elapsed time and heap use in the DSL benchmarks.
-    'test/dsl/integration/performance.test.ts',
+    'tests/dsl/integration/performance.test.ts',
   ],
   disableTypeChecks: false, // Vitest transpiles the instrumented sources.
   coverageAnalysis: 'perTest',

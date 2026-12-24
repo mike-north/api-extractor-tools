@@ -12,12 +12,12 @@
     "build:esm": "tsc -p tsconfig.esm.json",
     "build:cjs": "tsc -p tsconfig.cjs.json && node ../../scripts/mark-commonjs.mjs",
     "test": "vitest run && pnpm test:types",
-    "test:types": "tsd --files 'test/**/*.test-d.ts'",
+    "test:types": "tsd --files 'tests/**/*.test-d.ts'",
     "test:coverage": "vitest run --coverage",
     "build:api-artifacts": "node ../../scripts/run-api-extractor.mjs build",
     "generate:api-report": "node ../../scripts/run-api-extractor.mjs update",
-    "check:eslint": "eslint src test",
-    "check:typecheck-tests": "tsc -p test/tsconfig.json",
+    "check:eslint": "eslint src tests",
+    "check:typecheck-tests": "tsc -p tests/tsconfig.json",
     "check": "pnpm check:eslint && pnpm check:typecheck-tests && pnpm check:api-report",
     "check:api-report": "node ../../scripts/run-api-extractor.mjs check"
   },
@@ -109,6 +109,6 @@
     "dist"
   ],
   "engines": {
-    "node": "^22.13.0 || >=24"
+    "node": "^22.18.0 || ^24.11.0 || >=26"
   }
 }

@@ -298,6 +298,4 @@ export function toExtractorOutputs(captured: ICapturedOutputs): IExtractorOutput
 // @public
 export function validateConfig(config: IExtractorLibConfig): IValidationResult;
 
-// (No @packageDocumentation comment for this package)
-
 ```

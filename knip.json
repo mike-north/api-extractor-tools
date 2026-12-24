@@ -19,8 +19,8 @@
         "src/ast/index.ts",
         "src/rules.ts",
         "src/plugins.ts",
-        "test/**/*.test-d.ts",
-        "test/**/*.test.ts"
+        "tests/**/*.test-d.ts",
+        "tests/**/*.test.ts"
       ],
       "paths": {
         "@": ["src/index.ts"],
@@ -58,8 +58,8 @@
         "src/index.ts",
         "src/cli.ts",
         "src/baseline.ts",
-        "test/**/*.test-d.ts",
-        "test/**/*.test.ts"
+        "tests/**/*.test-d.ts",
+        "tests/**/*.test.ts"
       ],
       "ignoreDependencies": [
         "@api-extractor-tools/declaration-file-normalizer"
@@ -70,7 +70,7 @@
       }
     },
     "tools/declaration-file-normalizer": {
-      "entry": ["src/index.ts", "src/cli.ts", "test/**/*.test.ts"],
+      "entry": ["src/index.ts", "src/cli.ts", "tests/**/*.test.ts"],
       "paths": {
         "@": ["src/index.ts"],
         "@/*": ["src/*"]
@@ -90,9 +90,9 @@
         "scripts/inject-version.mjs",
         "src/index.ts",
         "src/node.ts",
-        "test/**/*.test-d.ts",
-        "test/**/*.test.ts",
-        "test/fixtures/**/*.ts"
+        "tests/**/*.test-d.ts",
+        "tests/**/*.test.ts",
+        "tests/fixtures/**/*.ts"
       ],
       "ignoreDependencies": [
         "@api-extractor-tools/declaration-file-normalizer"
@@ -115,8 +115,8 @@
       "entry": [
         "src/index.ts",
         "scripts/inject-version.mjs",
-        "test/**/*.test-d.ts",
-        "test/**/*.test.ts"
+        "tests/**/*.test-d.ts",
+        "tests/**/*.test.ts"
       ],
       "paths": {
         "@": ["src/index.ts"],
@@ -127,8 +127,8 @@
       "entry": [
         "src/index.ts",
         "scripts/inject-version.mjs",
-        "test/**/*.test-d.ts",
-        "test/**/*.test.ts"
+        "tests/**/*.test-d.ts",
+        "tests/**/*.test.ts"
       ],
       "paths": {
         "@": ["src/index.ts"],
@@ -139,8 +139,8 @@
       "entry": [
         "src/index.ts",
         "scripts/inject-version.mjs",
-        "test/**/*.test-d.ts",
-        "test/**/*.test.ts"
+        "tests/**/*.test-d.ts",
+        "tests/**/*.test.ts"
       ],
       "paths": {
         "@": ["src/index.ts"],
@@ -148,7 +148,7 @@
       }
     },
     "tools/*": {
-      "entry": ["src/index.ts", "test/**/*.test-d.ts", "test/**/*.test.ts"],
+      "entry": ["src/index.ts", "tests/**/*.test-d.ts", "tests/**/*.test.ts"],
       "paths": {
         "@": ["src/index.ts"],
         "@/*": ["src/*"]

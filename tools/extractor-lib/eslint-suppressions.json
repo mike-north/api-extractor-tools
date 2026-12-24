@@ -25,22 +25,22 @@
       "count": 1
     }
   },
-  "test/compiler/lib-files.test.ts": {
+  "tests/compiler/lib-files.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     }
   },
-  "test/compiler/test-helpers.ts": {
+  "tests/compiler/test-helpers.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 2
     }
   },
-  "test/compiler/virtual-host.test.ts": {
+  "tests/compiler/virtual-host.test.ts": {
     "@typescript-eslint/no-deprecated": {
       "count": 2
     }
   },
-  "test/extractor/extract.test.ts": {
+  "tests/extractor/extract.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     }

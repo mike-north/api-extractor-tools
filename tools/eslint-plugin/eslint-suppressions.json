@@ -57,12 +57,12 @@
       "count": 2
     }
   },
-  "test/rules/forgotten-export-forms.test.ts": {
+  "tests/rules/forgotten-export-forms.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
     }
   },
-  "test/rules/forgotten-export.test.ts": {
+  "tests/rules/forgotten-export.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     },
@@ -70,17 +70,17 @@
       "count": 2
     }
   },
-  "test/rules/package-documentation.test.ts": {
+  "tests/rules/package-documentation.test.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     }
   },
-  "test/utils/entry-point.test.ts": {
+  "tests/utils/entry-point.test.ts": {
     "@typescript-eslint/restrict-template-expressions": {
       "count": 2
     }
   },
-  "test/utils/tsdoc-parser.test.ts": {
+  "tests/utils/tsdoc-parser.test.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
